@@ -1,0 +1,27 @@
+{
+  "slideCount": 7,
+  "metadata": {
+    "revision": "omke0o",
+    "target": {
+      "id": "pr/p9nu8r"
+    },
+    "kind": {
+      "requested": "slide,textbox,shape,image,table,chart",
+      "tokens": [
+        "slide",
+        "textbox",
+        "shape",
+        "image",
+        "table",
+        "chart"
+      ]
+    },
+    "include": {
+      "tokens": []
+    },
+    "exclude": {
+      "tokens": []
+    },
+    "notices": []
+  }
+}

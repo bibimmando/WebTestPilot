@@ -1,7 +1,7 @@
-import { groupTemplates, pathOf, splitByShape, urlScheme, type PageInfo } from '../src/sitemap.ts';
+import { groupTemplates, misdirectedLinks, pathOf, splitByShape, urlScheme, type PageInfo } from '../src/sitemap.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, freeze, mergePlans, compareValues, numberIn, expectedFrom, sortKeys, startTargetsElsewhere, combineDraft, scenariosWithErrors, type Draft, type Pinned, type Requirement } from '../src/plan.ts';
+import { autoFix, validate, freeze, mergePlans, compareValues, numberIn, expectedFrom, sortKeys, startTargetsElsewhere, combineDraft, scenariosWithErrors, type Draft, type Pinned, type Requirement } from '../src/plan.ts';
 
 const origin = 'http://app.test';
 const reqs: Requirement[] = [
@@ -178,6 +178,11 @@ test('비교 규칙: 숫자 비교는 첫 숫자로, 목록 조건은 빈 목록
   assert.equal(sortKeys('["가","나"]', ''), undefined, '기준이 없으면 판정하지 않는다');
   assert.ok(!compareValues('sorted_asc', '["가 5","나 5"]', 'number') && !compareValues('sorted_desc', '["가 5","나 5"]', 'number'), '기준 값이 모두 같으면 정렬을 확인한 것이 아니다');
   assert.deepEqual(sortKeys('["가 · 조회 3","나 · 조회 1"]', 'number'), [3, 1]);
+  // 큰 수 단위 금액: 단위 없는 마지막 숫자는 아래 단위. 항목마다 금액이 둘이면(가격과 평당가) 특정하지 않는다.
+  assert.ok(compareValues('sorted_desc', '["120억","100억","97억 3,000","94억","9,800만"]', 'number'));
+  assert.ok(!compareValues('sorted_desc', '["120억","97억 3,000","100억"]', 'number'));
+  assert.equal(sortKeys('["34억 3,000 1억 3,406","20억 1억"]', 'number'), undefined);
+  assert.ok(compareValues('sorted_desc', '["3억 3,011만 원","2억 6,665만 원","0원"]', 'number'), '원만 붙은 숫자는 원 단위');
   // 상품 카드: 이름 속 숫자(20V)와 두 번 나온 같은 가격 → 통화 기호가 붙은 한 값이 기준. 통화 값이 둘 이상(정가·할인가)이면 특정하지 않는다.
   assert.deepEqual(sortKeys('["Drill 20V CO₂ $125.23 Drill 20V $125.23","Saw $46.50 Saw $46.50"]', 'number'), [125.23, 46.5]);
   assert.deepEqual(sortKeys('["가방 12,000원","모자 9,500원"]', 'number'), [12000, 9500]);
@@ -398,7 +403,7 @@ test('규칙 안내: 탐색에 보이는 규칙 목록에 계획 검사가 요�
 test('점검 안내: 기능 유형 6개로 나뉘고, 인용한 규칙 ID는 모두 규칙 목록에 있다', async () => {
   const { GUIDES } = await import('../src/explore.ts');
   const { RULE_IDS } = await import('../src/rules.ts');
-  assert.deepEqual(Object.keys(GUIDES), ['form', 'list', 'navigation', 'dialog', 'flow', 'screen']);
+  assert.deepEqual(Object.keys(GUIDES), ['form', 'list', 'navigation', 'dialog', 'flow', 'calc']);
   for (const [k, text] of Object.entries(GUIDES)) {
     assert.ok(text.length > 100, k);
     for (const m of text.matchAll(/\(([a-z]+(?:-[a-z]+)+)/g)) assert.ok(RULE_IDS.has(m[1]), `${k}: ${m[1]}`);
@@ -436,3 +441,84 @@ test('목록을 비교하는 관계 규칙(page-changes·effect-shown-elsewhere)
   assert.match(err.join('\n'), /page-changes checks every item; use read items/);
 });
 
+
+test('다른 곳으로 가는 링크: 링크 이름이 한 페이지 제목과 같은데 다른 곳으로 가면 남기고, 이름에 다른 글자가 붙은 링크는 같은 종류 페이지 이름일 때만 본다', () => {
+  const o = 'http://x.test';
+  const info = (links: { to: string; text: string }[]): PageInfo => ({ links: links.map(l => ({ ...l, layout: false })), search: false, shape: '', api: [], forms: [] });
+  const heads = {
+    [`${o}/`]: { heading: 'Home' }, [`${o}/products`]: { heading: 'Lighting' }, [`${o}/info/care`]: { heading: 'Care Guide' }, [`${o}/info/ship`]: { heading: 'Shipping' },
+    [`${o}/info/other`]: { heading: 'Other' }, [`${o}/product/lamp`]: { heading: 'Orb Lamp' }, [`${o}/product/table`]: { heading: 'Oak Table' },
+  };
+  const structure = {
+    [`${o}/`]: info([
+      { to: `${o}/info/ship`, text: 'Care Guide' },                         // 이름이 다른 페이지 제목 → 남김
+      { to: `${o}/info/care`, text: 'Care Guide 소재별 관리법' },              // 이름으로 시작하고 맞는 곳 → 안 남김
+      { to: `${o}/info/other`, text: 'Care Guide 소재별 관리법' },          // 이름으로 시작하고 같은 종류 다른 페이지 → 남김
+      { to: `${o}/`, text: 'Care Guide 공지 제목' },                         // 이름으로 시작하지만 다른 종류 페이지 → 안 남김
+      { to: `${o}/product/lamp`, text: 'New View DetailsLightingOrb Lamp' }, // 분류명 Lighting은 다른 종류 페이지 이름 → 안 남김
+      { to: `${o}/product/table`, text: 'New View DetailsLightingOrb Lamp' }, // 같은 종류(상품) 이름 Orb Lamp인데 다른 상품 → 남김
+      { to: `${o}/products?c=2`, text: 'Lighting' },                           // 같은 경로(쿼리만 다름) → 안 남김
+      { to: `${o}/info/care`, text: '더보기' },                                // 페이지 이름이 아닌 글자 → 안 남김
+    ]),
+  };
+  const r = misdirectedLinks(structure, heads, urlScheme(Object.keys(heads)));
+  assert.deepEqual(r.map(x => `${x.text} → ${new URL(x.to).pathname} (${new URL(x.named).pathname})`).sort(), [
+    'Care Guide → /info/ship (/info/care)',
+    'Care Guide 소재별 관리법 → /info/other (/info/care)',
+    'New View DetailsLightingOrb Lamp → /product/table (/product/lamp)',
+  ]);
+});
+
+test('자동 보정: 잘못 붙은 precondition은 빼고, 첫 행동 대상을 고정한 페이지로 시작을 옮기되 시작 검사가 다른 페이지면 옮기지 않는다', () => {
+  const pre = good();
+  pre.scenarios[0].checks[0].precondition = true;
+  assert.equal(autoFix(pre, pins).length, 1);
+  assert.equal(pre.scenarios[0].checks[0].precondition, undefined);
+  assert.deepEqual(validate(pre, reqs, pins, [origin]), []);
+
+  const moved = new Map(pins);
+  moved.set('T1', { ...pins.get('T1')!, url: origin + '/q' });
+  const d = good();
+  const errs = validate(d, reqs, moved, [origin]).filter(e => e.includes('not on the start page'));
+  assert.ok(errs.length);
+  assert.equal(autoFix(d, moved, errs).length, 1);
+  assert.equal(d.scenarios[0].start.url, origin + '/q');
+  assert.deepEqual(validate(d, reqs, moved, [origin]), []);
+
+  // 시작 시점 검사의 대상이 원래 시작 페이지에 있으면 옮기지 않는다(시작 상태 확인이 깨진다).
+  const keep = good();
+  keep.scenarios[0].checks.push({ ...keep.scenarios[0].checks[0], id: 'S1.C2', after: 'start', source: { kind: 'observed' } });
+  const errs2 = validate(keep, reqs, moved, [origin]).filter(e => e.includes('not on the start page'));
+  assert.deepEqual(autoFix(keep, moved, errs2), []);
+  assert.equal(keep.scenarios[0].start.url, origin + '/p');
+});
+
+test('effect-shown-elsewhere: 결과가 칸 하나면 라벨·영역으로 고정한 그 칸을 equals·contains로 읽을 수 있고, 자기 이름으로 고정한 대상은 목록 읽기를 요구한다', () => {
+  const p = new Map(pins);
+  p.set('T4', { target: { role: 'paragraph', anchor: '^Email$' }, group: false, url: origin + '/p' });
+  p.set('T5', { target: { role: 'link', name: '^Orb Lamp$' }, group: false, url: origin + '/p' });
+  const ref = { id: 'S1.C0', after: 'start', target: 'T2', read: 'value', op: 'equals', expected: '1', source: { kind: 'observed' }, precondition: true };
+  const shown = (target: string, op: string) => ({ id: 'S1.C2', after: 'S1.A1', target, read: 'text', op, expected_from: 'S1.C0',
+    source: { kind: 'inferred', rule: 'effect-shown-elsewhere', quote: '입력한 값이 결과 화면에 보여야 한다' } });
+  const errs = (target: string, op: string) => { const d = good(); d.scenarios[0].checks.push(ref as never, shown(target, op) as never); return validate(d, reqs, p, [origin]).filter(e => e.startsWith('S1.C2')); };
+  assert.deepEqual(errs('T4', 'equals'), []);
+  assert.deepEqual(errs('T2', 'contains'), []);
+  assert.match(errs('T5', 'equals').join('\n'), /pinned by its label or area/);
+  assert.match(errs('T4', 'any_equal').join('\n'), /allows op equals\|contains when reading one field/);
+});
+
+test('자동 보정: 행동 뒤 관찰값 읽기는 뒤 검사가 비교 기준으로 쓸 때만 record로 바꾸고, 아니면 거부를 남긴다', () => {
+  const p = new Map(pins);
+  p.set('T4', { target: { role: 'paragraph', anchor: '^Email$' }, group: false, url: origin + '/p' });
+  const d = good();
+  d.scenarios[0].checks.push(
+    { id: 'S1.C0', after: 'S1.A1', target: 'T2', read: 'value', op: 'equals', expected: 'a@b.test', source: { kind: 'observed' } } as never,
+    { id: 'S1.C2', after: 'S1.A1', target: 'T4', read: 'text', op: 'equals', expected_from: 'S1.C0', source: { kind: 'inferred', rule: 'effect-shown-elsewhere', quote: '입력한 값이 결과 화면에 보여야 한다' } } as never,
+    { id: 'S1.C3', after: 'S1.A1', target: 'T2', read: 'value', op: 'equals', expected: '3', source: { kind: 'observed' } } as never);
+  assert.match(validate(d, reqs, p, [origin]).join('\n'), /S1\.C0: a check after an action cannot use an observed/);
+  assert.equal(autoFix(d, p).length, 1);
+  assert.equal(d.scenarios[0].checks[1].op, 'record');
+  const after = validate(d, reqs, p, [origin]);
+  assert.ok(!after.some(e => e.startsWith('S1.C0') || e.startsWith('S1.C2')), after.join('\n'));
+  assert.match(after.join('\n'), /S1\.C3: a check after an action cannot use an observed/);
+});

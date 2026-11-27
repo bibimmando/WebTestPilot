@@ -21,6 +21,9 @@ export const PRICES: Record<string, Price> = {
   'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.2 },
   // 프롬프트가 10만 토큰을 넘으면 그 요청 전체가 높은 구간 가격이다.
   'claude-haiku-5-5': { input: 0.1, output: 0.5, over100k: { input: 0.5, output: 2.5 } },
+  // OpenAI(2026-11-17 공개 가격, openai.ts로 호출). 캐시 쓰기 요금은 없다(변환기가 cache_creation 0으로 보고).
+  'gpt-6.2-astra': { input: 8, output: 40, cacheRead: 0.4 },
+  'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1 },
 };
 
 /** 이미지 한 장의 입력 토큰 상한. 고해상도 이미지 지원 모델의 최대치(약 4,800)를 넉넉히 덮는다 */
@@ -114,6 +117,8 @@ export async function runAgent(o: {
   budget: Budget; maxTurns: number; maxTokens?: number; effort?: 'low' | 'medium' | 'high';
   /** 글로만 답했거나 글이 잘렸을 때 한 번 제출을 다시 요청한다(제출 도구 하나뿐인 대화용) */
   nudge?: boolean;
+  /** 매 턴 도구 결과 뒤에 붙일 진행 현황 한 줄(탐색 대화의 받아 둔 시나리오·남은 기능 등) */
+  status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined;
   /** 일시적 실패 뒤 다시 보낼 때까지 기다리는 시간(테스트용으로 줄인다) */
   retryDelaysMs?: number[];
 }): Promise<AgentResult> {
@@ -199,9 +204,12 @@ export async function runAgent(o: {
     }
     // 남은 턴을 알려 준다. 모르면 마지막에야 제출해 거부된 계획을 고칠 턴이 남지 않는다(Maison 실측 2026-10-16).
     const left = o.maxTurns - i - 1;
-    const notice: Anthropic.TextBlockParam[] = left <= Math.max(5, Math.floor(o.maxTurns * 0.2))
+    // 거부된 제출을 고치는 데는 보통 1~3턴이면 된다(집터·Maison 11/16: 첫 제출 뒤 0~3턴). 상한의 20%를 3~5턴으로 묶어,
+    // 짧은 대화(10턴)가 절반부터 마감 안내를 받거나 긴 대화가 너무 일찍 받지 않게 한다.
+    const notice: Anthropic.TextBlockParam[] = left <= Math.min(5, Math.max(3, Math.floor(o.maxTurns * 0.2)))
       ? [{ type: 'text', text: `남은 턴: ${left}번. 제출이 거부되면 고칠 턴도 필요하니 지금 작업을 마무리해 제출하세요.` }] : [];
-    messages.push({ role: 'user', content: [...results, ...notice] });
+    const line = o.status?.({ turnsLeft: left, maxTurns: o.maxTurns });
+    messages.push({ role: 'user', content: [...results, ...(line ? [{ type: 'text' as const, text: line }] : []), ...notice] });
   }
   return end('max_turns');
 }

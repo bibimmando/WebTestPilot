@@ -77,8 +77,13 @@ test('마지막 몇 턴에는 남은 턴 수를 알려 제출을 재촉한다', 
   const r = await runAgent({ send: async req => { seen.push(JSON.stringify(req.messages.at(-1))); return reply([use('click')]); },
     model: 'claude-sonnet-5-5', system: 's', tools: [click], user: 'u', budget: new Budget(1), maxTurns: 8 });
   assert.equal(r.stop, 'max_turns');
-  // 8턴이면 마지막 5턴부터 알린다: 3번째 응답 뒤(남은 5)부터
-  assert.deepEqual(seen.map(m => /남은 턴: (\d+)/.exec(m)?.[1] ?? '-'), ['-', '-', '-', '5', '4', '3', '2', '1']);
+  // 상한의 20%를 3~5턴으로 묶는다. 8턴이면 마지막 3턴부터 알린다(짧은 대화가 절반부터 재촉받지 않게).
+  assert.deepEqual(seen.map(m => /남은 턴: (\d+)/.exec(m)?.[1] ?? '-'), ['-', '-', '-', '-', '-', '3', '2', '1']);
+  // 35턴이면 20%(7)가 아니라 5턴부터
+  const long: string[] = [];
+  await runAgent({ send: async req => { long.push(JSON.stringify(req.messages.at(-1))); return reply([use('click')]); },
+    model: 'claude-sonnet-5-5', system: 's', tools: [click], user: 'u', budget: new Budget(5), maxTurns: 35 });
+  assert.equal(long.findIndex(m => /남은 턴: /.test(m)), 30);
 });
 
 test('동시 호출: 다른 호출의 예약 때문에 모자라면 그 호출이 끝난 뒤 예약하고, 기다릴 호출이 없으면 바로 거부한다', async () => {

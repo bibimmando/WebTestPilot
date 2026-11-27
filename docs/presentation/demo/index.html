@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>WebTestPilot 시연</title>
+<style>
+@font-face { font-family: "Pretendard"; src: url("../../../qa/assets/fonts/PretendardVariable.woff2") format("woff2"); font-weight: 100 900; }
+:root {
+  --ink: #23272c; --muted: #5e646b; --light: #8c9198; --line: #d6d9dd; --soft: #f2f3f4;
+  --accent: #21497a; --accent2: #3e5c8a; --red: #b42318; --redsoft: #f7dedb; --blue: #dce7f4;
+  --fn: #3e5c8a; --rt: #2f7f79; --ui: #7a5a9a; --in: #9a7b2f; --ok: #1f7a4d; --oksoft: #ddf1e6;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: #fff; }
+body { font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif; color: var(--ink); font-size: 20px; position: relative; }
+.abs { position: absolute; }
+.logo { display: inline-flex; align-items: flex-end; gap: 3px; }
+.logo i { display: block; width: 5px; background: var(--ink); }
+.logo i:nth-child(1) { height: 10px; background: var(--light); } .logo i:nth-child(2) { height: 15px; } .logo i:nth-child(3) { height: 20px; }
+
+/* 사이드바 */
+#side { left: 0; top: 0; width: 300px; height: 1080px; background: var(--soft); border-right: 1px solid #e4e6e8; padding: 28px 20px; }
+#side .brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 700; margin: 4px 8px 30px; }
+#side .new { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; font-size: 19px; font-weight: 600; background: #fff; border: 1px solid var(--line); }
+#side .new b { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; align-items: center; justify-content: center; font-size: 20px; font-weight: 500; }
+#side .nav { margin: 18px 0 0; }
+#side .nav div { padding: 10px 14px; color: var(--muted); font-size: 18px; }
+#side h4 { margin: 26px 14px 8px; font-size: 15px; color: var(--light); font-weight: 600; }
+#side .item { overflow: hidden; border-radius: 8px; }
+#side .item .in { padding: 9px 14px; }
+#side .item b { display: block; font-size: 17px; font-weight: 600; }
+#side .item span { display: block; font-size: 14px; color: var(--muted); margin-top: 1px; }
+#side .item.cur { background: #e3e6ea; }
+#side .user { position: absolute; left: 20px; right: 20px; bottom: 26px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; font-size: 17px; }
+#side .user span { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
+
+/* 홈 인사 */
+#greet { left: 300px; width: 1620px; top: 290px; text-align: center; }
+#greet .logo i { width: 9px; } #greet .logo i:nth-child(1) { height: 18px; } #greet .logo i:nth-child(2) { height: 28px; } #greet .logo i:nth-child(3) { height: 38px; }
+#greet .name { display: flex; justify-content: center; align-items: center; gap: 16px; font-size: 30px; font-weight: 700; color: var(--muted); }
+#greet h1 { margin-top: 22px; font-size: 50px; font-weight: 600; letter-spacing: -0.5px; }
+
+/* 입력창 */
+#composer { width: 800px; height: 172px; border: 1px solid var(--line); border-radius: 18px; background: #fff; box-shadow: 0 6px 24px rgba(35,39,44,.07); padding: 20px 26px; }
+#composer .text { font-size: 22px; line-height: 1.45; height: 96px; overflow: hidden; white-space: pre-wrap; }
+#composer .ph { color: var(--light); }
+#composer .caret { display: inline-block; width: 2px; height: 26px; background: var(--ink); vertical-align: -5px; margin-left: 1px; }
+#composer .bar { position: absolute; left: 22px; right: 18px; bottom: 14px; display: flex; align-items: center; gap: 10px; }
+#composer .plus { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); font-size: 22px; }
+#composer .chip { font-size: 15px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; }
+#composer .send { margin-left: auto; width: 42px; height: 42px; border-radius: 12px; background: var(--ink); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+
+/* 대화 */
+#chat { left: 300px; top: 0; width: 1620px; height: 1080px; }
+#chat .title { position: absolute; left: 32px; top: 24px; font-size: 18px; font-weight: 600; color: var(--muted); }
+#view { position: absolute; left: 380px; top: 70px; width: 860px; height: 800px; overflow: hidden; }
+#msgs { position: absolute; left: 0; top: 0; width: 860px; padding-top: 10px; }
+.msg { overflow: hidden; }
+.msg .in { padding: 10px 0 18px; }
+.user .in { display: flex; justify-content: flex-end; }
+.bubble { max-width: 660px; background: var(--soft); border-radius: 18px; padding: 16px 22px; font-size: 21px; line-height: 1.5; }
+.agent .in { display: flex; gap: 16px; }
+.av { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--ink); display: inline-flex; align-items: flex-end; justify-content: center; gap: 3px; padding-bottom: 10px; }
+.av i { display: block; width: 4px; background: #fff; } .av i:nth-child(1) { height: 8px; opacity: .6; } .av i:nth-child(2) { height: 13px; } .av i:nth-child(3) { height: 18px; }
+.body { flex: 1; font-size: 21px; line-height: 1.55; padding-top: 6px; }
+.dots span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--light); margin-right: 7px; }
+.card { margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.card .hd { display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; background: var(--soft); font-weight: 700; font-size: 19px; }
+.card .hd em { font-style: normal; font-weight: 500; font-size: 15px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: #fff; }
+.row { display: flex; padding: 9px 22px; border-top: 1px solid #eceef0; font-size: 18px; }
+.row b { width: 130px; flex: none; color: var(--muted); font-weight: 500; }
+.go { margin-top: 14px; font-weight: 600; }
+.chips { display: flex; gap: 10px; margin-top: 12px; }
+.chips span { border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; font-size: 17px; color: var(--muted); }
+.chips span.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.stats { display: grid; grid-template-columns: 1.7fr 1fr 1fr 1fr; gap: 12px; margin-top: 14px; }
+.stat { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.stat .n { font-size: 34px; font-weight: 700; line-height: 1.1; }
+.stat .l { font-size: 15px; color: var(--muted); margin-top: 4px; }
+.stat.main { background: var(--soft); border-color: var(--soft); }
+.types { display: flex; gap: 10px; white-space: nowrap; margin-top: 8px; font-size: 14px; color: var(--muted); }
+.types i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; }
+.attach { margin-top: 16px; display: inline-flex; align-items: center; gap: 16px; border: 1px solid var(--line); border-radius: 14px; padding: 14px 22px 14px 16px; background: #fff; }
+.attach .ic { width: 48px; height: 58px; border-radius: 6px; background: var(--red); color: #fff; font-size: 13px; font-weight: 800; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; }
+.attach .t { font-size: 20px; font-weight: 700; } .attach .s { font-size: 15px; color: var(--muted); margin-top: 2px; }
+
+/* 컷 4: 사이트 조작 */
+#ops { left: 0; top: 0; width: 1920px; height: 1080px; background: #eceef0; }
+#ops .top { position: absolute; left: 48px; right: 48px; top: 26px; display: flex; align-items: center; gap: 14px; font-size: 20px; font-weight: 700; }
+#ops .live { margin-left: 8px; display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--red); background: #fff; border-radius: 999px; padding: 5px 14px; }
+#ops .live i { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+#ops .top .r { margin-left: auto; font-size: 16px; font-weight: 500; color: var(--muted); }
+#win { left: 48px; top: 100px; width: 1280px; height: 846px; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 40px rgba(35,39,44,.18); }
+#win .chrome { height: 46px; background: #f6f7f8; border-bottom: 1px solid #e2e4e7; display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+#win .chrome i { width: 12px; height: 12px; border-radius: 50%; background: #d4d7db; }
+#win .url { margin-left: 18px; flex: 1; height: 30px; border-radius: 8px; background: #fff; border: 1px solid #e2e4e7; font-size: 15px; color: var(--muted); display: flex; align-items: center; padding: 0 14px; }
+#win .url.on { border: 2px solid #2b6fd6; color: var(--ink); }
+#shots { position: absolute; left: 0; top: 46px; width: 1280px; height: 800px; background: #fff; }
+#shots img { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; display: none; }
+.focus { position: absolute; border: 3px solid #2b6fd6; border-radius: 4px; box-shadow: 0 0 0 6px rgba(43,111,214,.18); }
+.tag { position: absolute; color: #fff; font-size: 17px; font-weight: 700; padding: 6px 12px; border-radius: 6px; white-space: nowrap; }
+#pill { position: absolute; background: var(--ink); color: #fff; font-size: 18px; font-weight: 600; padding: 8px 14px; border-radius: 8px; white-space: nowrap; }
+#errbox { position: absolute; border: 4px solid var(--red); border-radius: 6px; box-shadow: 0 0 0 8px rgba(180,35,24,.16); }
+#hintbox { position: absolute; border: 3px solid #e0a800; background: rgba(255,214,10,.22); border-radius: 4px; }
+#panel { left: 1368px; top: 100px; width: 504px; height: 846px; background: #fff; border-radius: 12px; padding: 24px 28px; box-shadow: 0 10px 40px rgba(35,39,44,.10); }
+#panel h3 { font-size: 15px; color: var(--light); font-weight: 600; margin-bottom: 12px; }
+.step { display: flex; align-items: flex-start; gap: 14px; padding: 7px 0; }
+.step .dot { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); color: #fff; font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.step .nm { font-size: 20px; font-weight: 700; } .step .ds { font-size: 15px; color: var(--muted); margin-top: 2px; }
+.step.done .dot { background: var(--ink); border-color: var(--ink); }
+.step.act .dot { border-color: var(--accent); box-shadow: 0 0 0 5px rgba(33,73,122,.15); color: transparent; }
+.step.act .nm { color: var(--accent); }
+.step.wait { opacity: .45; } .step.wait .dot { color: transparent; }
+.pb { position: absolute; left: 28px; right: 28px; top: 318px; padding-top: 18px; border-top: 1px solid #eceef0; }
+.list { font-size: 16px; line-height: 1.3; }
+.list > div { display: flex; gap: 10px; padding: 6px 0; align-items: baseline; }
+.list b { flex: none; width: 50px; color: var(--light); font-weight: 600; }
+.list .p { flex: none; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.list .n { color: var(--muted); font-size: 15px; }
+.list .ok { margin-left: auto; color: var(--rt); font-weight: 700; flex: none; }
+.list .bad { margin-left: auto; color: var(--red); font-weight: 700; flex: none; }
+.list .st { margin-left: auto; flex: none; font-size: 14px; font-weight: 700; padding: 2px 8px; border-radius: 4px; }
+.st.run { background: var(--blue); color: var(--accent); } .st.pass { background: var(--oksoft); color: var(--ok); }
+.st.bug { background: var(--red); color: #fff; } .st.wait { background: var(--soft); color: var(--light); }
+.plan > div { border-radius: 8px; padding: 8px 10px; margin: 0 -10px; }
+.plan > div.sel { background: #fff7d6; box-shadow: inset 0 0 0 2px #e0a800; }
+.plan .why { display: block; font-size: 14px; color: #8a6d00; margin-top: 3px; }
+.sum { margin-top: 14px; font-size: 16px; color: var(--muted); }
+#verdict { margin-top: 14px; border: 2px solid var(--red); border-radius: 12px; padding: 14px 16px; background: #fffafa; }
+#verdict .h { display: flex; gap: 10px; align-items: center; font-weight: 700; font-size: 18px; }
+#verdict .h span { background: var(--red); color: #fff; font-size: 14px; padding: 3px 8px; border-radius: 4px; }
+#verdict .h em { margin-left: auto; font-style: normal; font-size: 14px; color: var(--muted); font-weight: 600; }
+#verdict p { font-size: 16px; line-height: 1.45; margin-top: 8px; }
+#verdict p b { display: inline-block; width: 44px; color: var(--muted); font-weight: 600; }
+#caption { left: 48px; width: 1824px; top: 972px; text-align: center; font-size: 26px; font-weight: 600; }
+
+/* 컷 6: PDF 뷰어 */
+#pdf { left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(35,39,44,.62); }
+#pwin { position: absolute; left: 140px; top: 36px; width: 1640px; height: 1008px; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+#pwin .tb { height: 58px; display: flex; align-items: center; gap: 14px; padding: 0 22px; border-bottom: 1px solid var(--line); font-size: 18px; }
+#pwin .tb .ic { width: 26px; height: 32px; border-radius: 4px; background: var(--red); }
+#pwin .tb .pg { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; color: var(--muted); }
+#pwin .tb .r { margin-left: auto; display: flex; gap: 22px; color: var(--muted); }
+#pclose { font-size: 24px; color: var(--ink); width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
+#pbody { position: absolute; left: 0; top: 58px; width: 1640px; height: 950px; background: #e3e5e8; overflow: hidden; }
+.page { position: absolute; width: 880px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+.page img { display: block; width: 880px; }
+.hl { position: absolute; background: rgba(255, 214, 10, .28); border: 3px solid #e0a800; border-radius: 4px; }
+
+/* 가짜 커서 */
+#cursor { left: 0; top: 0; width: 30px; height: 40px; z-index: 50; }
+#ripple { width: 60px; height: 60px; border-radius: 50%; border: 3px solid #2b6fd6; background: rgba(43,111,214,.15); z-index: 49; }
+</style>
+</head>
+<body>
+
+<div id="side" class="abs">
+  <div class="brand"><span class="logo"><i></i><i></i><i></i></span>WebTestPilot</div>
+  <div class="new"><b>+</b>새로 만들기</div>
+  <div class="nav"><div>검사 기록</div><div>보고서</div></div>
+  <h4>최근 항목</h4>
+  <div class="item cur" id="curItem"><div class="in"><b>Maison</b><span>13.124.7.113:8081</span></div></div>
+  <div class="item"><div class="in"><b>집터</b><span>54.180.42.43:8003</span></div></div>
+  <div class="item"><div class="in"><b>admin_page</b><span>13.124.7.113:8083</span></div></div>
+  <div class="item"><div class="in"><b>Maison</b><span>13.124.7.113:8080</span></div></div>
+  <div class="user"><span>QA</span>QA 팀</div>
+</div>
+
+<div id="greet" class="abs">
+  <div class="name"><span class="logo"><i></i><i></i><i></i></span>WebTestPilot</div>
+  <h1>오늘 어떤 도움을 드릴까요?</h1>
+</div>
+
+<div id="chat" class="abs">
+  <div class="title">Maison · 13.124.7.113:8081</div>
+  <div id="view"><div id="msgs">
+    <div class="msg user" data-in="M1"><div class="in"><div class="bubble" id="m1"></div></div></div>
+    <div class="msg agent" data-in="TH1" data-out="M2-0.05"><div class="in"><div class="av"><i></i><i></i><i></i></div><div class="body dots"><span></span><span></span><span></span></div></div></div>
+    <div class="msg agent" data-in="M2"><div class="in"><div class="av"><i></i><i></i><i></i></div><div class="body">
+      사이트와 .env를 확인했습니다. 아래 기본 설정으로 진행합니다.
+      <div class="card">
+        <div class="hd">테스트 설정 <em>기본값</em></div>
+        <div class="row" data-r="0"><b>대상 URL</b><span>http://13.124.7.113:8081/</span></div>
+        <div class="row" data-r="1"><b>탐색 범위</b><span>같은 도메인 전체 · 회원가입·로그인·장바구니 우선</span></div>
+        <div class="row" data-r="2"><b>로그인</b><span>.env의 테스트 계정 (maison_id · maison_pw)</span></div>
+        <div class="row" data-r="3"><b>화면</b><span>데스크톱 + 모바일(폭 390px)</span></div>
+        <div class="row" data-r="4"><b>쓰기 허용</b><span>허용 (테스트 서버, 로그아웃 주소 제외)</span></div>
+        <div class="row" data-r="5"><b>예산 한도</b><span>$30</span></div>
+        <div class="row" data-r="6"><b>모델</b><span>계획 claude-opus-5-5 · 판정 claude-sonnet-5-5</span></div>
+        <div class="row" data-r="7"><b>예상 시간</b><span>약 45분</span></div>
+      </div>
+      <div class="go" data-r="8">이 설정으로 테스트를 시작하겠습니다. 진행할까요?</div>
+      <div class="chips" data-r="9"><span id="yes">네</span><span>설정 바꾸기</span></div>
+    </div></div></div>
+    <div class="msg user" data-in="M3"><div class="in"><div class="bubble">네</div></div></div>
+    <div class="msg agent" data-in="M4"><div class="in"><div class="av"><i></i><i></i><i></i></div><div class="body">테스트를 시작합니다. 에이전트가 브라우저로 사이트를 직접 조작합니다.</div></div></div>
+    <div class="msg agent" data-in="TH2" data-out="M5-0.05"><div class="in"><div class="av"><i></i><i></i><i></i></div><div class="body dots"><span></span><span></span><span></span></div></div></div>
+    <div class="msg agent" data-in="M5"><div class="in"><div class="av"><i></i><i></i><i></i></div><div class="body">
+      <b>테스트가 완료되었습니다.</b> 47분 동안 19곳(페이지 종류 14개)을 탐색하고 시나리오 102개를 실행했습니다. 버그마다 재현 방법과 기대·실제 값을 보고서에 정리했습니다.
+      <div class="stats">
+        <div class="stat main"><div class="n">17건</div><div class="l">버그</div>
+          <div class="types"><span><i style="background:var(--fn)"></i>기능 9</span><span><i style="background:var(--rt)"></i>라우팅 2</span><span><i style="background:var(--ui)"></i>UI 4</span><span><i style="background:var(--in)"></i>입력 검증 2</span></div></div>
+        <div class="stat"><div class="n">12건</div><div class="l">화면 점검 결함</div></div>
+        <div class="stat"><div class="n">102개</div><div class="l">시나리오</div></div>
+        <div class="stat"><div class="n">$8.26</div><div class="l">비용 · 47분</div></div>
+      </div>
+      <div class="attach" id="attach"><div class="ic">PDF</div><div><div class="t">report.pdf</div><div class="s">PDF · 57쪽 · 4.4MB</div></div></div>
+    </div></div></div>
+  </div></div>
+</div>
+
+<div id="composer" class="abs">
+  <div class="text"><span id="ctext"></span><span id="caret" class="caret"></span><span id="ph" class="ph">테스트할 사이트 주소와 원하는 점검을 적어 주세요</span></div>
+  <div class="bar"><span class="plus">+</span><span class="chip">쓰기 허용</span><span class="send" id="send">↑</span></div>
+</div>
+
+<div id="ops" class="abs">
+  <div class="top"><span class="logo"><i></i><i></i><i></i></span>WebTestPilot<span class="live"><i></i>테스트 진행 중</span><span class="r">에이전트가 실제 브라우저를 조작하는 화면</span></div>
+  <div id="win" class="abs">
+    <div class="chrome"><i></i><i></i><i></i><div class="url" id="url"></div></div>
+    <div id="shots"></div>
+    <div class="focus" id="focus"></div>
+    <div id="hintbox"></div><div class="tag" id="hinttag" style="background:#8a6d00">화면 안내 → 기대값으로 사용</div>
+    <div id="pill"></div>
+    <div id="errbox"></div><div class="tag" id="errtag" style="background:var(--red)">결함 · 정확히 8자인데 거부</div>
+    <div class="tag" id="oktag" style="background:var(--ok)">통과 · /login으로 이동</div>
+  </div>
+  <div id="panel" class="abs">
+    <h3>진행 단계</h3>
+    <div class="step" id="s0"><div class="dot">✓</div><div><div class="nm">탐색</div><div class="ds"></div></div></div>
+    <div class="step" id="s1"><div class="dot">✓</div><div><div class="nm">계획</div><div class="ds"></div></div></div>
+    <div class="step" id="s2"><div class="dot">✓</div><div><div class="nm">실행</div><div class="ds"></div></div></div>
+    <div class="step" id="s3"><div class="dot">✓</div><div><div class="nm">재현</div><div class="ds"></div></div></div>
+
+    <div class="pb" id="b-explore"><h3>방문한 페이지</h3><div class="list">
+      <div data-l="0.2"><span class="p">/</span><span class="n">홈</span><span class="ok">✓</span></div>
+      <div data-l="6.2"><span class="p">/login</span><span class="n">.env 계정으로 로그인</span><span class="ok">✓</span></div>
+      <div data-l="7.6"><span class="p">/products</span><span class="n">상품 13개</span><span class="ok">✓</span></div>
+      <div data-l="10.0"><span class="p">/product/arc-pendant-light</span><span class="n">상세</span><span class="ok">✓</span></div>
+      <div data-l="11.5"><span class="p">/cart</span><span class="n">장바구니</span><span class="ok">✓</span></div>
+      <div data-l="13.1"><span class="p">/signup</span><span class="n">"8자 이상 입력해 주세요."</span><span class="ok">✓</span></div>
+    </div><div class="sum" data-l="13.6">… 모두 19곳 · 페이지 종류 14개</div></div>
+
+    <div class="pb" id="b-plan"><h3>/signup 시나리오 9개 (전체 102개)</h3><div class="list plan">
+      <div data-l="14.2"><b>S302</b><span>이미 가입된 이메일로 가입하면 거부된다</span></div>
+      <div data-l="14.9"><b>S305</b><span>7자 비밀번호로는 가입되지 않는다</span></div>
+      <div data-l="15.6"><b>S306</b><span>형식이 틀린 이메일로는 가입되지 않는다</span></div>
+      <div data-l="16.3"><b>S307</b><span>빈 폼 제출은 가입되지 않는다</span></div>
+      <div data-l="17.0"><b>S308</b><span>Sign In 링크는 로그인 페이지로 이동한다</span></div>
+      <div data-l="17.7" id="planSel"><b>S309</b><span>정확히 8자 비밀번호로는 가입된다(경계값)<span class="why">근거: 화면 안내 "8자 이상 입력해 주세요."</span></span></div>
+    </div></div>
+
+    <div class="pb" id="b-run"><h3>S309 · 행동 기록</h3><div class="list">
+      <div data-l="R0.3"><b>A0</b>/signup 열기<span class="ok">완료</span></div>
+      <div data-l="R2.9"><b>A1</b>Name에 "QA Demo" 입력<span class="ok">완료</span></div>
+      <div data-l="R6.5"><b>A2</b>Email에 테스트 주소 입력<span class="ok">완료</span></div>
+      <div data-l="R8.9"><b>A3</b>Password에 "abcd1234"(8자) 입력<span class="ok">완료</span></div>
+      <div data-l="R10.2"><b>A4</b>Create Account 누르기<span class="ok">완료</span></div>
+      <div data-l="R10.7"><b>응답</b>POST /api/auth/signup<span class="bad">400</span></div>
+    </div>
+    <div id="verdict">
+      <div class="h"><span>버그</span>입력 검증 · S309.C1<em>확신 중간 · 재현됨</em></div>
+      <p><b>기대</b>안내 "8자 이상 입력해 주세요." → 8자는 가입돼야 함</p>
+      <p><b>실제</b>"비밀번호는 8자 이상이어야 합니다." 오류로 거부</p>
+    </div></div>
+
+    <div class="pb" id="b-next"><h3>시나리오 진행</h3><div class="list">
+      <div><b>S309</b><span class="p">정확히 8자 비밀번호로 가입</span><span class="st bug">버그</span></div>
+      <div><b>S308</b><span class="p">Sign In 링크 → 로그인 페이지</span><span class="st run" id="s308st">실행 중</span></div>
+      <div><b>S307</b><span class="p">빈 폼 제출</span><span class="st wait">대기</span></div>
+      <div><b>S306</b><span class="p">형식이 틀린 이메일</span><span class="st wait">대기</span></div>
+      <div><b>S305</b><span class="p">7자 비밀번호</span><span class="st wait">대기</span></div>
+    </div><div class="sum" id="nextSum">판정을 기록하고 남은 시나리오를 이어서 실행합니다. 모두 끝나면 PDF 보고서를 만듭니다.</div></div>
+  </div>
+  <div id="caption" class="abs"></div>
+</div>
+
+<div id="pdf" class="abs">
+  <div id="pwin">
+    <div class="tb"><span class="ic"></span><b>report.pdf</b><span class="pg" id="pg">1 / 57</span><span class="r"><span>100%</span><span>⤓</span><span id="pclose">✕</span></span></div>
+    <div id="pbody">
+      <div class="page" id="pg1"><img src="assets/pdf/p01.png"><div class="hl" data-box="897,592,1132,772"></div></div>
+      <div class="page" id="pg2"><img src="assets/pdf/p02.png"><div class="hl" id="hl6" data-box="111,832,1132,900"></div></div>
+      <div class="page" id="pg11"><img src="assets/pdf/p11.png">
+        <div class="hl" data-box="298,240,1138,386"></div>
+        <div class="hl" data-box="100,396,800,578"></div>
+        <div class="hl" data-box="298,588,1034,1036"></div>
+        <div class="hl" data-box="100,1246,1138,1392"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<svg id="cursor" class="abs" viewBox="0 0 30 40"><path d="M3 2 L3 32 L10.5 25 L15.5 37 L20.5 35 L15.5 23.5 L26 23.5 Z" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
+<div id="ripple" class="abs"></div>
+
+<script src="assets/site/frames.js"></script>
+<script src="assets/explore/frames.js"></script>
+<script>
+// ── 시간표(초) ──────────────────────────────────────────────
+const PROMPT = 'http://13.124.7.113:8081/ 쇼핑몰을 테스트해 줘. 아이디·비밀번호는 .env에 적어 뒀으니 그 계정으로 로그인해서 진행해 줘. 회원가입·로그인·장바구니 흐름을 중심으로 입력값 경계와 오류 처리까지 확인해 줘.';
+const TYPE0 = 2.0, TYPE1 = 8.4, SEND = 8.6;           // 프롬프트 입력·전송
+const TL = { M1: 8.9, TH1: 9.3, M2: 10.5, M3: 15.35, M4: 15.9 };
+const YES0 = 14.75, YES_SEND = 15.25;                   // "네" 입력·전송
+const C4 = 17.8;                                        // 컷 4 시작
+const O = 20.6;                                         // 컷 4 안에서 S309 행동(예전 시간표의 0초)이 시작하는 시각
+const CUT = 42.5;                                       // 컷 4 길이
+const CE = C4 + CUT;                                    // 컷 4 끝
+Object.assign(TL, { TH2: CE + 0.1, M5: CE + 0.7 });
+const ATTACH_CLICK = CE + 4.9;
+const V0 = CE + 5.7;                                    // PDF 뷰어
+const T = Math.round(V0 + 27);                          // 전체 길이
+const FPS = 30;
+const BX = 48, BY = 146;    // 녹화 화면 원점(화면 좌표)
+const S = 880 / 1242;       // PDF 쪽 이미지 축소 비율
+const PH = 1756 * S;
+
+const $ = (s) => document.querySelector(s);
+const clamp = (x) => x < 0 ? 0 : x > 1 ? 1 : x;
+const ease = (x) => { x = clamp(x); return x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; };
+const ep = (t, a, b) => ease((t - a) / (b - a));
+const lerp = (a, b, k) => a + (b - a) * k;
+const win = (t, a, b, f = .3) => ep(t, a, a + f) * (1 - ep(t, b - f, b));
+const tv = (s) => { const m = String(s).match(/^([A-Z]+\d*)([+-][\d.]+)?$/); return m ? TL[m[1]] + (+m[2] || 0) : +s; };
+
+// ── 컷 4 화면 시간표(컷 4 안의 시각) ─────────────────────────
+let SHOTS = [], FIELDS = {}, BTN, LINK308;
+function buildShots() {
+  const box = $('#shots');
+  const add = (f, t, url) => { const im = new Image(); im.src = f.src; box.appendChild(im); SHOTS.push({ ...f, t, url, el: im }); };
+  // 로그인 + 탐색
+  const ex = window.EXPLORE.frames.map((f) => ({ ...f, src: 'assets/explore/' + f.file }));
+  const at = { home: 0, login: 1.6, 'email-click': 2.4, 'pw-click': 4.0, 'login-done': 6.2, products: 7.5, 'products-scrolled': 8.7, product: 9.9, cart: 11.4, 's308-start': 35.4, 's308-done': 37.4 };
+  let k = 0, last = null;
+  ex.forEach((f) => {
+    if (f.label !== last) k = 0; last = f.label;
+    let t = at[f.label];
+    if (f.label === 'email-key') t = 2.6 + 0.25 * k++;
+    if (f.label === 'pw-key') t = 4.2 + 0.12 * k++;
+    add(f, t, f.url);
+  });
+  LINK308 = ex.find((f) => f.label === 's308-done').at;
+  // S309 (예전 시간표를 O만큼 민다)
+  const fr = window.FRAMES.frames;
+  fr.filter((f) => f.kind === 'click').forEach((c) => FIELDS[c.field] = c.at);
+  BTN = fr.find((f) => f.kind === 'result').at;
+  const plan = { Name: [1.8, 0.12], Email: [3.8, 0.07], Password: [7.4, 0.16] };
+  let field = null; k = 0;
+  fr.forEach((f) => {
+    let t;
+    if (f.kind === 'load') t = 13.0 - O;
+    else if (f.kind === 'click') { field = f.field; k = 0; t = plan[field][0]; }
+    else if (f.kind === 'key') { k++; t = plan[field][0] + 0.2 + (k - 1) * plan[field][1]; }
+    else t = 10.6;
+    add({ ...f, src: 'assets/site/' + f.file }, O + t, window.FRAMES.base + '/signup');
+  });
+  SHOTS.sort((a, b) => a.t - b.t);
+}
+
+// ── 커서 ────────────────────────────────────────────────────
+let PATH, CLICKS;
+function cursorPath() {
+  const c = (x, y) => [BX + x, BY + y];
+  const ct = (s, x, y) => [C4 + s, BX + x, BY + y];
+  const r = (s) => C4 + O + s;
+  const P = [
+    ct(0, 900, 600), ct(1.1, 1126, 40), ct(1.5, 1126, 40), ct(2.3, 560, 366), ct(3.5, 560, 366), ct(3.9, 560, 462),
+    ct(5.1, 560, 462), ct(5.6, 700, 566), ct(6.4, 700, 566), ct(7.0, 647, 40), ct(8.8, 647, 40), ct(9.4, 181, 565),
+    ct(10.4, 181, 565), ct(11.0, 1214, 40), ct(11.5, 1214, 40), [C4 + 12.0, 470, 124], [C4 + 13.0, 470, 124],
+    ct(13.8, 1000, 480), [r(0.4), ...c(1000, 480)],
+    [r(1.6), ...c(FIELDS.Name.x - 120, FIELDS.Name.y)], [r(3.0), ...c(FIELDS.Name.x - 120, FIELDS.Name.y)],
+    [r(3.6), ...c(FIELDS.Email.x - 120, FIELDS.Email.y)], [r(6.6), ...c(FIELDS.Email.x - 120, FIELDS.Email.y)],
+    [r(7.2), ...c(FIELDS.Password.x - 120, FIELDS.Password.y)], [r(9.2), ...c(FIELDS.Password.x - 120, FIELDS.Password.y)],
+    [r(9.9), ...c(BTN.x + 60, BTN.y)], [r(12), ...c(BTN.x + 260, BTN.y + 60)],
+    ct(35.8, 900, 700), ct(36.8, LINK308.x, LINK308.y), ct(37.6, LINK308.x, LINK308.y), ct(39.5, 980, 560),
+    [CE + 2.4, 1500, 980], [CE + 4.4, '#attach'], [CE + 5.4, '#attach'],
+    [V0 + 9.6, 1300, 760], [V0 + 10.6, '#hl6'], [V0 + 11.6, '#hl6'], [V0 + 12.6, 1640, 760],
+    [V0 + 19.8, 1640, 760], [V0 + 20.6, '#pclose'],
+  ];
+  CLICKS = [1.3, 2.4, 4.0, 5.7, 7.1, 9.5, 11.1, 12.05].map((s) => C4 + s)
+    .concat([1.8, 3.8, 7.4, 10.1].map(r), [C4 + 37.0, ATTACH_CLICK, V0 + 10.8, V0 + 20.85]);
+  return P;
+}
+const cursorOn = () => [[C4 + 0.2, CE - 0.4], [CE + 2.4, V0 + 21.2]];
+
+function pt(p) {
+  if (typeof p[1] === 'string') { const r = $(p[1]).getBoundingClientRect(); return [r.left + Math.min(r.width / 2, 140), r.top + r.height / 2]; }
+  return [p[1], p[2]];
+}
+function placeCursor(t) {
+  const on = cursorOn().reduce((m, [a, b]) => Math.max(m, win(t, a, b, .3)), 0);
+  const cur = $('#cursor'), rip = $('#ripple');
+  cur.style.opacity = on;
+  if (!on) { rip.style.opacity = 0; return; }
+  const i = PATH.findIndex((p) => p[0] > t);
+  let x, y;
+  if (i === -1) [x, y] = pt(PATH[PATH.length - 1]);
+  else if (i === 0) [x, y] = pt(PATH[0]);
+  else { const a = pt(PATH[i - 1]), b = pt(PATH[i]); const k = ease((t - PATH[i - 1][0]) / (PATH[i][0] - PATH[i - 1][0])); x = lerp(a[0], b[0], k); y = lerp(a[1], b[1], k); }
+  const press = CLICKS.some((c) => t >= c && t < c + .12);
+  cur.style.transform = `translate(${x - 3}px, ${y - 2}px) scale(${press ? .88 : 1})`;
+  const c = CLICKS.find((c) => t >= c && t < c + .5);
+  if (c !== undefined) { const k = (t - c) / .5; rip.style.opacity = 1 - k; rip.style.transform = `translate(${x - 30}px, ${y - 30}px) scale(${.3 + k})`; }
+  else rip.style.opacity = 0;
+}
+
+// ── 컷 1·2·3·5: 채팅 ────────────────────────────────────────
+function renderChat(t) {
+  const back0 = V0 + 23.3, back1 = V0 + 25.1;   // 홈으로 돌아가기
+  const k = ep(t, SEND, SEND + .7) * (1 - ep(t, back0, back1));
+  const comp = $('#composer');
+  comp.style.left = lerp(710, 680, k) + 'px';
+  comp.style.top = lerp(456, 884, k) + 'px';
+  comp.style.width = lerp(800, 860, k) + 'px';
+  let text = '';
+  if (t >= TYPE0 && t < SEND) text = PROMPT.slice(0, Math.floor(clamp((t - TYPE0) / (TYPE1 - TYPE0)) * PROMPT.length));
+  else if (t >= YES0 && t < YES_SEND + .05) text = '네';
+  $('#ctext').textContent = text;
+  $('#ph').style.display = text ? 'none' : '';
+  const typing = (t >= 1.2 && t < SEND) || (t >= YES0 - .5 && t < YES_SEND + .05);
+  $('#caret').style.opacity = typing || Math.floor(t * 2) % 2 === 0 ? 1 : 0;
+  const press = (t >= SEND - .15 && t < SEND + .05) || (t >= YES_SEND - .1 && t < YES_SEND + .05);
+  $('#send').style.transform = `scale(${press ? .85 : 1})`;
+  const g = t < 40 ? 1 - ep(t, SEND - .3, SEND + .3) : ep(t, back0 + 1, back1 + .4);
+  $('#greet').style.opacity = g;
+  $('#greet').style.transform = `translateY(${-30 * (1 - g)}px)`;
+
+  // 사이드바: 이번 검사 세션이 맨 위에 생겼다가, 홈으로 돌아갈 때 사라진다
+  const ci = $('#curItem');
+  const h = ep(t, TL.M1 - .3, TL.M1 + .2) * (1 - ep(t, back0, back0 + .8));
+  ci.style.height = h * ci.firstElementChild.offsetHeight + 'px';
+  ci.style.opacity = h;
+
+  $('#m1').textContent = PROMPT;
+  $('#yes').className = t >= YES_SEND ? 'on' : '';
+  $('#chat').style.opacity = (t < 40 ? ep(t, TL.M1 - .2, TL.M1 + .2) : 1) * (1 - ep(t, V0 + 22.1, V0 + 23.3));
+  document.querySelectorAll('.msg').forEach((m) => {
+    const a = tv(m.dataset.in), b = m.dataset.out ? tv(m.dataset.out) : 1e9;
+    const hh = ep(t, a, a + .35) * (1 - ep(t, b, b + .25));
+    m.style.height = hh * m.firstElementChild.offsetHeight + 'px';
+    m.style.opacity = hh;
+  });
+  document.querySelectorAll('[data-r]').forEach((r) => r.style.opacity = ep(t, TL.M2 + .3 + .2 * r.dataset.r, TL.M2 + .6 + .2 * r.dataset.r));
+  document.querySelectorAll('.dots span').forEach((d, i) => d.style.opacity = .35 + .65 * (0.5 + 0.5 * Math.sin(t * 9 - i * 1.2)));
+  const msgs = $('#msgs');
+  msgs.style.transform = `translateY(${-Math.max(0, msgs.offsetHeight - 800 + 10)}px)`;
+}
+
+// ── 컷 4: 탐색 → 계획 → 실행(S309) → 다음 시나리오(S308) ─────
+function box(el, x, y, w, h, o) { Object.assign(el.style, { left: x + 'px', top: 46 + y + 'px', width: w + 'px', height: h + 'px', opacity: o, display: o ? 'block' : 'none' }); }
+function renderOps(t) {
+  const o = win(t, C4 - 0.6, CE, .6);
+  const ops = $('#ops');
+  ops.style.opacity = o;
+  ops.style.display = o ? '' : 'none';
+  if (!o) return;
+  ops.style.transform = `scale(${lerp(1.03, 1, ep(t, C4 - .6, C4))})`;
+  const ct = t - C4, rt = ct - O;  // rt: S309 행동 시각
+
+  let cur = SHOTS[0];
+  for (const f of SHOTS) if (ct >= f.t) cur = f;
+  SHOTS.forEach((f) => f.el.style.display = f === cur ? 'block' : 'none');
+  const url = $('#url');
+  const typingUrl = ct >= 12.05 && ct < 13.0;
+  const target = '13.124.7.113:8081/signup';
+  url.textContent = typingUrl ? target.slice(0, Math.ceil(clamp((ct - 12.15) / 0.7) * target.length)) : cur.url.replace(/^https?:\/\//, '');
+  url.className = typingUrl ? 'url on' : 'url';
+
+  // 입력칸 강조
+  const rings = [[{ x: 640, y: 366 }, 2.4, 3.5], [{ x: 640, y: 462 }, 4.0, 5.1],
+    [FIELDS.Name, O + 1.8, O + 3.0], [FIELDS.Email, O + 3.8, O + 6.6], [FIELDS.Password, O + 7.4, O + 9.2]];
+  const ring = rings.find(([, a, b]) => ct >= a && ct < b);
+  if (ring) box($('#focus'), ring[0].x - 227, ring[0].y - 27, 454, 54, 1); else $('#focus').style.display = 'none';
+
+  // 탐색 중 발견한 화면 안내 → 기대값
+  const hb = win(ct, 13.3, 21.2, .3);
+  box($('#hintbox'), 408, 584, 150, 26, hb);
+  Object.assign($('#hinttag').style, { opacity: hb, left: '572px', top: 46 + 580 + 'px' });
+
+  const pk = win(rt, 7.6, 11.0, .2);
+  const pill = $('#pill');
+  pill.style.opacity = pk;
+  if (pk) {
+    const n = SHOTS.filter((f) => f.kind === 'key' && f.field === 'Password' && ct >= f.t).length;
+    pill.textContent = `"${'abcd1234'.slice(0, n)}" · ${n}자`;
+    pill.style.left = FIELDS.Password.x + 248 + 'px'; pill.style.top = 46 + FIELDS.Password.y - 20 + 'px';
+  }
+  const e = win(rt, 10.8, 35.2 - O, .4);
+  box($('#errbox'), 410, 312, 460, 67, e);
+  $('#errbox').style.transform = `scale(${1 + .015 * Math.sin((rt - 10.8) * 6)})`;
+  Object.assign($('#errtag').style, { opacity: e, left: '880px', top: 46 + 328 + 'px' });
+  const ok = win(ct, 37.9, CUT, .3);
+  Object.assign($('#oktag').style, { opacity: ok, left: '880px', top: 46 + 200 + 'px' });
+
+  // 단계
+  const st = (id, cls, ds) => { const el = $(id); el.className = 'step ' + cls; el.querySelector('.ds').textContent = ds; };
+  const visited = $('#b-explore').querySelectorAll('.list [data-l]');
+  const nv = [...visited].filter((d) => ct >= +d.dataset.l).length;
+  st('#s0', ct < 13.6 ? 'act' : 'done', ct < 13.6 ? `방문 ${nv}곳 · 로그인 ${ct >= 6.2 ? '완료' : '중'}` : '19곳 · 페이지 종류 14개');
+  st('#s1', ct < 13.6 ? 'wait' : ct < 20.6 ? 'act' : 'done', ct < 13.6 ? '화면 문구에서 기대값 도출' : '시나리오 102개');
+  const rep = rt >= 11.0 && ct < 33.8;
+  st('#s2', ct < 20.6 ? 'wait' : rep ? 'done' : 'act', ct < 35.2 ? 'S309 · 정확히 8자 비밀번호로 가입' : 'S308 · Sign In 링크 이동');
+  st('#s3', rt < 11.0 ? 'wait' : ct < 33.8 ? 'act' : 'done', ct < 33.8 ? '버그 후보를 다시 실행해 확인' : 'S309 재현됨 → 버그로 기록');
+
+  // 패널 본문
+  const show = (id, a, b) => { const v = win(ct, a, b, .35); const el = $(id); el.style.opacity = v; el.style.display = v ? '' : 'none'; return v; };
+  show('#b-explore', -1, 13.9);
+  show('#b-plan', 13.7, 21.0);
+  show('#b-run', 20.8, 35.3);
+  show('#b-next', 35.1, CUT + 1);
+  document.querySelectorAll('#panel [data-l]').forEach((l) => {
+    const a = l.dataset.l[0] === 'R' ? O + +l.dataset.l.slice(1) : +l.dataset.l;
+    l.style.opacity = ep(ct, a, a + .3);
+  });
+  $('#planSel').className = ct >= 19.0 ? 'sel' : '';
+  $('#verdict').style.opacity = ep(rt, 11.3, 11.8);
+  $('#verdict').style.transform = `translateY(${12 * (1 - ep(rt, 11.3, 11.8))}px)`;
+  const pass = ct >= 37.9;
+  $('#s308st').className = 'st ' + (pass ? 'pass' : 'run');
+  $('#s308st').textContent = pass ? '통과' : '실행 중';
+  $('#nextSum').style.opacity = ep(ct, 38.6, 39.0);
+
+  const caps = [[0, 'ink', '탐색: .env의 테스트 계정으로 로그인하고 페이지를 돌아보며 구조를 파악합니다'],
+    [13.6, 'ink', '계획: 화면 안내 "8자 이상 입력해 주세요."를 기대값으로 삼아 경계값 시나리오를 만듭니다'],
+    [20.8, 'ink', '실행: 정확히 8자 비밀번호로 가입을 시도합니다'],
+    [O + 10.6, 'red', '8자인데도 "8자 이상이어야 합니다"로 거부 → 입력 검증 결함으로 판정'],
+    [35.2, 'ink', '판정을 기록하고 다음 시나리오로 넘어갑니다 (S308 · Sign In 링크 이동)']];
+  let ci = 0; caps.forEach((c, i) => { if (ct >= c[0]) ci = i; });
+  const cap = $('#caption');
+  cap.textContent = caps[ci][2];
+  cap.style.opacity = ci === 0 ? 1 : ep(ct, caps[ci][0], caps[ci][0] + .4);
+  cap.style.color = `var(--${caps[ci][1]})`;
+}
+
+// ── 컷 6: PDF 뷰어 ──────────────────────────────────────────
+function renderPdf(t) {
+  const o = ep(t, V0 - .5, V0) * (1 - ep(t, V0 + 21.0, V0 + 21.5));
+  const el = $('#pdf');
+  el.style.opacity = o;
+  el.style.display = o ? '' : 'none';
+  if (!o) return;
+  $('#pwin').style.transform = `scale(${lerp(.96, 1, ep(t, V0 - .5, V0))})`;
+  const vt = t - V0;
+  const scroll = lerp(0, 347, ep(vt, 3.2, 4.4)) + lerp(0, 1504 - 347, ep(vt, 7.4, 9.0));
+  const jump = ep(vt, 11.1, 11.5);
+  const cx = (1640 - 880) / 2;
+  $('#pg1').style.cssText = `left:${cx}px; top:${24 - scroll}px; opacity:${1 - jump}`;
+  $('#pg2').style.cssText = `left:${cx}px; top:${24 + PH + 24 - scroll}px; opacity:${1 - jump}`;
+  const s11 = lerp(0, 1244 + 48 - 950, ep(vt, 16.0, 17.4));  // 11쪽 아래(대상별 기대와 실제)까지
+  $('#pg11').style.cssText = `left:${cx}px; top:${24 - s11}px; opacity:${jump}`;
+  $('#pg').textContent = jump > .5 ? '11 / 57' : (scroll > 900 ? '2 / 57' : '1 / 57');
+  $('#pg1').querySelector('.hl').style.opacity = win(vt, 4.8, 7.3);
+  $('#hl6').style.opacity = win(vt, 9.6, 11.4);
+  // 요약 기대·실제 → 재현 방법 → 검사 시점 화면 → (스크롤) 대상별 기대와 실제
+  const hs = $('#pg11').querySelectorAll('.hl');
+  [[11.9, 13.1], [13.2, 14.5], [14.6, 16.0], [17.6, 21]].forEach(([a, b], i) => hs[i].style.opacity = win(vt, a, b));
+}
+
+function render(t) {
+  t = ((t % T) + T) % T;
+  renderChat(t);
+  renderOps(t);
+  renderPdf(t);
+  placeCursor(t);
+}
+
+window.ready = (async () => {
+  document.querySelectorAll('.hl[data-box]').forEach((h) => {
+    const [a, b, c, d] = h.dataset.box.split(',').map(Number);
+    Object.assign(h.style, { left: a * S + 'px', top: b * S + 'px', width: (c - a) * S + 'px', height: (d - b) * S + 'px' });
+  });
+  buildShots();
+  PATH = cursorPath();
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((im) => im.decode().catch(() => {})));
+  render(0);
+  return true;
+})();
+
+// 캡처가 아니면 실시간으로 반복 재생한다(브라우저에서 바로 틀 때)
+if (!location.search.includes('capture')) {
+  window.ready.then(() => { const s = performance.now(); const loop = (n) => { render((n - s) / 1000); requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
+}
+</script>
+</body>
+</html>

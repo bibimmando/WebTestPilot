@@ -5,13 +5,13 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Policy } from './browser.ts';
 import type { StorageState } from './login.ts';
 import { validate, type Plan } from './plan.ts';
 import { specs } from './generate.ts';
-import { reconcile, type Entry, type Reconciled } from './reconcile.ts';
+import { reconcile, type Entry, type Reconciled, type ScenarioResult } from './reconcile.ts';
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 const PLAYWRIGHT_CLI = join(dirname(createRequire(import.meta.url).resolve('@playwright/test/package.json')), 'cli.js');
@@ -63,7 +63,14 @@ export async function runPlan(o: { plan: Plan; policy: Policy; runDir: string; t
       cwd: o.runDir, env: { ...childEnv(o.hideEnv), QA_RUN_DIR: o.runDir, QA_TIMEOUT_MS: String(timeoutMs), ...(stateDir ? { QA_STORAGE_STATE: join(stateDir, 'state.json') } : {}) },
     });
     let output = '';
-    child.stdout.on('data', d => { output += d; });
+    // GUI 진행 이벤트(live.ts, QA_EVENTS=1일 때만 나옴)는 로그에 넣지 않고(화면 프레임이 크다) 이 프로세스의 표준 출력으로 넘긴다.
+    let pending = '';
+    child.stdout.on('data', d => {
+      pending += d;
+      const lines = pending.split('\n'); pending = lines.pop()!;
+      for (const l of lines) if (l.startsWith('@qa ')) process.stdout.write(l + '\n'); else output += l + '\n';
+    });
+    child.stdout.on('end', () => { output += pending; });
     child.stderr.on('data', d => { output += d; });
     child.on('error', e => { output += `\n${e}`; });
     child.on('close', code => { writeFileSync(join(o.runDir, 'playwright.log'), output); resolve(code); });
@@ -82,7 +89,36 @@ export async function runPlan(o: { plan: Plan; policy: Policy; runDir: string; t
   return result;
 }
 
-const RUNTIME_SOURCES = ['fixture.ts', 'browser.ts', 'plan.ts', 'rules.ts'];
+/**
+ * 시작 조건이 실패한 시나리오를 등록된 초기화 뒤 한 번 다시 돌려, 시작 조건이 맞으면 그 결과로 바꾼다(모델 없음).
+ * 쓰기 허용 실행은 시나리오끼리 서버 상태를 공유해 앞 시나리오가 읽음·삭제한 상태로 뒤 시나리오가 시작한다(집터 11/17: 시작 조건 실패 5→10).
+ * 다시 돌려도 실패하면 첫 결과를 그대로 둔다. 바꾼 결과의 증거 경로는 다시 돌린 폴더를 가리키게 바꾼다.
+ * shortcut: run.requirements(요구사항별 검사 수)는 첫 실행 기준 그대로다. 요구사항을 준 실행에서 다시 돌린 시나리오가 생기면 다시 세야 한다.
+ */
+export async function retryFailedStart(run: RunResult, o: { plan: Plan; policy: Policy; runDir: string; reset: () => Promise<{ ok: boolean; reason?: string; storageState?: StorageState }>;
+  storageState?: StorageState; hideEnv?: string[]; workers?: number }): Promise<{ retried: string[]; recovered: string[]; reason?: string }> {
+  const ids = run.scenarios.filter(s => s.precondition === 'failed').map(s => s.id);
+  if (!ids.length) return { retried: [], recovered: [] };
+  const r = await o.reset();
+  if (!r.ok) return { retried: [], recovered: [], reason: `초기화 실패: ${r.reason ?? '?'}` };
+  const again = await runPlan({ plan: o.plan, policy: o.policy, runDir: o.runDir, only: ids, workers: o.workers, storageState: r.storageState ?? o.storageState, hideEnv: o.hideEnv });
+  const rel = relative(run.runDir, resolve(o.runDir)).split(sep).join('/');
+  const moved = (p: string) => `${rel}/${p}`;
+  const recovered: string[] = [];
+  for (const id of ids) {
+    const s = again.scenarios.find(x => x.id === id);
+    if (!s || s.precondition === 'failed' || s.start !== 'ok') continue;
+    const fixed: ScenarioResult = { ...s, retriedFrom: rel, ...(s.startEvidence ? { startEvidence: s.startEvidence.map(moved) } : {}),
+      steps: s.steps.map(x => ({ ...x, ...(x.evidence ? { evidence: x.evidence.map(moved) } : {}), ...(x.before ? { before: x.before.map(moved) } : {}) })),
+      checks: s.checks.map(x => ({ ...x, ...(x.evidence ? { evidence: x.evidence.map(moved) } : {}), ...(x.visual ? { visual: { ...x.visual, image: moved(x.visual.image) } } : {}) })) };
+    run.scenarios[run.scenarios.findIndex(x => x.id === id)] = fixed;
+    recovered.push(id);
+  }
+  writeFileSync(join(run.runDir, 'results.json'), JSON.stringify(run, null, 2));
+  return { retried: ids, recovered };
+}
+
+const RUNTIME_SOURCES = ['fixture.ts', 'browser.ts', 'plan.ts', 'rules.ts', 'live.ts'];
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** 실행 코드에 키·토큰을 넘기지 않는다. */

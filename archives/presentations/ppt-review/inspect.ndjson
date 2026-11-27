@@ -1,0 +1,30 @@
+{"kind":"slide","id":"sl/y90nupkv","slide":1,"title":"Slide 1","textShapes":0}
+{"kind":"shape","id":"sh/h072l4jy","slide":1,"name":"사각형: 둥근 모서리 32","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/54r2poju","slide":1,"name":"사각형: 둥근 모서리 36","bbox":[21.93,43.23,15.12,45.35]}
+{"kind":"image","id":"im/t8jihgzm","slide":1,"name":"그림 17","bbox":[0,0,960,540]}
+{"kind":"slide","id":"sl/hwbqtkby","slide":2,"title":"Slide 2","textShapes":0}
+{"kind":"shape","id":"sh/4r2pwnut","slide":2,"name":"사각형: 둥근 모서리 86","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/2l4r6hc7","slide":2,"name":"사각형: 둥근 모서리 88","bbox":[21.93,111.23,15.12,45.35]}
+{"kind":"image","id":"im/vupsfmdg","slide":2,"name":"그림 32","bbox":[0,0,960,540]}
+{"kind":"slide","id":"sl/ofy9wn61","slide":3,"title":"Slide 3","textShapes":0}
+{"kind":"shape","id":"sh/a5s7a9gb","slide":3,"name":"사각형: 둥근 모서리 90","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/w7apcjyh","slide":3,"name":"사각형: 둥근 모서리 92","bbox":[21.93,176.56,15.12,45.35]}
+{"kind":"image","id":"im/kf2ho7yh","slide":3,"name":"그림 32","bbox":[0,0,960,540]}
+{"kind":"slide","id":"sl/jyx0ra1s","slide":4,"title":"Slide 4","textShapes":0}
+{"kind":"shape","id":"sh/m1c7ah8v","slide":4,"name":"사각형: 둥근 모서리 95","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/kzup87qp","slide":4,"name":"사각형: 둥근 모서리 97","bbox":[21.93,247.23,15.12,45.35]}
+{"kind":"image","id":"im/mx0zy5k7","slide":4,"name":"그림 37","bbox":[0,0,960,540]}
+{"kind":"slide","id":"sl/i107q5of","slide":5,"title":"Slide 5","textShapes":0}
+{"kind":"shape","id":"sh/ids3mxsb","slide":5,"name":"사각형: 둥근 모서리 77","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/ruxkz2l0","slide":5,"name":"사각형: 둥근 모서리 79","bbox":[21.93,313.9,15.12,45.35]}
+{"kind":"image","id":"im/x0rql4ve","slide":5,"name":"그림 13","bbox":[0,0,960,540]}
+{"kind":"slide","id":"sl/x8f69ofe","slide":6,"title":"Slide 6","textShapes":0}
+{"kind":"shape","id":"sh/h072hk3m","slide":6,"name":"사각형: 둥근 모서리 93","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/fy5kfulg","slide":6,"name":"사각형: 둥근 모서리 95","bbox":[21.93,383.23,15.12,45.35]}
+{"kind":"image","id":"im/hknypkr2","slide":6,"name":"그림 35","bbox":[0,0,960,540]}
+{"kind":"image","id":"im/edgzqpsv","slide":6,"name":"그림 39","bbox":[533.92,100.67,409.26,270]}
+{"kind":"image","id":"im/fep0zu90","slide":6,"name":"그림 41","bbox":[154.39,120,241.71,232.33]}
+{"kind":"slide","id":"sl/gnmp4jqx","slide":7,"title":"Slide 7","textShapes":0}
+{"kind":"shape","id":"sh/uhkvm9wv","slide":7,"name":"사각형: 둥근 모서리 81","bbox":[16.83,31.89,25.32,476.22]}
+{"kind":"shape","id":"sh/4nmdsjux","slide":7,"name":"사각형: 둥근 모서리 83","bbox":[21.93,448.56,15.12,45.35]}
+{"kind":"image","id":"im/il83258v","slide":7,"name":"그림 23","bbox":[0,0,960,540]}

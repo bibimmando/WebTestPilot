@@ -1,6 +1,9 @@
-# 팀원 1 작업 공간
+# 팀원 1 — 전처리·URL 관리·크롤링
 
-- 이름 / GitHub 아이디: bibimmando
-- 담당 모듈: 총괄·최종 병합
-- 작업 브랜치: `feature/member-01/<작업명>`
-- PR 대상: `development`
+- 담당자: `bibimmando`.
+- 현재 제품 소스: [`integration/preprocessor/`](../../integration/preprocessor/).
+- [전처리 사용법·출력](../../integration/preprocessor/README.md).
+- [입력·조작 증거 규격](../../integration/docs/AI_INPUT_CONTRACT.md).
+- [통합 개발 기준](../../integration/DEVELOPMENT.md).
+
+기존 전처리 소스·테스트·문서는 통합 디렉터리로 이동했다. 앞으로 전처리 개발은 `integration/preprocessor/`에서 진행한다.

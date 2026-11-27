@@ -225,6 +225,10 @@ test('시스템 판정: 끝난 항목은 반드시 판정하고, 끝나지 않�
   assert.equal(level({ ...triaged, captureErrors: ['screenshot: 시간 초과'] }), 'bug_high');
   // 기술적 미완료는 억지로 판정하지 않는다.
   for (const c of ['mismatch', 'uncertain', 'uncertain_execution', 'precondition_failed', 'not_run', 'invalid', 'policy_blocked'] as const) assert.equal(level({ class: c }), 'incomplete', c);
+  // AI가 가르지 못한 값 불일치도 재현됐으면 부록에 묻지 않고 사람이 볼 보류로 올린다. 재현 안 됐거나 값을 못 읽었으면 그대로 미완료.
+  assert.equal(level({ class: 'uncertain', reproduction: 'reproduced' }), 'hold');
+  assert.equal(level({ class: 'uncertain', reproduction: 'reproduction_inconclusive' }), 'incomplete');
+  assert.equal(level({ class: 'uncertain', observed: 'unresolved', reproduction: 'reproduced' }), 'incomplete');
 });
 
 test('행동 기록: 입력 원문은 넘기지 않고, 그 항목 직전까지의 행동만 최근 10개로 준다', () => {
@@ -318,7 +322,7 @@ test('행동 불가 사유: 아는 문구가 없으면 호출 기록의 마지�
 });
 
 test('누르지 못한 행동은 Playwright가 남긴 사유(가로챈 요소)와 실패 시점 화면을 분류에 넘긴다', async () => {
-  const page = `${origin}/covered.html`;
+  const page = `${origin}/covered-layer.html`;
   const rule = src('R1', '링크를 누르면 해당 위치로 이동한다');
   const p: Plan = {
     version: 1, textRead: 'name+content', requirements: [{ id: 'R1', text: '링크를 누르면 해당 위치로 이동한다' }], observations: [], questions: [], unplanned: [],
@@ -398,4 +402,20 @@ test('쓰기를 막은 실행: 같은 화면의 저장 요청을 막은 뒤의 �
   assert.deepEqual(allowed.scenarios.find(x => x.id === 'S1')!.writes?.map(x => [x.after, x.request, x.status]), [['S1.A2', 'POST /api/items', 200]]);
   assert.equal(w['S1.C1'].class, 'passed', '쓰기를 허용하면 저장이 반영된다');
   assert.equal(w['S2.C1'].class, 'mismatch');
+});
+
+test('머리말이 덮어 누르지 못한 행동은 AI 분류 없이 결함 후보가 되고, 재현되면 화면 결함이다', async () => {
+  const page = `${origin}/covered.html`;
+  const rule = src('R1', '링크를 누르면 해당 위치로 이동한다');
+  const p: Plan = {
+    version: 1, textRead: 'name+content', requirements: [{ id: 'R1', text: '링크를 누르면 해당 위치로 이동한다' }], observations: [], questions: [], unplanned: [],
+    features: [], targets: { T1: { target: { role: 'link', name: '^처음$' }, group: false, url: page } },
+    scenarios: [{ id: 'S1', title: '가려진 경로 링크', covers: ['R1'], start: { url: page }, steps: [{ id: 'S1.A1', op: 'click', target: 'T1' }],
+      checks: [{ id: 'S1.C1', after: 'S1.A1', read: 'url', op: 'contains', expected: '#home', source: rule }] }],
+  };
+  const run = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: dir('covered-header'), timeoutMs: 1500 });
+  const v = preclassify(p, run).find(x => x.id === 'S1.A1')!;
+  assert.equal(v.class, 'app_defect_candidate');
+  assert.equal(systemVerdict(p, { ...v, reproduction: 'reproduced' }).level, 'ui_defect');
+  assert.equal(systemVerdict(p, { ...v, error: 'locator.click: Timeout\n<div class=x>…</div> from <div role=dialog>…</div> subtree intercepts pointer events', reproduction: 'reproduced' }).level, 'hold', '팝업이 가로챈 것은 그대로 보류');
 });

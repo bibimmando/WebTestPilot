@@ -82,8 +82,10 @@ test('보고서 영역: 사이트 구조의 묶음별로 발견을 세고, 여�
   assert.deepEqual(r.commonAudit?.map(a => [a.kind, a.pages]), [['unnamed-control', 3]]);
   assert.equal(r.improvements.length, 3, 'report.json의 페이지별 점검 목록은 그대로다');
   const html = renderHtml(r, dir);
-  assert.ok(html.includes('공통 영역 발견 (1종)'));
-  assert.ok(html.includes('<th>영역</th><td>/list에서 이어지는 페이지 › /list</td>'), '발견마다 영역과 페이지 종류를 보인다');
+  assert.ok(!html.includes('공통 영역(헤더·메뉴·푸터 등) 문제다') && html.includes('개선 제안 3건'), '공통 영역 발견이 개선 제안이면 화면 점검 결함에 넣지 않고 부록 B로');
+  assert.ok(html.includes('<tr class="sum"><td>합계</td>'), '페이지별 표에 합계 줄');
+  assert.ok(html.indexOf('화면 점검 결함 <b>') < html.indexOf('<section class="finding"'), '화면 점검 결함은 발견 상세보다 앞(버그 목록 다음)');
+  assert.ok(html.includes('<p class="small">/list에서 이어지는 페이지 › /list'), '발견마다 영역과 페이지 종류를 보인다');
 });
 
 test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·근거·증거를 남기며, 미완료와 범위 밖을 숨기지 않는다', async () => {
@@ -109,22 +111,29 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   assert.deepEqual([r.questions.map(q => q.id), r.observations.length, r.coverage.unvisitedLinks], [['Q1'], 1, ['http://app.test/help']]);
 
   const html = renderHtml(r, dir);
-  assert.ok(html.includes('UI 결함 (1) · 개선 제안 (0)') && html.includes('확인하지 못한 점검 발견 (1)') && html.includes('정상 거절일 수 있음'));
-  assert.ok(html.includes('<td>S2.A1</td>') && html.includes('대상을 잘못 찾음'), '미완료 구역에 항목·원래 결과·분류 근거를 보인다');
+  assert.ok(html.includes('화면 점검 결함 <b>1건</b>') && html.includes('확인하지 못한 점검 발견 1건') && html.includes('정상 거절일 수 있음'));
+  assert.ok(html.includes('<b>S2.A1</b>') && html.includes('대상을 잘못 찾음'), '미완료 구역에 항목·원래 결과·분류 근거를 보인다');
   assert.ok(html.includes('수집 실패: aria: 페이지 닫힘'), '미완료 항목 표에도 증거 수집 실패를 보인다');
   assert.ok(html.includes('not_executed:target_changed:0'), '부록의 판정 못 한 항목에 원래 결과를 남긴다');
   assert.ok(html.includes('수집 상한을 넘어 버린 신호 3건'), '버린 오류 신호 수를 숨기지 않는다');
   // 시각 판정이 개선 제안뿐이면 UI 결함 타일에 넣지 않는다.
   const onlyImprovement = renderHtml({ ...r, bugs: [], visual: [{ ...r.bugs[0], level: 'improvement' }] }, dir);
-  assert.ok(onlyImprovement.includes('<p class="num">1</p><p class="tlabel">UI 버그</p>'), '점검 UI 결함 1건만 센다');
+  assert.ok(onlyImprovement.includes('<div class="cnt zero"><p class="big">0</p><p><i class="dot t-ui"></i><b>UI</b></p></div>'), '화면 점검 결함과 개선 제안은 버그 수에 넣지 않는다');
   // 버그 개수(02): 발견 단위, 유형·도메인별. 규칙 action-has-effect는 기능, 점검 가림은 UI.
   assert.deepEqual([r.bugs[0].bugType, r.uiDefects[0].bugType?.type], [{ type: 'function', basis: '일반 규칙 action-has-effect' }, 'ui']);
-  assert.deepEqual(r.bugTypes, { total: 2, function: 1, routing: 0, ui: 1, input: 0, byOrigin: [{ origin: 'http://app.test', total: 2, function: 1, routing: 0, ui: 1, input: 0 }] });
-  assert.ok(html.includes('<td>http://app.test</td><td class="nw"><b class="hi">2</b></td>'), '도메인 표');
-  assert.ok(html.includes('<h2><span class="no">03</span>버그 (2)</h2>') && html.includes('<h2><span class="no">06</span>판정하지 못한 항목 (2)</h2>'), '03~06을 도메인마다 보인다');
-  assert.ok(html.includes('1.1 기대 동작</th><td>&quot;담은 상품&quot; 목록 안의 목록 항목 — 1개') && html.includes('1.2 실제 동작</th><td>개수: 0'), '대상별 기대·실제');
-  assert.ok(html.includes('<td class="nw">요청 오류 응답</td><td>500 GET 500</td><td>/api</td>'), '오류 신호 표: 종류 | 응답 | 경로');
-  const { targetText } = await import('../src/report.ts');
+  assert.deepEqual(r.bugTypes, { total: 1, function: 1, routing: 0, ui: 0, input: 0, byOrigin: [{ origin: 'http://app.test', total: 1, function: 1, routing: 0, ui: 0, input: 0 }],
+    byPage: [{ page: url, total: 1, function: 1, routing: 0, ui: 0, input: 0 }] }, '버그 수는 시나리오 발견만(화면 점검 결함 제외), 페이지별은 발견이 나온 페이지마다');
+  assert.ok(html.includes('<p class="big">1</p><p><b>합계</b></p>'), '버그 합계');
+  assert.ok(html.includes('<h2>버그 <b>1건</b></h2>') && html.includes('<h2>판정하지 못한 항목 <b>2건</b></h2>'), '4~8을 도메인마다 보인다');
+  assert.ok(html.includes('<p class="lab">기대</p><p class="strong">1개</p>') && html.includes('<p class="lab">실제</p><p class="strong red">0개</p>'), '대상별 기대·실제');
+  assert.ok(html.includes('<td>GET /api<p class="small">요청 오류 응답</p></td><td class="c"><b>500</b></td>'), '오류 신호 표: 경로 | 응답 | 난 곳');
+  assert.ok(html.includes('<td>/list</td><td class="tot"><b>1</b></td>'), '페이지별 버그 수');
+  const { targetText, readableAudit } = await import('../src/report.ts');
+  assert.equal(readableAudit('a "Shop" 를 a "Maison" 가 가림'), '"Shop" 링크를 "Maison" 링크가 가림', '태그 이름을 읽는 말로, 조사는 받침에 맞춰');
+  assert.equal(readableAudit('button "Today" 를 div[role=dialog] "" 가 가림'), '"Today" 버튼을 글자 없는 창이 가림', '역할이 있으면 역할 이름, 글자가 없으면 그렇게');
+  assert.equal(readableAudit('글자 1곳이 배경과 거의 구분되지 않음, 예: h1 "FAQ" 1.0:1'), '글자 1곳이 배경과 거의 구분되지 않음, 예: "FAQ" 제목 1.0:1');
+  assert.ok(html.includes('&quot;담기&quot; 버튼을 글자 없는 묶음이 가림'), '화면 점검 결함은 읽는 말로 보인다');
+  assert.equal(readableAudit('""Account" 메뉴 항목 누르기" 뒤: a "Orders" 를 a "Maison" 가 가림'), '"Account" 메뉴 항목 누르기 뒤: "Orders" 링크를 "Maison" 링크가 가림');
   assert.equal(targetText({ role: 'link', name: '^Shop$', href: '/shop', nth: 1, of: 2 }), '"Shop" 링크 (주소 /shop) (2개 중 2번째)', '주소로 구별한 링크는 주소도 적는다');
   assert.equal(targetText({ text: String.raw`^(?!\s*Quantity\s*$)\s*\S.{0,39}$`, anchor: '^Quantity$' }), '"Quantity" 영역의 요소','읽는 말로 못 옮기는 정규식은 보이지 않는다');
   assert.equal(targetText({ role: 'paragraph', name: String.raw`^\d+ pieces? saved$` }), '문단', '선택 문법이 남으면 이름을 빼고 역할만');
@@ -135,7 +144,7 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   assert.ok(html.includes('data:image/png;base64,'), '버그 항목에는 실패 시점 화면을 넣는다');
 
   // 발견 제목: AI가 없으면 기대 동작 + 검사 기록으로 만든 실제 한 줄
-  assert.ok(html.includes('<p class="label">실제 동작</p><p>&quot;담은 상품&quot; 목록 안의 목록 항목의 개수 0 (기대 1)'), html.match(/실제 동작<\/p><p>[^<]*/)?.[0] ?? '실제 줄 없음');
+  assert.ok(html.includes('<p class="small">&quot;담은 상품&quot; 목록 안의 목록 항목의 개수 0 (기대 1)</p>'), html.match(/실제 동작<\/p>.{0,200}/)?.[0] ?? '실제 줄 없음');
 
   // AI 제목: 기록에 없는 숫자는 돌려보내고, 고친 제목만 남긴다. 판정은 그대로다.
   const { writeHeadlines } = await import('../src/headline.ts');
@@ -156,7 +165,7 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   const titled = buildReport(dir);
   assert.deepEqual(titled.bugs.map(b => b.level), r.bugs.map(b => b.level), '제목은 판정을 바꾸지 않는다');
   const titledHtml = renderHtml(titled, dir);
-  assert.ok(titledHtml.includes('담기 버튼을 눌러도 목록 항목이 0개(기대 1개)') && titledHtml.includes('<p class="label">기대 동작</p><p>&lt;script&gt;'), '제목 아래에 기대 동작을 남긴다');
+  assert.ok(titledHtml.includes('담기 버튼을 눌러도 목록 항목이 0개(기대 1개)') && titledHtml.includes('<p class="lab">기대 동작</p><p class="strong">&lt;script&gt;'), '제목 아래에 기대 동작을 남긴다');
   assert.deepEqual(checkHeadline('"Orb Lamp" 버튼', 'x "Orb Lamp" 영역'), []);
   assert.deepEqual(checkHeadline('"Orb Lampe" 버튼', 'x "Orb Lamp" 영역'), ['인용 "Orb Lampe"은 검사 기록에 그대로 없습니다']);
   assert.match(checkHeadline('가'.repeat(61), '')[0], /60자 이내/);

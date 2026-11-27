@@ -1,9 +1,10 @@
 // ① 사이트 지도 (AI 없음). 시작 URL에서 같은 origin 링크를 GET으로만 따라가며 페이지를 모으고, URL 모양으로 템플릿을 묶는다.
 // 템플릿은 대화를 나누고 보고서의 범위를 표시하는 단위다. "사이트 전체"라고 주장하지 않도록 방문하지 못한 링크도 남긴다.
 import type { Page, Request } from 'playwright';
-import { auditPage, settle, BROKEN, hashRoute, MOBILE, type AuditFinding, type Policy } from './browser.ts';
+import { auditPage, backAudit, focusAudit, inputAudit, settle, BROKEN, hashRoute, MOBILE, type AuditFinding, type Policy } from './browser.ts';
 
-export type Template = { key: string; pages: string[] };
+/** anon: 로그인하지 않았을 때만 열리는 페이지 종류(로그인 실행에서 따로 모음). 이 종류의 대화와 시나리오는 로그인하지 않은 상태로 돈다 */
+export type Template = { key: string; pages: string[]; anon?: boolean };
 /**
  * failed: 이동에 실패한 URL. 템플릿은 URL 모양으로 묶은 잠정 분류다(구조 비교 없음).
  * audit: 방문한 페이지의 품질·사용성 점검. confirmed = 화면이 안정된 상태에서 두 번(처음·새로 열어 다시) 모두 나온 것.
@@ -13,6 +14,13 @@ export type SiteMap = { templates: Template[]; visited: string[]; unvisited: str
   audit?: { url: string; findings: (AuditFinding & { confirmed: boolean })[] }[]; auditErrors?: string[];
   /** 같은 origin 링크를 따라갔더니 없는 페이지(404·410)나 서버 오류(5xx)가 온 것. from = 그 링크가 있던 페이지와 링크 글자. 다시 요청해도 같으면 confirmed */
   broken?: { url: string; status: number; from: string; text: string; confirmed: boolean }[];
+  /**
+   * 링크 이름이 어떤 한 페이지(named)의 제목과 같은데 그 페이지가 아닌 곳(to)으로 가는 링크. 도착 페이지 제목에도 그 이름이 없을 때만 남긴다.
+   * 같은 경로(쿼리만 다름)로 가면 남기지 않는다. 링크 이름·제목은 수집한 그대로다(AI 없음)
+   */
+  misdirected?: { from: string; text: string; to: string; toHeading: string; named: string }[];
+  /** 열어 본 페이지(가볍게 연 페이지 포함)의 문서 제목과 첫 제목 */
+  heads?: Record<string, { title?: string; heading?: string }>;
   /** 방문한 페이지마다 보이는 입력칸 수(텍스트·선택·체크 등, 버튼 제외). 폼 페이지를 먼저 탐색하는 데 쓴다 */
   fields?: Record<string, number>;
   /** 방문한 페이지마다 구조 정보(링크 위치·폼·화면 골격·API). siteStructure()가 이것으로 중심 노드와 묶음을 만든다 */
@@ -89,7 +97,9 @@ export function urlScheme(urls: string[]): UrlScheme {
 export type PageInfo = { links: { to: string; text: string; layout: boolean; region?: string }[]; search: boolean; shape: string; api: string[];
   /** 문서 제목과 첫 보이는 h1(없으면 h2). 같은 기능의 페이지인지 사람·AI가 판단하는 근거 */
   title?: string; heading?: string;
-  forms: { action: string; method: string; submit: string; layout: boolean; fields: { type: string; name: string; required: boolean }[] }[] };
+  /** 공통 영역(머리말·메뉴·꼬리말) 밖의 보이는 조작 요소(버튼·선택·탭·체크 등, 입력칸 제외) 수. 글자가 같은 것은 하나로 센다. 탐색 턴 배분에 쓴다 */
+  controls?: number;
+  forms:{ action: string; method: string; submit: string; layout: boolean; fields: { type: string; name: string; required: boolean }[] }[] };
 
 
 /**
@@ -151,7 +161,7 @@ export function groupTemplates(urls: string[], scheme: UrlScheme = urlScheme(url
  * 너비 우선으로 같은 origin 페이지를 방문해 링크를 모은다. 같은 템플릿은 perTemplate개까지만 방문한다.
  * 쓰기 요청은 컨텍스트 정책이 막는다. 방문 수 한도를 넘긴 링크는 unvisited로 남긴다.
  */
-export async function crawl(page: Page, startUrl: string, policy: Policy, o: { maxPages: number; perTemplate: number; timeoutMs: number; audit?: boolean }): Promise<SiteMap> {
+export async function crawl(page: Page, startUrl: string, policy: Policy, o: { maxPages: number; perTemplate: number; timeoutMs: number; audit?: boolean; lightMax?: number }): Promise<SiteMap> {
   const clean = (u: string) => { const x = new URL(u); x.hash = /^#!?\/?$/.test(x.hash) ? '' : hashRoute(x); return x.href; };
   const queue = [clean(startUrl)];
   const known = new Set(queue);
@@ -220,7 +230,7 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
       .filter({ visible: true }).count().catch(() => 0);
     // 점검은 덧붙인 기능이다. 실패해도 사이트 지도 수집은 계속하고 그 페이지를 점검 미완료로 남긴다.
     if (o.audit) {
-      try { found.set(url, { findings: await audit(page, o.timeoutMs), ready }); }
+      try { found.set(url, { findings: await audit(page, o.timeoutMs, !!policy.allowWrites), ready }); }
       catch (e) { auditErrors.push(`${url}: ${String((e as Error)?.message ?? e).split('\n')[0]}`); }
     }
     const shown = await pageInfo(page);
@@ -242,13 +252,30 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
     structure[url] = { ...shown, api: [...api].sort(), links: [...out.values()] };
   }
   const all = [...known];
+  // 같은 종류는 몇 곳만 열어, 링크로 발견했지만 열지 않은 주소가 많다(Maison 11/17: 발견 36곳 중 22곳). 그 주소도 화면 점검 없이
+  // 응답 상태와 제목만 가볍게 확인해 깨진 링크와 링크-도착 페이지 불일치를 본다. 페이지 종류·탐색 대상에는 넣지 않는다.
+  const heads: NonNullable<SiteMap['heads']> = Object.fromEntries(Object.entries(structure).map(([u, s]) => [u, { title: s.title, heading: s.heading }]));
+  const light = all.filter(u => !visited.includes(u) && !failed.includes(u) && !files.includes(u) && !broken.some(b => b.url === u) && from.has(u)).slice(0, o.lightMax ?? LIGHT_MAX);
+  const none = () => {};
+  for (const u of light) {
+    try {
+      const res = await open(u, none);
+      if (res && BROKEN(res.status())) { broken.push({ url: u, status: res.status() }); continue; }
+      if (!/html/i.test(res?.headers()['content-type'] ?? 'text/html')) continue;
+      await settle(page, o.timeoutMs);
+      const s = await pageInfo(page);
+      heads[u] = { title: s.title, heading: s.heading };
+    } catch { /* 가볍게 여는 확인이라 실패는 건너뛴다 */ }
+    finally { page.off('request', none); }
+  }
+  const misdirected = misdirectedLinks(structure, heads, urlScheme(all));
   // 발견이 있는 페이지는 새로 열어 한 번 더 점검한다. 두 번 다 나온 것만 재현된 것으로 본다.
   const auditResult: NonNullable<SiteMap['audit']> = [];
   for (const [url, { findings, ready }] of found) {
     if (!findings.length) continue;
     let again: AuditFinding[] = [];
     let readyAgain = false;
-    try { await page.goto(url, { timeout: o.timeoutMs * 3 }); readyAgain = await settle(page, o.timeoutMs); again = await audit(page, o.timeoutMs); }
+    try { await page.goto(url, { timeout: o.timeoutMs * 3 }); readyAgain = await settle(page, o.timeoutMs); again = await audit(page, o.timeoutMs, !!policy.allowWrites); }
     catch { /* 다시 열지 못하면 확인되지 않은 것으로 남긴다 */ }
     // 같은 문제인지는 대상 식별로만 가른다. 개수·폭 같은 측정값이 조금 바뀌어도 같은 문제다.
     const key = (f: AuditFinding) => `${f.kind}|${f.viewport}|${f.target}`;
@@ -269,7 +296,38 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
   return { templates: splitByShape(groupTemplates(kept, scheme), structure, scheme), scheme, visited, failed, unvisited: kept.filter(u => !visited.includes(u)), fields, structure,
     ...(files.length ? { files } : {}), ...(Object.keys(failedReasons).length ? { failedReasons } : {}),
     ...(o.audit ? { audit: auditResult, ...(auditErrors.length ? { auditErrors } : {}) } : {}),
-    ...(brokenResult.length ? { broken: brokenResult } : {}) };
+    ...(brokenResult.length ? { broken: brokenResult } : {}), ...(misdirected.length ? { misdirected } : {}), heads };
+}
+
+const LIGHT_MAX = 60;
+const norm = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * 링크 이름이 정확히 한 페이지의 제목(첫 h1·h2)과 같은데 다른 경로로 가고, 도착 페이지의 제목·문서 제목에도 그 이름이 없는 링크.
+ * "더보기"처럼 페이지 이름이 아닌 링크 글자는 어떤 페이지 제목과도 같지 않아 걸리지 않는다. 같은 이름의 링크 여러 개는 한 번만 남긴다.
+ */
+export function misdirectedLinks(structure: Record<string, PageInfo>, heads: NonNullable<SiteMap['heads']>, scheme: UrlScheme): NonNullable<SiteMap['misdirected']> {
+  const byName = new Map<string, string[]>();
+  for (const [u, h] of Object.entries(heads)) { const n = norm(h.heading); if (n.length >= 2) byName.set(n, [...(byName.get(n) ?? []), u]); }
+  const kind = new Map(groupTemplates(Object.keys(heads), scheme).flatMap(t => t.pages.map(p => [p, t.key] as const)));
+  const out = new Map<string, NonNullable<SiteMap['misdirected']>[number]>();
+  for (const [src, info] of Object.entries(structure)) for (const l of info.links) {
+    const full = norm(l.text);
+    // 링크 글자가 페이지 이름과 같거나 그 이름으로 시작하면(카드: 이름 뒤에 설명) 그 페이지를 가리킨다.
+    // 링크 글자가 이름과 다르게 더 길면(카드 설명이 붙거나 배지·분류가 앞에 붙음) 같은 종류 페이지의 이름일 때만 본다. 그렇지 않으면
+    // 카드 속 분류명("Lighting")이나 공지 제목 앞부분("관심 단지 · …")이 다른 종류 페이지 이름과 같아 잘못 건다(Maison·집터 수집 시험 14건 모두 이 경우).
+    const sameKind = (k: string) => byName.get(k)!.length === 1 && kind.get(byName.get(k)![0]) === kind.get(l.to);
+    const names = [...byName.keys()].filter(k => k.length >= 3).sort((a, b) => b.length - a.length);
+    const t = byName.has(full) ? full : names.find(k => full.includes(k) && sameKind(k));
+    const named = t === undefined ? undefined : byName.get(t);
+    // 같은 제목의 페이지가 여럿이면(페이지마다 같은 머리 제목 등) 어느 페이지 이름인지 모른다.
+    if (!t || !named || named.length !== 1 || pathOf(named[0], scheme) === pathOf(l.to, scheme)) continue;
+    const dest = heads[l.to];
+    if (!dest || norm(dest.heading).includes(t) || norm(dest.title).includes(t)) continue;
+    const key = `${t}|${l.to}`;
+    if (!out.has(key)) out.set(key, { from: src, text: l.text, to: l.to, toHeading: dest.heading ?? dest.title ?? '', named: named[0] });
+  }
+  return [...out.values()];
 }
 
 const LAYOUT = 'header,nav,footer,aside,[role=banner],[role=navigation],[role=contentinfo],[role=complementary],[role=menu]';
@@ -348,7 +406,14 @@ const pageInfo = (page: Page): Promise<Omit<PageInfo, 'links' | 'api'>> => page.
   const shape = `h1:${has('h1')} form:${has('form')} field:${fieldN === 0 ? '0' : fieldN < 5 ? '1-4' : '5+'} table:${has('table')} dialog:${has('dialog,[role=dialog]')}`;
   const search = deep('input[type=search], [role=search], [role=searchbox]').length > 0;
   const heading = text(deep('h1').find(vis) ?? deep('h2').find(vis) ?? null);
-  return { forms, search, shape, title: document.title.trim().replace(/\s+/g, ' ').slice(0, 80), heading };
+  // 폼은 없어도 버튼으로 동작하는 화면(메시지함 읽음 처리 등)을 단순 화면으로 보지 않게 본문의 조작 요소를 센다. 같은 글자(목록마다 반복되는 "담기")는 하나로.
+  const CONTROL = 'button, [role=button], select, summary, [role=tab], [role=switch], [role=checkbox], [role=radio], [role=slider], input[type=checkbox], input[type=radio], input[type=range]';
+  // 버튼 역할 없이 누르게 만든 요소(손가락 커서의 div 메시지 항목 등)도 센다. 부모도 손가락 커서면 같은 요소의 안쪽이라 뺀다.
+  const pointer = (e: Element) => getComputedStyle(e).cursor === 'pointer';
+  const clickable = deep('body *').filter(e => !e.matches('a, ' + CONTROL) && pointer(e) && !(e.parentElement && pointer(e.parentElement)));
+  const controls = new Set([...deep(CONTROL), ...clickable].filter(e => vis(e) && !light(e).closest(layout))
+    .map(e => `${e.tagName}:${(e.getAttribute('aria-label') || text(e)).replace(/\d[\d,.]*/g, '#')}`)).size;
+  return { forms, search, shape, controls, title: document.title.trim().replace(/\s+/g, ' ').slice(0, 80), heading };
 }, LAYOUT).catch(() => ({ forms: [], search: false, shape: '' }));
 
 /** 한 페이지에서 열어 볼 메뉴 버튼 수 상한(크롤 시간). */
@@ -381,10 +446,11 @@ async function menuLinks(page: Page, url: string, timeoutMs: number): Promise<{ 
  * 데스크톱 크기로 점검한 뒤 모바일 폭으로 바꿔 다시 점검하고 원래 크기로 돌린다. 원래 크기를 모르면 되돌릴 수 없어 모바일은 보지 않는다.
  * 이름 없는 요소는 데스크톱에서 센 역할을 모바일에서 다시 세지 않는다(모바일에서만 나타난 것만 더한다).
  */
-async function audit(page: Page, timeoutMs: number): Promise<AuditFinding[]> {
+async function audit(page: Page, timeoutMs: number, send = false): Promise<AuditFinding[]> {
   const size = page.viewportSize();
-  const out = await auditPage(page, 'desktop');
-  if (!size) return out;
+  const out = [...await auditPage(page, 'desktop'), ...await focusAudit(page)];
+  // 입력 점검은 칸을 채우고 제출하므로 마지막에 하고, 페이지를 다시 연다.
+  if (!size) return [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)];
   try {
     await page.setViewportSize(MOBILE);
     await settle(page, timeoutMs);
@@ -394,5 +460,5 @@ async function audit(page: Page, timeoutMs: number): Promise<AuditFinding[]> {
     // 반응형 화면이 원래 크기로 다시 그려진 뒤 링크를 모은다.
     await settle(page, timeoutMs);
   }
-  return out;
+  return [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)];
 }

@@ -153,6 +153,17 @@ export async function resolveGroup(page: Page, ref: string): Promise<Resolved> {
     const r = await resolveGroup(page, item.ref!);
     return { ...r, ref };
   }
+  // 표의 칸: 같은 줄의 칸끼리가 아니라 같은 열(줄마다 같은 순서의 칸)을 모은다. 정렬·필터 검사는 열 값을 읽는다(집터 11/16: 칸 묶음 고정 실패).
+  if (node.role === 'cell' || node.role === 'gridcell') {
+    const column = await page.getByRef(ref).evaluate(e => e.parentElement ? [...e.parentElement.children].indexOf(e) + 1 : 0).catch(() => 0);
+    let table = node.parent;
+    while (table && !['table', 'grid', 'treegrid'].includes(table.role)) table = table.parent;
+    for (const within of table && column ? [scopeOf(table), { role: table.role }] : []) {
+      if (!within || (await toLocator(page, within).count()) !== 1) continue;
+      const t: Target = { role: node.role, column, within };
+      if ((await toLocator(page, t).and(page.getByRef(ref)).count()) === 1 && (await toLocator(page, t).count()) >= 2) return { ok: true, ref, target: t };
+    }
+  }
   let up = node.parent;
   while (up && typeof describe(up) === 'string') up = up.parent;
   const target: Target = up ? { role: node.role, within: describe(up) as Target } : { role: node.role };
@@ -161,6 +172,18 @@ export async function resolveGroup(page: Page, ref: string): Promise<Resolved> {
   const sibs = [...nodes.values()].filter(n => n.parent === node.parent && n.role === node.role);
   if ((!up || (await toLocator(page, target.within!).count()) === 1) && (await loc.and(page.getByRef(ref)).count()) === 1
     && (await loc.count()) === sibs.length) return { ok: true, ref, target };
+  // 이름 있는 상위 영역이 없으면 페이지 전체에서 세게 되어 헤더 메뉴 목록 같은 다른 목록이 섞였다(집터 11/16: 목록 묶음 고정 실패 23번).
+  // 목록 밖 가까운 고유 라벨(제목 등)을 담은 가장 작은 영역으로 범위를 잡는다. 항목 안의 글자는 바뀌는 값일 수 있어 라벨로 쓰지 않는다.
+  for (let area = node.parent?.parent, depth = 0; area && depth < 3; area = area.parent, depth++) {
+    for (const label of labelsIn(area, node.parent)) {
+      const anchor = `^${label}$`;
+      if ((await page.getByText(new RegExp(anchor)).count()) !== 1) continue;
+      const t: Target = { role: node.role, anchor };
+      let n: number;
+      try { n = await toLocator(page, t).count(); } catch { continue; }
+      if (n === sibs.length && (await toLocator(page, t).and(page.getByRef(ref)).count()) === 1) return { ok: true, ref, target: t };
+    }
+  }
   // 이름 있는 상위 영역이 없는 목록 카드(상품 카드 링크가 하나씩 이름 없는 div에 싸여 있음, toolshop 11/10): 자기 주소의 앞부분(마지막 / 까지,
   // `#/product/`)이 같은 링크를 모은다. 모은 링크가 공통 조상 아래 모두 같은 깊이에 있어야 한 목록이다(목록 밖에 따로 놓인 같은 모양 링크가 섞이면 거절).
   if (node.role !== 'link') return { ok: false, ref, reason: 'ambiguous' };
@@ -190,7 +213,11 @@ export type Target = { role?: string; name?: string; text?: string; within?: Tar
   /** 묶음(group) 링크: href 속성 원문이 이 문자열로 시작하는 것(`#/product/`). 이름 있는 상위 영역이 없는 목록 카드를 메뉴 링크와 가른다 */
   hrefPrefix?: string;
   /** anchor가 페이지 주 제목(문서의 첫 h1)이다. 상품명처럼 페이지마다 바뀌므로 실행 때는 그 글자가 아니라 지금 페이지의 주 제목을 라벨로 쓴다 */
-  anchorTitle?: true };
+  anchorTitle?: true;
+  /** 지금 페이지의 주 제목(문서의 첫 h1) 자체. 카드를 눌러 열린 상세 제목처럼 페이지마다 글자가 바뀌는 값을 글자와 무관하게 읽는다(순서 고정으로만 만든다) */
+  mainTitle?: true;
+  /** 표의 열(group 전용): 줄(row)마다 이 순서(1부터)의 자식 칸. 정렬·필터 결과처럼 열 값을 읽을 때 쓴다 */
+  column?: number };
 
 export type Resolved =
   | { ok: true; ref: string; target: Target }
@@ -210,7 +237,18 @@ export async function resolveRef(page: Page, ref: string): Promise<Resolved> {
   if (typeof base === 'string') {
     const anchored = await resolveAnchored(page, node.parent, node, page.getByRef(ref),
       [{ role: node.role }, ...(base === 'value_only' ? [{ text: SHORT_TEXT }] : [])]);
-    return anchored ? { ok: true, ref, target: anchored } : { ok: false, ref, reason: base };
+    if (anchored) return { ok: true, ref, target: anchored };
+    // 이름 있는 링크·버튼 안의 숫자 배지("위시리스트" 링크 안의 "2")는 감싼 요소를 범위로 숫자만 있는 글자로 고정한다.
+    // 감싼 요소의 이름은 글자 라벨이 아니라(aria-label 등) 라벨 영역 고정이 찾지 못한다.
+    if (base === 'value_only') for (let up = node.parent, depth = 0; up && depth < 3; up = up.parent, depth++) {
+      const w = describe(up);
+      if (typeof w === 'string' || (await toLocator(page, w).count()) !== 1) continue;
+      const t: Target = { text: NUMBER_ONLY, within: w };
+      if ((await toLocator(page, t).count()) === 1 && (await toLocator(page, t).and(page.getByRef(ref)).count()) === 1) return { ok: true, ref, target: t };
+    }
+    // 이름 없는 링크(아이콘 링크·카드 전체 링크)는 이름 대신 주소로 가린다. 이름 있는 링크와 같은 규칙(sameDestination)이다.
+    const link = await sameDestination(page, { role: node.role }, page.getByRef(ref));
+    return link ? { ok: true, ref, target: link } : { ok: false, ref, reason: base };
   }
   const same = page.getByRef(ref);
   let target: Target = base;
@@ -220,7 +258,10 @@ export async function resolveRef(page: Page, ref: string): Promise<Resolved> {
     while (up && !scopeOf(up)) up = up.parent;
     if (!up || ++tries > 2) {
       const link = await sameDestination(page, base, same);
-      return link ? { ok: true, ref, target: link } : { ok: false, ref, reason: 'ambiguous' };
+      if (link) return { ok: true, ref, target: link };
+      // 같은 이름이 여럿이면 이름 없는 요소처럼 가까운 고유 라벨 영역 안에서 고정한다(집터 11/16: "목표 매매가" 위의 "-- 원" 같은 값·라벨 짝).
+      const anchored = await resolveAnchored(page, node.parent, node, same, [base]);
+      return anchored ? { ok: true, ref, target: anchored } : { ok: false, ref, reason: 'ambiguous' };
     }
     target = { ...base, within: scopeOf(up)! };
   }
@@ -296,7 +337,26 @@ export async function resolveText(page: Page, ref: string, text: string): Promis
 export async function resolvePosition(page: Page, ref: string): Promise<Resolved> {
   const node = parseSnapshot(await tree(page)).get(ref);
   if (!node) return { ok: false, ref, reason: 'unknown_ref' };
-  const t = await resolveAnchored(page, node.parent, node, page.getByRef(ref), [{ role: node.role }]);
+  const same = page.getByRef(ref);
+  // 페이지 주 제목은 글자 대신 "첫 h1"로 고정한다. 이름으로 고정하면 링크가 맞는 상세를 열었을 때 대상이 사라져 불일치를 못 본다(Maison v4~v6 관련 상품).
+  if (node.role === 'heading' && (await page.getByRole('heading', { level: 1 }).first().and(same).count()) === 1) return { ok: true, ref, target: { role: 'heading', mainTitle: true } };
+  // 반복 항목(카드·줄) 안의 요소는 항목을 영역 라벨 기준 순서로 고정하고 그 안에서 찾는다. 요소 자체를 라벨 기준으로 찾으면
+  // 영역 머리 줄의 같은 모양 요소("View All" 링크)를 담은 가장 안쪽 요소가 범위가 되어 카드가 빠진다.
+  let item: Node | undefined = node;
+  while (item && !ITEM_ROLES.has(item.role)) item = item.parent;
+  if (item?.ref) {
+    const it = await resolveAnchored(page, item.parent, item, page.getByRef(item.ref), [{ role: item.role }]);
+    if (it && item === node) return { ok: true, ref, target: it };
+    if (it) {
+      const inner: Target = { role: node.role, within: it };
+      const n = await toLocator(page, inner).count();
+      for (let i = 0; i < n && n <= MAX_GROUP; i++) {
+        const one: Target = n > 1 ? { ...inner, nth: i, of: n } : inner;
+        if ((await toLocator(page, one).and(same).count()) === 1) return { ok: true, ref, target: one };
+      }
+    }
+  }
+  const t = await resolveAnchored(page, node.parent, node, same, [{ role: node.role }]);
   return t ? { ok: true, ref, target: t } : { ok: false, ref, reason: 'ambiguous' };
 }
 
@@ -322,6 +382,7 @@ export async function stableOnReload(page: Page, t: Target, group: boolean, time
 /** Target을 Playwright API 호출로 조립한다. 문자열을 코드로 실행하지 않는다. */
 // shortcut: Target에 프레임 경로가 없어 iframe 안 요소는 페이지 범위 locator로 찾지 못한다. 필요해지면 Target에 프레임을 추가한다(M2 이후).
 export function toLocator(page: Page, t: Target): Locator {
+  if (t.mainTitle) return page.getByRole('heading', { level: 1 }).first();
   let scope: Page | Locator = t.within ? toLocator(page, t.within) : page;
   // 라벨을 담고 같은 모양 요소도 담은 상위 요소 중 가장 안쪽(문서 순서상 마지막). 라벨이 유일하므로 후보는 그 조상들뿐이다.
   if (t.anchor !== undefined) scope = scope.locator('*').filter({ has: labelOf(page, t) })
@@ -337,6 +398,7 @@ function labelOf(page: Page, t: Target): Locator {
 
 function shape(scope: Page | Locator, t: Target): Locator {
   if (t.role === undefined) return scope.getByText(new RegExp(t.text!));
+  if (t.column !== undefined) return scope.getByRole('row').locator(`xpath=./*[${t.column}]`).and(scope.getByRole(t.role as Parameters<Page['getByRole']>[0]));
   const loc = scope.getByRole(t.role as Parameters<Page['getByRole']>[0],
     t.name === undefined ? {} : { name: new RegExp(t.name) });
   const withText = t.text === undefined ? loc : loc.filter({ hasText: new RegExp(t.text) });
@@ -351,7 +413,7 @@ function shape(scope: Page | Locator, t: Target): Locator {
  */
 export async function areaOf(page: Page, t: Target): Promise<ElementHandle | null> {
   if (t.anchor === undefined) return null;
-  return page.locator('*').filter({ has: labelOf(page, t) }).filter({ has: shape(page, t) }).last()
+  return (t.within ? toLocator(page, t.within) : page).locator('*').filter({ has: labelOf(page, t) }).filter({ has: shape(page, t) }).last()
     .elementHandle({ timeout: 1000 }).catch(() => null);
 }
 
@@ -376,22 +438,33 @@ export async function goneFromArea(page: Page, t: Target, area: ElementHandle | 
  * 처음부터 닫혀 있던 메뉴·대화상자는 기억한 영역이 없어 goneFromArea로 판단할 수 없다(이메일 사이트 11/3: 시작 조건 "메뉴 닫힘" 3건이 못 읽음).
  * 라벨을 요구해 아직 그려지지 않은 화면을 "없음"으로 읽지 않는다.
  */
-export async function absentEverywhere(page: Page, t: Target): Promise<boolean> {
+/**
+ * labelGone: 행동 뒤 검사에서는 라벨까지 사라진 경우도 없음으로 본다. 결과 영역이 통째로 사라지면 라벨도 함께 사라진다
+ * (집터 11/17: 대출 금액 0 뒤 "월 상환액" 결과가 없어야 하는데 "영역의 요소 수가 바뀜"으로 못 읽음 10건 중 3건). 같은 모양 요소가
+ * 페이지에 하나라도 있으면 라벨 이름만 바뀐 것일 수 있어 거짓이다. 늦게 그려지는 화면은 호출하는 쪽이 일정 시간 계속 없을 때만 통과시킨다.
+ */
+export async function absentEverywhere(page: Page, t: Target, labelGone = false): Promise<boolean> {
   if (t.anchor === undefined || t.role === undefined) return false;
-  return (await labelOf(page, t).count()) === 1 && (await labelOf(page, t).filter({ visible: true }).count()) === 1
-    && (await shape(page, t).count()) === 0;
+  const labels = await labelOf(page, t).count();
+  const labelOk = labels === 1 ? (await labelOf(page, t).filter({ visible: true }).count()) === 1 : labelGone && labels === 0;
+  return labelOk && (await shape(page, t).count()) === 0;
 }
 
 /** 순서로 고정한 대상의 영역 안 같은 모양 요소 수가 고정 때와 다르면 순서가 다른 요소를 가리킬 수 있다. */
 export async function shapeChanged(page: Page, t: Target): Promise<boolean> {
   // 라벨이 하나 더 생기면 .last()가 다른 영역을 고르므로, 실행 때도 라벨이 유일한지 본다.
   if (t.anchor !== undefined && (await labelOf(page, t).count()) !== 1) return true;
+  if (t.within && await shapeChanged(page, t.within)) return true;
   return t.of !== undefined && (await toLocator(page, { ...t, nth: undefined }).count()) !== t.of;
 }
 
 // 숫자 칸은 숫자 모양이 아니라 "영역 안 짧은 텍스트 중 몇 번째"로 고정한다. 값이 NaN·오류 문구로 바뀌어도 같은 칸을 읽어 불일치로 비교한다.
 const SHORT_TEXT = String.raw`^\s*\S.{0,39}$`;
 const MAX_GROUP = 6;
+/** 글자(로마자·그 밖의 문자) 없이 숫자가 든 짧은 글자. 배지·개수 값의 모양이다 */
+const NUMBER_ONLY = String.raw`^[^A-Za-zÀ-￿]{0,12}\d[^A-Za-zÀ-￿]{0,12}$`;
+/** 같은 모양으로 반복되는 항목의 역할. 라벨이 항목마다 있으면 몇 번째 항목인지로 범위를 정한다 */
+const ITEM_ROLES = new Set(['article', 'listitem', 'row']);
 const CONTAINERS = new Set(['list', 'listbox', 'table', 'rowgroup', 'grid', 'menu', 'menubar', 'tablist', 'tree', 'feed', 'radiogroup']);
 const INTERACTIVE = new Set(['link', 'button', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox', 'option', 'tab', 'menuitem',
   'switch', 'slider', 'spinbutton', 'listbox']);
@@ -402,10 +475,28 @@ const INTERACTIVE = new Set(['link', 'button', 'textbox', 'searchbox', 'checkbox
  * 작은 그룹(최대 6개)에서만 허용한다. 큰 목록에서 순서로 고르면 값·정렬에 따라 다른 요소가 된다.
  */
 async function resolveAnchored(page: Page, from: Node | undefined, except: Node | undefined, same: Locator, bases: Target[]): Promise<Target | undefined> {
+  // 반복 항목(주문 카드·목록 줄) 안의 "라벨-값" 짝은 라벨("Total")이 항목마다 있어 페이지에서 유일하지 않다. 그 항목 안에서는 유일하므로 몇 번째 항목인지로 범위를 정한다.
+  let item: Target | undefined;
+  for (let n = from; n && !item; n = n.parent) if (ITEM_ROLES.has(n.role)) {
+    const all = page.getByRole(n.role as Parameters<Page['getByRole']>[0]), count = await all.count();
+    for (let i = 0; i < count && count <= MAX_GROUP * 4; i++) if ((await all.nth(i).locator('*').and(same).count()) === 1) { item = { role: n.role, nth: i, of: count }; break; }
+  }
   for (let up = from, depth = 0; up && depth < 3; up = up.parent, depth++) {
     for (const label of labelsIn(up, except)) {
       const anchor = `^${label}$`;
-      if ((await page.getByText(new RegExp(anchor)).count()) !== 1) continue;
+      const unique = (await page.getByText(new RegExp(anchor)).count()) === 1;
+      if (!unique && item && (await toLocator(page, item).getByText(new RegExp(anchor)).count()) === 1) {
+        for (const base of bases) {
+          const t: Target = base.text === SHORT_TEXT ? { text: String.raw`^(?!\s*${label}\s*$)\s*\S.{0,39}$`, anchor, within: item } : { ...base, anchor, within: item };
+          let n: number;
+          try { n = await toLocator(page, t).count(); } catch { continue; }
+          for (let i = 0; i < n && n <= MAX_GROUP; i++) {
+            const one: Target = n > 1 ? { ...t, nth: i, of: n } : { ...t, of: 1 };
+            if ((await toLocator(page, one).and(same).count()) === 1) return one;
+          }
+        }
+      }
+      if (!unique) continue;
       // 라벨이 페이지 주 제목(문서의 첫 h1, 관련 상품 같은 h1이 뒤에 더 있을 수 있음)이면 상품명·글 제목처럼 페이지마다 바뀌는 값이다. 글자 대신 "주 제목"으로 고정한다.
       // shortcut: 짧은 글자 값 칸(가격)은 라벨 글자를 모양에서 빼야 해서 제목 고정을 쓰지 않는다. 다른 페이지에서는 대상이 바뀜으로 남는다.
       const h1 = page.getByRole('heading', { level: 1 });
@@ -431,13 +522,22 @@ function labelsIn(area: Node, except?: Node): string[] {
   const out: string[] = [];
   const walk = (n: Node) => {
     if (n === except) return;
+    // 대상과 같은 역할의 다른 요소(같은 목록의 다른 카드) 안 글자는 영역의 라벨이 아니라 그 항목의 내용이다. 그 글자를 라벨로 삼으면
+    // 영역이 목록 전체가 되어 순서가 어긋나면 다른 항목을 누른다(Maison 11/17: 카드 설명을 라벨로 고정해 다른 카드를 누름 2건).
+    // 반복 항목(카드)을 고정할 때 다른 카드의 글자(상품명)도 라벨이 아니라 내용이다.
+    if (except && n !== area && n.role === except.role && (INTERACTIVE.has(n.role) || ITEM_ROLES.has(n.role))) return;
     // 제목 같은 정적 요소의 이름도 라벨이다. 링크·버튼 이름은 바뀌는 항목 자체일 수 있어 쓰지 않는다.
     const name = n.name !== undefined && !INTERACTIVE.has(n.role) ? n.name : undefined;
     for (const t of [n.text, name, ...n.ownText]) if (t && !/\d/.test(t) && t.trim()) out.push(escapeRegExp(t.trim()));
     n.children.forEach(walk);
   };
   walk(area);
-  return [...new Set(out)];
+  // 제목·영역 이름을 먼저 쓴다. 문단 글자는 필터·상태에 따라 바뀌기 쉽다(Maison 11/17: "Shop" 문단이 필터 뒤 "Collection"으로 바뀌어 개수 문구를 못 읽음 5건).
+  const headings = new Set<string>();
+  const mark = (n: Node) => { if (n === except) return; if ((n.role === 'heading' || n.role === 'region' || n.role === 'group') && n.name) headings.add(escapeRegExp(n.name.trim())); n.children.forEach(mark); };
+  mark(area);
+  const unique = [...new Set(out)];
+  return [...unique.filter(l => headings.has(l)), ...unique.filter(l => !headings.has(l))];
 }
 
 function describe(n: Node): Target | Reason {
@@ -492,7 +592,7 @@ function tree(page: Page): Promise<AriaNode[]> {
  * - broken-link: 사이트 지도가 따라간 같은 origin 링크가 404·410·5xx(sitemap.ts가 만든다, 이동 결함)
  * - unrendered-value: 화면 글자·같은 사이트 링크 주소에 undefined·NaN·[object Object]·{{이름}}이 그대로 나옴(UI 결함, 데스크톱에서만 센다)
  */
-export type AuditFinding = { kind: 'unnamed-control' | 'covered-control' | 'horizontal-overflow' | 'low-contrast-text' | 'invisible-control' | 'clipped-content' | 'broken-link' | 'unrendered-value'; viewport: 'desktop' | 'mobile';
+export type AuditFinding = { kind: 'unnamed-control' | 'covered-control' | 'horizontal-overflow' | 'low-contrast-text' | 'invisible-control' | 'clipped-content' | 'broken-link' | 'misdirected-link' | 'unrendered-value' | 'clipped-text' | 'focus-invisible' | 'invalid-input-sent' | 'login-return' | 'back-state'; viewport: 'desktop' | 'mobile';
   level: 'ui_defect' | 'improvement';
   /** 재점검 때 같은 문제인지 가르는 대상 식별(역할·요소). 개수·폭 같은 측정값은 넣지 않는다 */
   target: string;
@@ -515,6 +615,191 @@ const CONTENT_NAMED = new Set(['link', 'button', 'checkbox', 'radio', 'switch', 
  * 지금 화면(현재 크기)을 점검한다. skipUnnamed: 이미 다른 화면 크기에서 센 이름 없는 요소의 역할(같은 대상을 두 번 세지 않는다).
  * shortcut: 최상위 문서의 일반 DOM만 본다. iframe·shadow DOM 안은 점검하지 않는다(설계 문서에 범위 한계로 적음). 필요해지면 프레임·열린 shadow root를 순회한다.
  */
+/**
+ * 키보드 포커스 표시: Tab으로 차례로 옮겨 가며, 포커스를 받은 조작 요소의 모양(외곽선·그림자·테두리·배경·글자색·밑줄)이
+ * 포커스를 뺐을 때와 하나도 다르지 않은 것을 센다(WCAG 2.4.7). 상태를 바꾸지 않는 키만 누르므로 사이트 지도 수집에서만 쓴다.
+ */
+export async function focusAudit(page: Page, maxTabs = 15): Promise<AuditFinding[]> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()).catch(() => {});
+  const url = page.url();
+  const missing: string[] = [];
+  let checked = 0;
+  for (let i = 0; i < maxTabs; i++) {
+    await page.keyboard.press('Tab').catch(() => {});
+    // 포커스 이동이 주소를 바꾸면(포커스로 여는 메뉴 등) 멈춘다.
+    if (page.url() !== url) break;
+    const r = await page.evaluate(() => {
+      const e = document.activeElement as HTMLElement | null;
+      if (!e || e === document.body || !e.matches('a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex], [role=button], [role=link], [role=tab], [role=menuitem]')) return undefined;
+      // 한 바퀴 돌아 이미 본 요소로 돌아오면 멈춘다.
+      const seen: WeakSet<Element> = ((window as unknown as { __qaFocusSeen?: WeakSet<Element> }).__qaFocusSeen ??= new WeakSet());
+      if (seen.has(e)) return { cycle: true as const };
+      seen.add(e);
+      const b = e.getBoundingClientRect();
+      if (b.width < 4 || b.height < 4) return undefined;
+      const look = (x: HTMLElement) => { const s = getComputedStyle(x); return [s.outlineStyle !== 'none' ? `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}` : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|'); };
+      const focused = look(e);
+      e.blur();
+      const plain = look(e);
+      e.focus();
+      return { same: focused === plain, label: `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}"` };
+    }).catch(() => undefined);
+    if (!r) continue;
+    if ('cycle' in r) break;
+    checked++;
+    if (r.same && !missing.includes(r.label)) missing.push(r.label);
+  }
+  await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); delete (window as unknown as { __qaFocusSeen?: unknown }).__qaFocusSeen; }).catch(() => {});
+  // 둘 이상이 표시 없이 포커스를 받을 때만 남긴다(한 요소는 측정 순간의 우연일 수 있다).
+  return missing.length >= 2 ? [{ kind: 'focus-invisible', viewport: 'desktop', level: 'ui_defect', target: 'focus',
+    detail: `Tab으로 포커스한 조작 요소 ${checked}개 중 ${missing.length}개가 포커스를 받아도 모양이 바뀌지 않음, 예: ${missing.slice(0, 3).join(', ')}` }] : [];
+}
+
+const PROBE_FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]):not([type=search]), textarea';
+const PROBE_BUTTON = 'button, input[type=submit], [role=button]';
+type Probe = { field: number; button: number; kind: string; bad: string; label: string; submit: string; others: { index: number; value: string }[] };
+
+/**
+ * 형식이 정해진 입력칸(이메일·전화·숫자·필수 표시)에 형식에 맞지 않는 값을 넣고 제출해, 앱이 화면에서 막는지 본다(사이트와 무관한 입력 규칙).
+ * 칸 속성이 밝힌 경계(min·max·minlength), 필수 칸에 공백만, 비밀번호 확인 칸에 다른 값도 넣는다. 모델이 고르지 않아도 매번 같은 값을 본다.
+ * 같은 영역의 다른 빈 칸은 정상 값으로 채운다. 쓰기 요청은 send가 아니면 이 점검이 막는다(정책과 무관하게 서버에 닿지 않는다).
+ * send(쓰기 허용·초기화가 있는 실행)면 실제로 보내 서버가 받아들였을 때(2xx·3xx)만 결함(ui_defect)으로, 아니면 "막지 않고 보냄"을 개선 제안으로 남긴다.
+ * 로그인 폼(입력칸 2개 이하 + 비밀번호)은 서버에서 거절하는 것이 보통이라 보지 않는다. 끝나면 페이지를 다시 연다.
+ */
+export async function inputAudit(page: Page, timeoutMs: number, send = false, maxProbes = 6): Promise<AuditFinding[]> {
+  const url = page.url();
+  const probes: Probe[] = await page.evaluate(([FIELD, BUTTON, max]) => {
+    const vis = (e: Element) => { const r = e.getBoundingClientRect(), st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden'; };
+    const clip = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    const fields = [...document.querySelectorAll(FIELD)].filter(vis) as HTMLInputElement[];
+    const buttons = [...document.querySelectorAll(BUTTON)].filter(vis);
+    const labelOf = (f: HTMLInputElement) => clip(f.getAttribute('aria-label') || f.labels?.[0]?.textContent || f.placeholder || f.name);
+    const num = (v: string | null) => v !== null && v !== '' && !isNaN(+v) ? +v : undefined;
+    const bad = (f: HTMLInputElement): [string, string][] => {
+      const t = `${labelOf(f)} ${f.name} ${f.id}`;
+      if (f.type === 'email' || /e-?mail|이메일/i.test(t)) return [['email', 'not-an-email']];
+      if (f.type === 'tel' || /phone|전화|휴대|연락처/i.test(t)) return [['tel', 'abc']];
+      const min = num(f.getAttribute('min')), max = num(f.getAttribute('max'));
+      if (f.type === 'number' || min !== undefined || /수량|개수|인원|나이|금액|가격|qty|quantity|amount|price/i.test(t))
+        return [['number', min !== undefined ? String(min - 1) : '-1'], ...(max !== undefined ? [['number-max', String(max + 1)] as [string, string]] : [])];
+      const out: [string, string][] = [];
+      // 확인 칸: 같은 영역에 비밀번호 칸이 둘 이상이고 이름이 확인·재입력을 뜻하면 앞 칸과 다른 값.
+      if (f.type === 'password' && /확인|재입력|다시|confirm|again|repeat|retype/i.test(t)) out.push(['confirm', 'Passw0rd!99']);
+      const minlength = num(f.getAttribute('minlength'));
+      if (minlength !== undefined && minlength > 1) out.push(['minlength', 'a1'.repeat(minlength).slice(0, minlength - 1)]);
+      if (f.required || f.getAttribute('aria-required') === 'true' || /\*|필수|required/i.test(labelOf(f))) out.push(['required', ''], ...(f.type === 'password' ? [] : [['blank', '   '] as [string, string]]));
+      return out;
+    };
+    const good = (f: HTMLInputElement) => f.type === 'email' || /e-?mail|이메일/i.test(labelOf(f)) ? 'qa@example.com' : f.type === 'tel' ? '01012345678'
+      : f.type === 'number' ? (f.getAttribute('min') || '1') : f.type === 'password' ? 'Passw0rd!23' : f.type === 'date' ? '2026-01-15' : f.type === 'url' ? 'https://example.com' : 'QA 점검';
+    // 제출 버튼: form이면 그 form의 제출 버튼, 아니면 보이는 버튼이 하나뿐인 가장 가까운 조상의 버튼(여럿이면 어느 것인지 몰라 보지 않는다).
+    const boxOf = (f: HTMLInputElement): [Element, Element] | undefined => {
+      if (f.form) { const b = f.form.querySelector('button[type=submit], input[type=submit], button:not([type])'); return b && vis(b) ? [f.form, b] : undefined; }
+      for (let e = f.parentElement; e && e !== document.body; e = e.parentElement) {
+        const b = buttons.filter(x => e!.contains(x));
+        if (b.length) return b.length === 1 ? [e, b[0]] : undefined;
+      }
+    };
+    const out: Probe[] = [];
+    for (const [i, f] of fields.entries()) {
+      const ks = bad(f), box = !f.closest('header, nav, footer, [role=search]') && ks.length ? boxOf(f) : undefined;
+      if (!box) continue;
+      const mates = fields.filter(x => box[0].contains(x));
+      // 로그인 폼(입력칸 2개 이하 + 비밀번호 하나)은 서버에서 거절하는 것이 보통이라 보지 않는다. 비밀번호 칸이 둘이면 설정·재설정 폼이다.
+      if (mates.length <= 2 && mates.filter(x => x.type === 'password').length === 1) continue;
+      for (const k of ks) {
+        if (out.length >= max || out.some(p => p.kind === k[0] && p.button === buttons.indexOf(box[1]))) continue;
+        if (k[0] === 'confirm' && mates.filter(x => x.type === 'password').length < 2) continue;
+        out.push({ field: i, button: buttons.indexOf(box[1]), kind: k[0], bad: k[1], label: labelOf(f), submit: clip(box[1].textContent || (box[1] as HTMLInputElement).value),
+          others: mates.filter(x => x !== f && !x.value).map(x => ({ index: fields.indexOf(x), value: good(x) })) });
+      }
+    }
+    return out;
+  }, [PROBE_FIELD, PROBE_BUTTON, maxProbes] as const).catch(() => []);
+  const out: AuditFinding[] = [];
+  for (const p of probes) {
+    const writes: import('playwright').Request[] = [];
+    let navigated = false;
+    const handler = async (route: import('playwright').Route) => {
+      const r = route.request();
+      if (r.isNavigationRequest() && p.bad && r.url().includes(encodeURIComponent(p.bad))) navigated = true;
+      if (SAFE_METHODS.has(r.method())) return route.fallback();
+      writes.push(r);
+      return send ? route.fallback() : route.abort('blockedbyclient');
+    };
+    try {
+      await page.goto(url, { timeout: timeoutMs * 3 });
+      await settle(page, timeoutMs);
+      const fields = page.locator(PROBE_FIELD).filter({ visible: true });
+      for (const o of p.others) await fields.nth(o.index).fill(o.value, { timeout: 2000 }).catch(() => {});
+      const field = fields.nth(p.field);
+      await field.fill(p.bad, { timeout: 2000 });
+      await page.route('**/*', handler);
+      await page.locator(PROBE_BUTTON).filter({ visible: true }).nth(p.button).click({ timeout: 2000 });
+      await page.waitForTimeout(1000);
+      if (!writes.length && !navigated) continue;
+      // 화면에서 그 칸을 잘못됐다고 표시했으면(브라우저 검사·aria-invalid) 막은 것으로 본다. novalidate·form 밖 칸의 validity는 브라우저가 막지 않으니 보지 않는다.
+      if (await field.evaluate(e => { const f = e as HTMLInputElement; return (!f.validity.valid && !!f.form && !f.form.noValidate) || e.getAttribute('aria-invalid') === 'true'; }, undefined, { timeout: 1000 }).catch(() => false)) continue;
+      const status = send && writes[0] ? (await writes[0].response().catch(() => null))?.status() : undefined;
+      if (send && writes[0] && !(status && status < 400)) continue;
+      const value = p.bad === '' ? '빈 값' : p.bad.trim() === '' ? '공백만' : `"${p.bad}"`;
+      const why = ({ required: '필수 칸 비움', blank: '필수 칸에 공백만', 'number-max': '최댓값 초과', minlength: '최소 글자 수 미만', confirm: '앞 칸과 다른 확인 값' } as Record<string, string>)[p.kind] ?? p.kind;
+      out.push({ kind: 'invalid-input-sent', viewport: 'desktop', level: send ? 'ui_defect' : 'improvement', target: `${p.kind}:${p.label}`,
+        detail: `"${p.label}" 칸에 형식에 맞지 않는 값(${why}, ${value})을 넣고 "${p.submit}"을 누르자 화면에서 막지 않고 `
+          + (send && writes[0] ? `서버가 받아들임(응답 ${status})` : '서버로 보내려 함(쓰기를 막아 서버가 거절하는지는 확인하지 못함)') });
+    } catch { /* 채우거나 누를 수 없는 칸은 건너뛴다 */ }
+    finally { await page.unroute('**/*', handler).catch(() => {}); }
+  }
+  if (probes.length) { await page.goto(url, { timeout: timeoutMs * 3 }).catch(() => {}); await settle(page, timeoutMs); }
+  return out;
+}
+
+/**
+ * 뒤로 가기 상태(이동 점검): 본문의 선택 상자(정렬·필터 등)에서 다른 값을 고르고 본문 링크로 다른 페이지에 갔다가 뒤로 가기를 눌러,
+ * 고른 상태의 페이지로 돌아오는지 본다. 돌아온 주소가 다르거나, 주소는 고른 상태(쿼리 등)를 담고 있는데 화면 값이 처음으로 돌아갔으면 결함(ui_defect).
+ * 고른 값이 주소에 남지 않는 앱에서 돌아와 처음 값이면 개선 제안이다. 끝나면 페이지를 다시 연다.
+ * shortcut: 선택 상자(select) 하나만 본다. 탭·체크·검색칸으로 고르는 필터는 보지 않는다(필요하면 같은 흐름으로 늘린다).
+ */
+export async function backAudit(page: Page, timeoutMs: number): Promise<AuditFinding[]> {
+  const url = page.url();
+  const body = ':not(header *):not(nav *):not(footer *):not(form:has(input[type=password]) *)';
+  const select = page.locator(`select${body}`).filter({ visible: true }).first();
+  if (!await select.count().catch(() => 0)) return [];
+  try {
+    const pick = await select.evaluate(e => { const s = e as HTMLSelectElement; const o = [...s.options].filter(x => !x.disabled && x.value !== s.value); return o.length ? { value: o[o.length - 1].value, label: (s.getAttribute('aria-label') || s.labels?.[0]?.textContent || s.name || '').trim().slice(0, 30) } : undefined; });
+    if (!pick) return [];
+    await select.selectOption(pick.value, { timeout: 2000 });
+    await settle(page, timeoutMs);
+    const chosen = page.url();
+    // 같은 origin의 다른 경로로 가는 본문 링크(새 탭 제외).
+    const here = new URL(chosen);
+    const links = page.locator(`a[href]${body}:not([target=_blank])`).filter({ visible: true });
+    let link: Locator | undefined;
+    for (let i = 0, n = Math.min(await links.count(), 30); i < n && !link; i++) {
+      const href = await links.nth(i).evaluate(a => (a as HTMLAnchorElement).href).catch(() => '');
+      try { const u = new URL(href); if (u.origin === here.origin && u.pathname !== here.pathname) link = links.nth(i); } catch { /* 주소가 아닌 링크 */ }
+    }
+    if (!link) return [];
+    await link.click({ timeout: 2000 });
+    await page.waitForURL(u => u.href !== chosen, { timeout: timeoutMs }).catch(() => {});
+    if (page.url() === chosen) return [];
+    await settle(page, timeoutMs);
+    await page.goBack({ timeout: timeoutMs * 3 });
+    await settle(page, timeoutMs);
+    const back = page.url();
+    const value = await page.locator(`select${body}`).filter({ visible: true }).first().inputValue({ timeout: 2000 }).catch(() => undefined);
+    const inUrl = chosen !== url;
+    const route = (u: string) => { const x = new URL(u); return `${x.pathname}${x.search}${x.hash}`; };
+    const at = `"${pick.label || '선택 상자'}"에서 다른 값을 고르고 링크로 다른 페이지에 갔다가 뒤로 가기를 누르자 `;
+    if (back !== chosen) return [{ kind: 'back-state', viewport: 'desktop', level: 'ui_defect', target: `select:${pick.label}`, detail: `${at}고른 상태의 주소(${route(chosen)})가 아닌 ${route(back)}로 돌아옴` }];
+    if (value !== undefined && value !== pick.value)
+      return [{ kind: 'back-state', viewport: 'desktop', level: inUrl ? 'ui_defect' : 'improvement', target: `select:${pick.label}`,
+        detail: `${at}선택 상자가 처음 값으로 돌아감` + (inUrl ? `(주소 ${route(chosen)}는 고른 상태를 담고 있어 화면과 주소가 다름)` : '(고른 값이 주소에 남지 않음)') }];
+    return [];
+  } catch { return []; }
+  finally { await page.goto(url, { timeout: timeoutMs * 3 }).catch(() => {}); await settle(page, timeoutMs); }
+}
+
 export async function auditPage(page: Page, viewport: AuditFinding['viewport'], skipUnnamed = new Set<string>()): Promise<AuditFinding[]> {
   const out: AuditFinding[] = [];
   // 역할별로 묶는다. 목록 카드마다 같은 아이콘 버튼이 있으면 한 줄로 세고 첫 위치만 예로 든다.
@@ -553,6 +838,11 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
     // 고정 위치 창 안의 조작 요소(모달 자신의 버튼)는 덮개 아래에 깔려도 결함이다(z-index 오류).
     const inFixedWindow = (e: Element) => fixed.some(w => !backdrops.includes(w) && w.contains(e));
     const covered: { target: string; detail: string }[] = [];
+    // 열린 팝업(WAI-ARIA): 대화상자·메뉴·목록·말풍선, 펼친 버튼(aria-expanded=true)과 그 버튼이 aria-controls로 가리키는 영역.
+    // 행동으로 연 메뉴·추천 목록이 바깥 내용을 덮는 것은 일부러 위에 띄운 층이라 결함이 아니다(집터 11/17: 메뉴 열기·검색 추천). 팝업 안끼리 겹치는 것은 계속 찾는다.
+    const opened = [...document.querySelectorAll('[aria-expanded=true][aria-controls]')]
+      .flatMap(t => (t.getAttribute('aria-controls') ?? '').split(/\s+/).map(id => id && document.getElementById(id))).filter((x): x is HTMLElement => !!x);
+    const popupOf = (n: Element) => n.closest('dialog, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=tooltip], [aria-modal=true], [aria-expanded=true]') ?? opened.find(o => o.contains(n));
     for (const e of (modal ?? document).querySelectorAll('a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=tab], [role=checkbox], [role=radio], [role=switch], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option]')) {
       const r = e.getBoundingClientRect();
       const s = getComputedStyle(e);
@@ -590,7 +880,12 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
         const at = stack.findIndex(s => s === e || e.contains(s));
         if (backdrops.some(b => { const i = stack.indexOf(b); return i >= 0 && (at < 0 || i < at); })) continue;
       }
-      covered.push({ target: label(e), detail: `${label(e)} 를 ${label(hit)} 가 가림` });
+      const popup = popupOf(hit);
+      if (popup && !popup.contains(e)) continue;
+      // 같은 원인(가리는 고정 띠·요소)은 페이지마다 가려진 대상이 달라도 하나로 센다. 대상 식별은 가리는 쪽이고, 가려진 요소는 설명에 붙인다.
+      const by = label(bar && !bar.contains(e) ? bar : hit), had = covered.find(c => c.target === `${by} 아래`);
+      if (had) { if (had.detail.split(', ').length < 3) had.detail = had.detail.replace(' 를 ', `, ${label(e)} 를 `); continue; }
+      covered.push({ target: `${by} 아래`, detail: `${label(e)} 를 ${label(hit)} 가 가림` });
     }
     // 글자 대비: 자기 글자가 있는 보이는 요소의 글자색과 실제 배경색(위로 올라가며 처음 만나는 불투명 배경). 배경 이미지·투명도가 끼면 계산할 수 없어 뺀다.
     // shortcut: 2:1 미만(사실상 읽을 수 없음)만 찾는다. AA 4.5:1 기준 개선 제안은 결과가 넘쳐 넣지 않았다.
@@ -676,14 +971,33 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       const parts = decodeURIComponent(u.pathname + u.search + u.hash).split(/[\/?&=#]/);
       if (parts.some(p => /^(undefined|null|NaN|\[object Object\])$/.test(p))) raw.push(`${label(a)} 주소 ${href}`);
     }
+    // 잘린 글자: 자기 글자가 있는 요소가 overflow hidden·clip인데 내용이 상자보다 커서 말줄임(…)·줄 수 제한 표시 없이 잘림.
+    // 화면 읽기 전용 숨김(1px 상자)은 뺀다. shortcut: 조상 상자에 잘린 경우는 캐러셀 등 의도한 것이 많아 보지 않는다.
+    const clippedText: string[] = [];
+    for (const e of document.body.querySelectorAll('*')) {
+      if (clippedText.length >= 5) break;
+      if (![...e.childNodes].some(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent ?? ''))) continue;
+      const s = getComputedStyle(e), r = e.getBoundingClientRect();
+      if (!shown(e) || r.width <= 2 || r.height <= 2 || r.bottom < 0 || r.top > innerHeight) continue;
+      const hides = (v: string) => v === 'hidden' || v === 'clip';
+      // 상자 크기가 아니라 요소에 직접 든 글자 줄이 상자 밖으로 나갔는지 본다. 마우스를 올리면 밀려 올라오는 숨김 사본(자식 요소) 때문에
+      // 상자보다 내용이 커진 버튼을 잘림으로 세지 않는다(Maison 수집 시험: "Sign In" 등 8곳 오탐).
+      const box = e.getBoundingClientRect();
+      const lines = [...e.childNodes].filter(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent ?? '')).flatMap(n => { const g = document.createRange(); g.selectNodeContents(n); return [...g.getClientRects()]; });
+      const wide = hides(s.overflowX) && s.textOverflow !== 'ellipsis' && lines.some(l => l.right > box.right + 2 || l.left < box.left - 2);
+      const tall = hides(s.overflowY) && (s as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp === 'none' && lines.some(l => l.bottom > box.bottom + 2 || l.top < box.top - 2);
+      if (wide || tall) clippedText.push(`${label(e)} (${wide ? '가로' : '세로'}로 잘림)`);
+    }
     const sw = document.documentElement.scrollWidth;
     let widest = '';
     if (sw > innerWidth + 1) {
       let max = innerWidth;
       for (const e of document.body.querySelectorAll('*')) { const r = e.getBoundingClientRect(); if (r.right > max + 1 && r.width > 0) { max = r.right; widest = label(e); } }
     }
-    return { covered, low, invisible, cut, raw, overflow: sw > innerWidth + 1 ? `페이지 폭 ${sw}px > 화면 ${innerWidth}px${widest ? `, 가장 넓게 나간 요소 ${widest}` : ''}` : '' };
-  }).catch(() => ({ covered: [] as { target: string; detail: string }[], low: [] as string[], invisible: [] as { target: string; detail: string; x: number; y: number }[], cut: [] as { target: string; detail: string }[], raw: [] as string[], overflow: '' }));
+    return { covered, low, invisible, cut, raw, clippedText, overflow: sw > innerWidth + 1 ? `페이지 폭 ${sw}px > 화면 ${innerWidth}px${widest ? `, 가장 넓게 나간 요소 ${widest}` : ''}` : '' };
+  }).catch(() => ({ covered: [] as { target: string; detail: string }[], low: [] as string[], invisible: [] as { target: string; detail: string; x: number; y: number }[], cut: [] as { target: string; detail: string }[], raw: [] as string[], clippedText: [] as string[], overflow: '' }));
+  if (measured.clippedText.length) out.push({ kind: 'clipped-text', viewport, level: 'ui_defect', target: 'text',
+    detail: `글자 ${measured.clippedText.length}곳이 말줄임 표시 없이 잘림, 예: ${measured.clippedText.slice(0, 3).join(', ')}` });
   // 같은 글자가 모바일에서 또 나오므로 데스크톱에서만 센다.
   if (viewport === 'desktop' && measured.raw.length) out.push({ kind: 'unrendered-value', viewport, level: 'ui_defect', target: 'text',
     detail: `채워지지 않은 값 ${measured.raw.length}곳, 예: ${measured.raw.slice(0, 3).join(', ')}` });

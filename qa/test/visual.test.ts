@@ -147,5 +147,5 @@ for (const c of [
   assert.deepEqual(rep.visual[0].visual?.criteria.map(x => x.status), ['unmet']);
   assert.ok(rep.visual[0].reproduction?.evidence?.includes('repro/evidence/S1.C1.visual.png'), '재현 이미지를 연결한다');
   const html = renderHtml(rep, out);
-  assert.ok(html.includes('시각 판정 (1)') && html.includes('조작을 막음: 예') && html.includes('data:image/png;base64,'));
+  assert.ok(html.includes('시각 판정(1건)') && html.includes('조작을 막음: <b>예</b>') && html.includes('data:image/png;base64,'));
 });

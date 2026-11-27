@@ -65,6 +65,12 @@ export const REPRO_REASON_TEXT: Record<ReproReason, string> = {
 };
 export type SystemLevel = 'bug_high' | 'bug_medium' | 'not_bug' | 'hold' | 'incomplete' | 'ui_defect' | 'improvement';
 
+/**
+ * 보이는 조작 요소를 공통 영역(머리말·메뉴·꼬리말)이 덮어 클릭을 가로챘다는 Playwright 오류. 사용자도 누를 수 없으므로 AI 분류 없이 결함 후보로 두고 재현으로 확정한다.
+ * 대화상자·팝업이 가로챈 경우는 열린 팝업 때문일 수 있어 넣지 않는다(수집 단계 가려짐 점검과 같은 기준).
+ */
+// 형식 두 가지: 공통 영역의 자손이 가로챔("<a> from <header> subtree intercepts"), 공통 영역 자신이 가로챔("<header>…</header> intercepts").
+export const LAYOUT_COVER = /from <(?:header|nav|footer)\b[^\n]*subtree intercepts pointer events|(?:^|\n)<(?:header|nav|footer)\b[^\n]*<\/(?:header|nav|footer)> intercepts pointer events/;
 /** 실행 기록만으로 하는 1차 분류. 실패 위치만으로 원인을 정하지 않고, 원인을 모르는 실패는 needs_triage로 둔다. */
 // 실행하는 쪽의 연결이 끊긴 것만 뜻하는 오류. 대상 서버가 연결을 거부·시간 초과(CONNECTION_REFUSED·TIMED_OUT)한 것은 앱 쪽 문제일 수 있어 넣지 않는다.
 const LOCAL_NETWORK = /net::ERR_(INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED|PROXY_CONNECTION_FAILED)/;
@@ -103,7 +109,8 @@ export function preclassify(plan: Plan, run: RunResult): Verdict[] {
           // 복제 실행(C4)에서 이름으로 고정한 대상이 없으면, 페이지마다 다른 이름인지 요소 누락인지 모른다. 숨기지 않고 판단 보류로 둔다(AI 분류는 하지 않음).
           const missing = s.variantOf && st.reason === 'target_changed' && st.count === 0 && byName(plan, st.id && s.steps.find(y => y.id === st.id)?.target);
           out.push({ id: st.id, scenario: s.id, kind: 'act', requirements: s.covers, observed: [st.status, st.reason, st.count].filter(v => v !== undefined).join(':'),
-            ...(st.error ? { error: st.error } : {}), ...(st.captureErrors ? { captureErrors: st.captureErrors } : {}), class: st.reason === 'denied_by_app_config' ? 'policy_blocked' : missing ? 'not_applicable' : st.status === 'uncertain_execution' ? 'uncertain_execution' : 'needs_triage' });
+            ...(st.error ? { error: st.error } : {}), ...(st.captureErrors ? { captureErrors: st.captureErrors } : {}), class: st.reason === 'denied_by_app_config' ? 'policy_blocked' : missing ? 'not_applicable' : st.status === 'uncertain_execution' ? 'uncertain_execution'
+              : st.reason === 'not_actionable' && LAYOUT_COVER.test(st.error ?? '') ? 'app_defect_candidate' : 'needs_triage' });
         }
       } else {
         const c = s.checks.find(y => y.id === x.id)!;
@@ -456,6 +463,10 @@ export function systemVerdict(plan: Plan, v: Verdict): NonNullable<Verdict['syst
   }
   if (v.class === 'automation_failure') return { level: 'not_bug', reason: '자동화 실패로 분류(원래 결과는 보존)' };
   if (v.class === 'not_applicable') return { level: 'hold', reason: '같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음: 페이지마다 다른 이름인지 요소 누락인지 사람이 확인' };
+  // 값을 읽어 비교한 불일치가 재현됐는데 AI가 원인을 가르지 못했으면 부록(판정 못 함)에 묻지 않고 사람이 볼 보류로 올린다.
+  // 판정 AI가 기대값의 설계 의도까지 따지다 uncertain을 고른 경우가 실제 결함이었다(집터 11/17 기간 40→30, Maison 11/16 담은 뒤 빈 장바구니).
+  if (v.class === 'uncertain' && v.kind === 'check' && v.observed === 'mismatch' && v.reproduction === 'reproduced')
+    return { level: 'hold', reason: '값 불일치가 재현됐지만 AI가 앱 결함인지 자동화 문제인지 가르지 못함: 사람이 확인' };
   if (v.class !== 'app_defect_candidate') return incomplete(({ invalid: '무효 시나리오', not_run: `실행 안 됨(원인 ${v.cause ?? '알 수 없음'})`,
     uncertain_execution: '실행 여부 불명확', precondition_failed: '시작 조건 준비 실패', policy_blocked: '앱 설정이 금지한 행동이라 실행하지 않음', write_blocked: '쓰기 차단으로 확인 불가', uncertain: 'AI 분류가 판단 불가',
     mismatch: '분류 미완료', needs_triage: '분류 미완료', environment_failure: `실행 환경 네트워크 끊김(${v.error ?? '?'})` } as Partial<Record<Class, string>>)[v.class] ?? v.class);
@@ -471,6 +482,7 @@ export function systemVerdict(plan: Plan, v: Verdict): NonNullable<Verdict['syst
   // 화면 제약 인용이 이 기대값을 실제로 뒷받침하는지는 기계적으로 확인할 수 없다. 그래서 확신 중간까지만 준다(2026-10-16).
   if (v.source === 'constraint') return { level: 'bug_medium', reason: '화면 제약 문구 근거 위반, 재현됨 (인용과 기대의 관계는 사람이 확인)' };
   if (v.source === 'observed') return incomplete('탐색 때 본 값과 시작 상태가 다름(결함 근거 아님)');
+  if (v.kind === 'act' && LAYOUT_COVER.test(v.error ?? '')) return { level: 'ui_defect', reason: '머리말·메뉴·꼬리말이 보이는 조작 요소를 덮어 누를 수 없음(브라우저가 스크롤을 바꿔 다시 눌러도 같음), 재현됨' };
   // 행동 실패(대상 사라짐 등)는 규칙 근거가 없다. 앱 변경인지 결함인지 사람이 볼 항목으로 둔다.
   if (v.kind !== 'check') return { level: 'hold', reason: `행동 실패가 재현됨(${v.observed}). 의도된 변경인지 근거 없음` };
   const c = plan.scenarios.flatMap(s => s.checks).find(x => x.id === v.id);

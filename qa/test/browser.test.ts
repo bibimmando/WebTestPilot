@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser, type Page } from 'playwright';
-import { absentEverywhere, areaOf, auditPage, blockedSummary, pressKey, goneFromArea, MOBILE, openContext, stableOnReload, snapshot, resolveRef, resolveText, resolveGroup, toLocator, shapeChanged, valuePattern, parseSnapshot, ariaText, ariaTextV1, type AriaNode } from '../src/browser.ts';
+import { absentEverywhere, areaOf, backAudit, focusAudit, inputAudit, resolvePosition, auditPage, blockedSummary, pressKey, goneFromArea, MOBILE, openContext, stableOnReload, snapshot, resolveRef, resolveText, resolveGroup, toLocator, shapeChanged, valuePattern, parseSnapshot, ariaText, ariaTextV1, type AriaNode } from '../src/browser.ts';
 
 let browser: Browser | undefined;
 let server: Server | undefined;
@@ -47,6 +47,43 @@ test('이름 있는 컨트롤은 역할·이름 대상이 된다', async () => {
   const p = await page('<button aria-label="수량 증가">+</button>');
   const r = await resolveRef(p, refOf(await snapshot(p), 'button "수량 증가"'));
   assert.deepEqual(r, { ok: true, ref: r.ref, target: { role: 'button', name: '^수량 증가$' } });
+});
+
+test('이름 있는 링크 안의 숫자 배지는 그 링크를 범위로 고정하고, 숫자가 바뀌어도 같은 요소를 가리킨다', async () => {
+  const p = await page('<header><a href="/wish" aria-label="위시리스트"><svg width=10 height=10></svg><div>2</div></a><a href="/cart" aria-label="장바구니"><svg width=10 height=10></svg><div>5</div></a></header>');
+  const snap = await snapshot(p);
+  const r = await resolveRef(p, refOf(snap, ': "2"'));
+  assert.ok(r.ok, JSON.stringify(r) + snap);
+  assert.deepEqual(r.target.within, { role: 'link', name: '^위시리스트$' });
+  await p.evaluate(() => { document.querySelector("a div")!.textContent = '3'; });
+  assert.equal(await toLocator(p, r.target).textContent(), '3');
+});
+
+test('반복 카드마다 있는 라벨 옆 값은 몇 번째 카드 안의 라벨로 고정하고 각자 자기 값을 가리킨다', async () => {
+  const card = (no: string, total: string) => `<article><p>Order Number</p><p>${no}</p><div><p>Total</p><p>${total}</p></div></article>`;
+  const p = await page(`<h1>Orders</h1>${card('MA-1001', '$510')}${card('MA-1002', '$835')}`);
+  const snap = await snapshot(p);
+  for (const value of ['$510', '$835']) {
+    const r = await resolveRef(p, refOf(snap, `: ${value}`));
+    assert.ok(r.ok, `${value} ${JSON.stringify(r)}`);
+    assert.equal(await toLocator(p, r.target).textContent(), value);
+    assert.equal(r.target.within?.role, 'article', JSON.stringify(r.target));
+  }
+});
+
+test('이름 없는 링크는 라벨 영역이 없어도 주소로 고정하고, 이름 없는 버튼은 여전히 거부한다', async () => {
+  const p = await page('<div><a href="/cart"><svg width=10 height=10></svg></a><a href="/wish"><svg width=10 height=10></svg></a></div>'
+    + '<div><a href="/order/1"><div><svg width=10 height=10></svg></div></a><a href="/order/2"><div><svg width=10 height=10></svg></div></a></div><button><svg width=10 height=10></svg></button>');
+  const snap = await snapshot(p);
+  const links = snap.split('\n').filter(l => /- link \[ref=/.test(l)).map(l => l.match(/\[ref=(e\d+)\]/)![1]);
+  assert.equal(links.length, 4, snap);
+  for (const ref of links) {
+    const r = await resolveRef(p, ref);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(await toLocator(p, r.target).and(p.getByRef(ref)).count(), 1);
+  }
+  const b = snap.split('\n').find(l => /- button \[ref=/.test(l))!.match(/\[ref=(e\d+)\]/)![1];
+  assert.deepEqual(await resolveRef(p, b), { ok: false, ref: b, reason: 'unnamed' });
 });
 
 test('같은 이름의 버튼은 상위 항목으로 구분하고 각자 자기 요소를 가리킨다', async () => {
@@ -105,9 +142,13 @@ test('없음 판단: 처음부터 닫혀 있는 메뉴는 라벨이 있고 같�
   // 라벨이 없으면(아직 그려지지 않은 화면) 없다고 단정하지 않는다.
   const blank = await page('<main></main>');
   assert.equal(await absentEverywhere(blank, t), false);
+  // 행동 뒤 검사(labelGone)는 결과 영역이 라벨째 사라진 것도 없음으로 본다. 같은 모양 요소가 남아 있으면 여전히 아니다.
+  assert.equal(await absentEverywhere(blank, t, true), true);
   // 같은 역할 요소가 다른 곳에 있으면 그것이 대상인지 모르므로 없다고 하지 않는다.
   const other = await page('<header><h2>Communications</h2></header><nav><ul role="menu"><li role="menuitem">Help</li></ul></nav>');
   assert.equal(await absentEverywhere(other, t), false);
+  const renamed = await page('<nav><ul role="menu"><li role="menuitem">Help</li></ul></nav>');
+  assert.equal(await absentEverywhere(renamed, t, true), false, '라벨이 없어도 같은 모양 요소가 있으면 없다고 하지 않는다');
 });
 
 test('글자 대비 점검: 배경과 거의 같은 색의 글자만 찾고, 사진 위 글자·기호만 있는 글자는 계산하지 않는다', async () => {
@@ -193,6 +234,36 @@ test('그룹 고정: 중첩 목록의 하위 항목이 섞이면 거부한다', 
   const nested = await page('<ul aria-label="메뉴"><li>a<ul><li>a1</li><li>a2</li></ul></li><li>b</li></ul>');
   const r = await resolveGroup(nested, refs(await snapshot(nested), '- listitem')[0]);
   assert.ok(!r.ok, JSON.stringify(r));
+});
+
+test('그룹 고정: 이름 없는 목록은 페이지의 다른 목록(머리말 메뉴)과 섞지 않고 목록 밖 가까운 고유 제목으로 범위를 잡는다', async () => {
+  const p = await page('<header><nav><ul><li><a href="/x">매매</a></li><li><a href="/y">실거래가</a></li></ul></nav></header>'
+    + '<main><section><h2>추천 단지</h2><ul><li>대우</li><li>성원</li><li>자이</li></ul></section><section><h2>새 소식</h2><ul><li>공지</li></ul></section></main>');
+  const snap = await snapshot(p);
+  const list = refs(snap, '- list [')[1];
+  const r = await resolveGroup(p, list);
+  assert.ok(r.ok && r.target.anchor === '^추천 단지$', JSON.stringify(r));
+  assert.deepEqual(await toLocator(p, r.target).allTextContents(), ['대우', '성원', '자이']);
+});
+
+test('그룹 고정: 표의 칸은 같은 열을 모은다(머리글 줄 제외), 큰 표의 같은 값 칸 하나는 순서로 고르지 않는다', async () => {
+  const row = (d: string, n: string, p: string) => `<tr><td>${d}</td><td>${n}</td><td>${p}</td></tr>`;
+  const html = `<main><table><tr><th>날짜</th><th>단지</th><th>표시</th></tr>${[...Array(8)].map((_, i) => row(`2026.10.${20 + i}`, `단지${i}`, '최고가 경신')).join('')}</table></main>`;
+  const p = await page(html);
+  const snap = await snapshot(p);
+  const cell = refs(snap, 'cell "최고가 경신"')[0];
+  const g = await resolveGroup(p, cell);
+  assert.ok(g.ok && g.target.column === 3, JSON.stringify(g));
+  assert.equal(await toLocator(p, g.target).count(), 8);
+  assert.ok(!(await resolveRef(p, cell)).ok, '8줄 중 하나를 순서로 고르면 정렬에 따라 다른 칸이 된다');
+});
+
+test('같은 글자의 값이 여럿이면 가까운 고유 라벨 영역으로 고정한다(값·라벨 짝)', async () => {
+  const p = await page('<main><div><div><p>-- 원</p><p>목표 매매가</p></div><div><p>-- 원</p><p>최대 매매가</p></div></div></main>');
+  const [a, b] = refs(await snapshot(p), '-- 원');
+  const ra = await resolveRef(p, a), rb = await resolveRef(p, b);
+  assert.ok(ra.ok && ra.target.anchor === '^목표 매매가$' && rb.ok && rb.target.anchor === '^최대 매매가$', JSON.stringify([ra, rb]));
+  assert.ok(await toLocator(p, ra.target).and(p.getByRef(a)).count() === 1);
 });
 
 test('그룹 고정: 이름 있는 상위 영역이 없는 카드 링크는 같은 상세 주소 앞부분으로 묶고, 주소가 제각각인 메뉴 링크는 거부한다', async () => {
@@ -464,7 +535,7 @@ test('품질·사용성 점검: 이름 없는 조작 요소·가려진 버튼·�
   await p.evaluate(() => document.body.insertAdjacentHTML('beforeend',
     '<div role="dialog" aria-modal="true" style="position:fixed;top:10px;left:10px;width:200px;height:60px;background:#fff"><button>닫기</button><div style="position:absolute;inset:0;background:rgba(0,0,0,.1)"></div></div>'));
   const withModal = (await auditPage(p, 'mobile', new Set(['button']))).filter(f => f.kind === 'covered-control');
-  assert.deepEqual(withModal.map(f => f.target), ['button "닫기"'], '모달 안만 보고, 모달의 가려진 닫기 버튼은 찾는다');
+  assert.deepEqual(withModal.map(f => f.detail.split(' 를 ')[0]), ['button "닫기"'], '모달 안만 보고, 모달의 가려진 닫기 버튼은 찾는다');
   await p.close();
 });
 
@@ -474,7 +545,7 @@ test('품질·사용성 점검: ARIA 없는 모달의 보이는 배경 덮개 �
     + '<div style="position:fixed;top:30%;left:20%;width:60%;padding:20px;background:#fff"><p>쿠폰 안내</p><button>창 닫기</button><span style="position:absolute;left:0;bottom:0;width:100%;height:60px"></span></div>';
   const covered = async (html: string) => {
     const p = await page(html);
-    const f = (await auditPage(p, 'desktop')).filter(x => x.kind === 'covered-control').map(x => x.target);
+    const f = (await auditPage(p, 'desktop')).filter(x => x.kind === 'covered-control').map(x => x.detail.split(' 를 ')[0]);
     await p.close();
     return f;
   };
@@ -536,4 +607,142 @@ test('anchor 고정: 라벨이 페이지 주 제목(h1)이면 글자 대신 주 
   assert.equal(await toLocator(p, r.target).count(), 1, '제목이 다른 페이지에서도 같은 영역의 입력칸을 찾는다');
   assert.equal(await shapeChanged(p, r.target), false);
   await p.close();
+});
+
+test('순서 고정: 같은 목록의 다른 카드 안 글자는 라벨로 쓰지 않고, 제목을 먼저 라벨로 써서 고른 카드를 그대로 가리킨다', async () => {
+  const card = (t: string, d: string) => `<a href="/${t}"><p>${t}</p><p>${d}</p></a>`;
+  const p = await page(`<section aria-labelledby="h"><h2 id="h">안내 모음</h2><p>설명 글</p><div>${card('배송', '배송 안내입니다')}${card('관리', '관리 방법입니다')}${card('문의', '문의 방법입니다')}</div></section>`);
+  const lines = (await snapshot(p)).split('\n');
+  const r = await resolvePosition(p, lines[lines.findIndex(l => l.includes('/url: /관리')) - 1].match(/\[ref=(e\d+)\]/)![1]);
+  assert.ok(r.ok, JSON.stringify(r));
+  const t = (r as { target: Parameters<typeof toLocator>[1] }).target;
+  assert.equal(t.anchor, '^안내 모음$', JSON.stringify(t));
+  assert.equal(await toLocator(p, t).getAttribute('href'), '/관리');
+});
+
+test('순서 고정: 페이지 주 제목은 글자 대신 첫 h1로, 머리 줄에 같은 모양 링크(전체 보기)가 있는 카드 목록은 카드 순서로 고정한다', async () => {
+  const card = (t: string) => `<article><a href="/p/${t}"><h3>${t}</h3><p>${t} 설명</p></a></article>`;
+  const html = (title: string, a: string, b: string) => `<main><h1>${title}</h1><p>본문</p><section><div><p>함께 보면 좋은 상품</p><a href="/all">전체 보기</a></div>${card(a)}${card(b)}</section></main>`;
+  const p = await page(html('램프', '의자', '탁자'));
+  const lines = (await snapshot(p)).split('\n');
+  const refOf = (s: string) => lines.find(l => l.includes(s))!.match(/\[ref=(e\d+)\]/)![1];
+  const h = await resolvePosition(p, refOf('heading "램프"'));
+  assert.ok(h.ok && h.target.mainTitle === true && h.target.name === undefined, JSON.stringify(h));
+  const c = await resolvePosition(p, lines[lines.findIndex(l => l.includes('/url: /p/탁자')) - 1].match(/\[ref=(e\d+)\]/)![1]);
+  assert.ok(c.ok, JSON.stringify(c));
+  if (!h.ok || !c.ok) return;
+  assert.equal(await toLocator(p, c.target).getAttribute('href'), '/p/탁자');
+  // 새로 열 때 카드 내용과 페이지 제목이 바뀌어도 같은 자리를 가리킨다.
+  await p.setContent(html('소파', '선반', '거울'));
+  assert.equal(await toLocator(p, c.target).getAttribute('href'), '/p/거울');
+  assert.equal(await shapeChanged(p, c.target), false);
+  assert.equal(await toLocator(p, h.target).textContent(), '소파');
+  // 카드 수가 바뀌면 다른 카드를 가리킬 수 있어 바뀜으로 본다.
+  await p.setContent(html('소파', '선반', '거울').replace('</section>', `${card('책상')}</section>`));
+  assert.equal(await shapeChanged(p, c.target), true);
+  await p.close();
+});
+
+test('잘린 글자: 말줄임 표시 없이 잘린 글자만 남기고, 말줄임·화면 읽기 전용 숨김은 남기지 않는다', async () => {
+  const cut = await page('<div style="width:60px;overflow:hidden;white-space:nowrap">아주 긴 상품 이름이 잘립니다</div>');
+  assert.deepEqual((await auditPage(cut, 'desktop')).filter(f => f.kind === 'clipped-text').map(f => f.level), ['ui_defect']);
+  const ok = await page('<div style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">아주 긴 상품 이름이 잘립니다</div>'
+    + '<span style="position:absolute;width:1px;height:1px;overflow:hidden">화면 읽기 전용 긴 설명 글자</span>'
+    + '<button style="position:relative;height:30px;overflow:hidden">Sign In<span style="position:absolute;left:0;top:100%">Sign In</span></button>');
+  assert.equal((await auditPage(ok, 'desktop')).filter(f => f.kind === 'clipped-text').length, 0);
+});
+
+test('키보드 포커스: Tab으로 포커스해도 모양이 그대로인 조작 요소가 둘 이상이면 남기고, 기본 외곽선이 보이면 남기지 않는다', async () => {
+  const none = await page('<style>button:focus,button:focus-visible{outline:none}</style><button>가</button><button>나</button><button>다</button>');
+  const f = await focusAudit(none);
+  assert.equal(f.length, 1);
+  assert.match(f[0].detail, /3개 중 3개/);
+  const shown = await page('<button>가</button><button>나</button><a href="#x">링크</a>');
+  assert.deepEqual(await focusAudit(shown), []);
+});
+
+test('입력 점검: 형식에 맞지 않는 값을 막지 않고 보내면 남기고, 화면에서 막거나 서버가 거절하면 남기지 않으며, 로그인 폼은 보지 않는다', async () => {
+  const posts: string[] = [];
+  const open = async (body: string, status = 200) => {
+    const p = await browser!.newPage();
+    await p.route('http://qa.test/**', r => r.request().method() === 'GET'
+      ? r.fulfill({ contentType: 'text/html; charset=utf-8', body })
+      : (posts.push(r.request().postData() ?? ''), r.fulfill({ status, body: '{}' })));
+    await p.goto('http://qa.test/form');
+    return p;
+  };
+  const send = `<script>document.querySelector('form').onsubmit = e => { e.preventDefault(); fetch('/save', { method: 'POST', body: document.querySelector('#m').value }); };</script>`;
+  const loose = `<form novalidate><label for=m>이메일</label><input id=m><label for=n>이름</label><input id=n><button>가입</button></form>${send}`;
+  const f = await inputAudit(await open(loose), 2000);
+  assert.equal(f.length, 1);
+  assert.equal(f[0].level, 'improvement');
+  assert.match(f[0].detail, /이메일.*not-an-email.*가입/);
+  assert.equal(posts.length, 0, '쓰기를 막은 점검은 서버에 보내지 않는다');
+  // 쓰기 허용: 서버가 받아들이면 결함, 거절하면 남기지 않는다.
+  assert.equal((await inputAudit(await open(loose), 2000, true))[0]?.level, 'ui_defect');
+  assert.deepEqual(await inputAudit(await open(loose, 400), 2000, true), []);
+  // 브라우저 검사(type=email)나 앱이 aria-invalid로 막으면 결함이 아니다.
+  assert.deepEqual(await inputAudit(await open(`<form><input type=email aria-label=이메일><button>가입</button></form>${send}`), 2000), []);
+  const checks = `<form novalidate><input id=m aria-label=이메일><button>가입</button></form><script>document.querySelector('form').onsubmit = e => { e.preventDefault(); const m = document.querySelector('#m'); if (!m.value.includes('@')) return m.setAttribute('aria-invalid', 'true'); fetch('/save', { method: 'POST' }); };</script>`;
+  assert.deepEqual(await inputAudit(await open(checks), 2000), []);
+  assert.deepEqual(await inputAudit(await open(`<form novalidate><input id=m aria-label=이메일><input type=password aria-label=비밀번호><button>로그인</button></form>${send}`), 2000), []);
+});
+
+test('입력 점검: textarea는 min 속성이 없어 숫자 칸으로 보지 않고 필수 표시로 본다', async () => {
+  const p = await browser!.newPage();
+  await p.route('http://qa.test/**', r => r.request().method() === 'GET'
+    ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<form novalidate><textarea aria-label="내용*"></textarea><button>보내기</button></form><script>document.querySelector('form').onsubmit = e => { e.preventDefault(); fetch('/save', { method: 'POST' }); };</script>` })
+    : r.fulfill({ body: '{}' }));
+  await p.goto('http://qa.test/form');
+  const f = await inputAudit(p, 2000);
+  assert.equal(f.length, 2);
+  assert.match(f[0].detail, /필수 칸 비움, 빈 값/);
+  assert.match(f[1].detail, /필수 칸에 공백만, 공백만/);
+});
+
+test('입력 점검: 비밀번호 확인 칸에 다른 값, minlength보다 짧은 값을 막지 않으면 남기고, 앱이 막으면 남기지 않는다', async () => {
+  const open = async (check: string) => {
+    const p = await browser!.newPage();
+    await p.route('http://qa.test/**', r => r.request().method() === 'GET'
+      ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<form novalidate><input type=password id=a aria-label="새 비밀번호" minlength=8><input type=password id=b aria-label="비밀번호 확인"><button>변경</button></form>
+          <script>document.querySelector('form').onsubmit = e => { e.preventDefault(); const a = document.querySelector('#a'), b = document.querySelector('#b'); ${check} fetch('/save', { method: 'POST' }); };</script>` })
+      : r.fulfill({ body: '{}' }));
+    await p.goto('http://qa.test/form');
+    return p;
+  };
+  const f = await inputAudit(await open(''), 2000);
+  assert.deepEqual(f.map(x => x.target.split(':')[0]).sort(), ['confirm', 'minlength']);
+  assert.match(f.find(x => x.target.startsWith('confirm'))!.detail, /앞 칸과 다른 확인 값/);
+  const strict = `if (a.value.length < 8) return a.setAttribute('aria-invalid', 'true'); if (a.value !== b.value) return b.setAttribute('aria-invalid', 'true');`;
+  assert.deepEqual(await inputAudit(await open(strict), 2000), []);
+});
+
+test('뒤로 가기 상태: 주소에 담은 선택을 화면이 되살리지 못하면 결함, 주소에 담지 않으면 개선 제안, 되살리면 남기지 않는다', async () => {
+  const open = async (list: string) => {
+    const p = await browser!.newPage();
+    await p.route('http://qa.test/**', r => r.fulfill({ contentType: 'text/html; charset=utf-8', headers: { 'cache-control': 'no-store' },
+      body: new URL(r.request().url()).pathname === '/item' ? '<h1>상품</h1>' : list }));
+    await p.goto('http://qa.test/list');
+    return p;
+  };
+  const page = (onChange: string, onLoad = '') => `<main><select aria-label="정렬" autocomplete="off"><option value="new">최신</option><option value="price">가격</option></select><a href="/item">상품 보기</a></main>
+    <script>const s = document.querySelector('select'); ${onLoad} s.onchange = () => { ${onChange} };</script>`;
+  const push = `history.pushState(null, '', '?sort=' + s.value);`;
+  const lost = await backAudit(await open(page(push)), 2000);
+  assert.equal(lost[0]?.level, 'ui_defect');
+  assert.match(lost[0].detail, /정렬.*처음 값으로 돌아감.*\?sort=price/);
+  assert.equal((await backAudit(await open(page('')), 2000))[0]?.level, 'improvement');
+  assert.deepEqual(await backAudit(await open(page(push, `s.value = new URLSearchParams(location.search).get('sort') ?? 'new';`)), 2000), []);
+});
+
+test('가려짐: 같은 고정 띠가 여러 요소를 가리면 하나로 세고, 펼친 버튼이 연 목록·메뉴가 바깥을 덮는 것은 세지 않는다', async () => {
+  const bar = await page('<header style="position:fixed;top:0;left:0;right:0;height:120px;background:#fff"><a href="/">로고</a></header><nav><a href="/a">하나</a> <a href="/b">둘</a></nav><p style="height:10px"></p>');
+  const f = (await auditPage(bar, 'desktop')).filter(x => x.kind === 'covered-control');
+  assert.equal(f.length, 1);
+  assert.match(f[0].target, /^header .* 아래$/);
+  assert.match(f[0].detail, /하나.*둘" 를/);
+  const pop = await page('<input role="combobox" aria-expanded="true" aria-controls="list" aria-label="검색"><ul id="list" role="listbox" style="position:absolute;top:20px;left:0;width:300px;height:200px;background:#fff;margin:0"><li role="option">추천</li></ul><p style="margin-top:60px"><button>담기</button></p>');
+  assert.deepEqual((await auditPage(pop, 'desktop')).filter(x => x.kind === 'covered-control'), []);
+  const menu = await page('<button aria-expanded="true" aria-controls="m">메뉴</button><div id="m" style="position:absolute;top:30px;left:0;width:300px;height:200px;background:#fff">메뉴 내용</div><p style="margin-top:60px"><a href="/x">본문 링크</a></p>');
+  assert.deepEqual((await auditPage(menu, 'desktop')).filter(x => x.kind === 'covered-control'), []);
 });

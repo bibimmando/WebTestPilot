@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
-import { login, readAppConfig, type LoginSpec } from '../src/login.ts';
+import { login, loginReturn, readAppConfig, type LoginSpec } from '../src/login.ts';
 import { openContext } from '../src/browser.ts';
 import { runPlan } from '../src/run.ts';
 import type { Plan } from '../src/plan.ts';
@@ -39,6 +39,9 @@ before(async () => {
     }
     if (url.pathname === '/login') return res.end(`<h1>로그인</h1>${url.searchParams.get('error') ? '<p>아이디나 비밀번호가 틀립니다</p>' : ''}
       <form method="post"><label>아이디 <input name="user"></label><label>비밀번호 <input name="pass" type="password"></label><button>로그인</button></form>`);
+    // 2단계 로그인: 아이디를 넣고 '다음'을 눌러야 비밀번호 칸이 생긴다(이메일 먼저 받는 방식).
+    if (url.pathname === '/login2') return res.end(`<h1>로그인</h1><form method="post" action="/login"><label>아이디 <input name="user"></label><div id="pw"></div>
+      <button type="button" id="nx" onclick="document.getElementById('pw').innerHTML='<label>비밀번호 <input name=pass type=password></label><button>로그인</button>'; this.remove()">다음</button></form>`);
     if (url.pathname === '/go') { res.writeHead(302, { location: '/logout' }); return res.end(); }
     // 쿠키·저장소에 남기지 않는 로그인(메모리 상태만): 저장한 상태로 다시 열면 풀린다.
     if (url.pathname === '/memlogin') return res.end(`<h1>로그인</h1><label>아이디 <input></label><label>비밀번호 <input type="password"></label><button onclick="history.pushState(null, '', '/account?mem'); document.body.innerHTML = '<p>환영합니다</p>'">로그인</button>`);
@@ -112,6 +115,14 @@ test('실행: 로그인 상태로 시나리오를 시작하고, 금지 주소(�
   for (const f of readdirSync(runDir).filter(f => statSync(join(runDir, f)).isFile())) assert.ok(!readFileSync(join(runDir, f), 'utf8').includes(`sid=${sid}`) && !readFileSync(join(runDir, f), 'utf8').includes(`"value": "${sid}"`), f);
 });
 
+test('로그인: 2단계 로그인은 next 버튼을 누른 뒤 비밀번호 칸을 찾고, next가 없으면 비밀번호 칸이 없다는 사유로 실패한다', async () => {
+  const policy = { origins: [origin] };
+  const two = { ...spec(), url: `${origin}/login2`, next: { role: 'button', name: '^다음$' } } as LoginSpec;
+  assert.ok((await login(browser!, policy, two, env())).ok);
+  const r = await login(browser!, policy, { ...two, next: undefined }, env());
+  assert.ok(!r.ok && /비밀번호 칸를 하나로 찾지 못함\(0개\)/.test(r.reason), JSON.stringify(r));
+});
+
 test('로그인: 쿠키·저장소에 남지 않는 로그인은 저장한 상태로 다시 열어 확인해 실패로 둔다', async () => {
   const r = await login(browser!, { origins: [origin] }, { ...spec(), url: `${origin}/memlogin`, username: { role: 'textbox', name: '^아이디$' } }, env());
   assert.ok(!r.ok && /저장한 로그인 상태로 다시 열면/.test(r.reason), JSON.stringify(r));
@@ -149,4 +160,38 @@ test('금지 주소: 리다이렉트로 가도 막고, 스크립트 이동이 �
   const e = childEnv(['APP_LOGIN_VALUE']);
   assert.deepEqual([e.QA_TEST_PASS_X, e.MY_ACCOUNT_SECRETISH, e.APP_LOGIN_VALUE], [undefined, undefined, undefined]);
   delete process.env.QA_TEST_PASS_X; delete process.env.MY_ACCOUNT_SECRETISH; delete process.env.APP_LOGIN_VALUE;
+});
+
+test('로그인 뒤 복귀: 로그인 화면이 돌아갈 주소를 받고도 다른 곳으로 가면 결함, 돌아오면 남기지 않는다', async () => {
+  let honor = false;
+  const server = createServer((req, res) => {
+    const u = new URL(req.url!, 'http://x'), authed = /s=1/.test(req.headers.cookie ?? '');
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    if (u.pathname === '/orders' && !authed) { res.writeHead(302, { location: '/login?next=%2Forders' }); return res.end(); }
+    if (u.pathname === '/inbox' && !authed) return res.end('<main><p>로그인하면 볼 수 있어요</p><a href="/login?next=%2Finbox">로그인하기</a></main>');
+    if (u.pathname === '/login') return res.end(`<input aria-label="이메일"><input type=password aria-label="비밀번호"><button>로그인</button>
+      <script>document.querySelector('button').onclick = () => { document.cookie = 's=1; path=/'; location.href = ${honor ? `new URLSearchParams(location.search).get('next')` : `'/'`}; };</script>`);
+    res.end(authed ? '<h1>내 계정</h1><a href="/orders">주문</a>' : '<h1>홈</h1>');
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const browser = await chromium.launch();
+  try {
+    const spec = { url: `${origin}/login`, username: { role: 'textbox', name: '^이메일$' }, password: { role: 'textbox', name: '^비밀번호$' },
+      submit: { role: 'button', name: '^로그인$' }, success: { text: '내 계정' }, env: { username: 'U', password: 'P' } } as LoginSpec;
+    const env = { U: 'a@b.c', P: 'pw' };
+    const r = await loginReturn(browser, { origins: [origin] }, spec, [`${origin}/`, `${origin}/orders`, `${origin}/inbox`], env, 3000);
+    assert.equal(r.length, 2, '바로 보내는 로그인 화면과 본문의 로그인 링크 둘 다');
+    assert.equal(r[0].findings[0].level, 'ui_defect');
+    assert.match(r[0].findings[0].detail, /\/orders.*\/login\?next=%2Forders.*에서 로그인하면 \/로 가/);
+    assert.ok(!JSON.stringify(r).includes('pw'), '비밀값을 결과에 넣지 않는다');
+    honor = true;
+    assert.deepEqual(await loginReturn(browser, { origins: [origin] }, spec, [`${origin}/orders`], env, 3000), []);
+    // 로그인이 실패하면(계정이 바뀐 경우 등) 결과 없음으로 넘기지 않고 점검하지 못한 페이지로 남긴다.
+    const errors: string[] = [];
+    assert.deepEqual(await loginReturn(browser, { origins: [origin] }, { ...spec, success: { text: '없는 문구' } }, [`${origin}/orders`], env, 1500, 2, errors), []);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /\/orders: 로그인 뒤 복귀 점검의 로그인 실패/);
+    assert.ok(!errors[0].includes('pw'), '비밀값을 사유에 넣지 않는다');
+  } finally { await browser.close(); server.close(); }
 });

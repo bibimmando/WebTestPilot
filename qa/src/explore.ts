@@ -1,12 +1,13 @@
 // ① 탐색·계획. 모델은 ref로 페이지를 보고 행동하며, pin으로 대상을 고정한 뒤 submit_plan으로 계획을 낸다.
+import { announce, emit, watch } from './live.ts';
 import { readFileSync } from 'node:fs';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
 import { deniedLink, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
-import { validate, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
+import { autoFix, validate, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
-import { crawl, pathOf, type SiteMap, type Template } from './sitemap.ts';
+import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './sitemap.ts';
 import { siteStructure, type SiteStructure } from './structure.ts';
 import { reviewStructure } from './structure-ai.ts';
 import { runAgent, type AgentResult, type Budget, type Send, type Tool, type ToolOutcome } from './agent.ts';
@@ -16,6 +17,10 @@ export const SYSTEM = readFileSync(new URL('../prompts/explore.md', import.meta.
 export const GUIDES: Record<string, string> = Object.fromEntries(readFileSync(new URL('../prompts/guides.md', import.meta.url), 'utf8')
   .split(/^## /m).slice(1).map(s => [s.slice(0, s.indexOf('\n')).trim(), s.slice(s.indexOf('\n') + 1).trim()]));
 const SNAPSHOT_CHARS = 24_000;
+// 행동 결과에 붙이는 바뀐 화면의 상한. 넘으면 깊이를 줄여 개요만 붙인다(화면이 통째로 바뀐 이동 등).
+const AFTER_CHARS = 8_000;
+// Playwright ai 모드 ref. 접두가 붙으면 f1e12 모양이다. e12만 찾으면 같은 화면 접기가 꺼진다(Maison 11/14: 접힌 줄 0).
+const REF = String.raw`(?:f\d+)?e\d+`;
 const ACTION_TIMEOUT = 5_000;
 const SETTLE_TIMEOUT = 3_000;
 const MAX_QUESTIONS = 5;
@@ -32,10 +37,69 @@ const STALL_END = 8;
 export type ExploreResult = AgentResult & { plan?: Plan; blocked: string[]; violations: string[]; sitemap?: SiteMap; complete: boolean;
   exploredUrls: string[];
   /** templates: 묶음 대화(--sessions cluster)가 맡은 페이지 종류 전부. 없으면 template 하나 */
-  conversations: { template: string; templates?: string[]; cluster?: string; url: string; stop: AgentResult['stop'] | 'not_attempted'; detail?: string; turns: number; planned: boolean }[] };
+  conversations: { template: string; templates?: string[]; cluster?: string; url: string; stop: AgentResult['stop'] | 'not_attempted'; detail?: string; turns: number; planned: boolean;
+    /** 이 대화에 준 턴 상한과 등급(turnTier) */
+    maxTurns?: number; tier?: TurnTier }[] };
+
+export type TurnTier = 'simple' | 'normal' | 'complex';
+/**
+ * 페이지 종류의 탐색 턴 상한. 모델은 주어진 턴을 끝까지 쓰고 안내가 나오면 정리하므로(집터·Maison 11/16: 첫 제출이 21턴인 대화 15/21·10/11),
+ * 상한이 곧 탐색 깊이다. 조작할 것이 거의 없는 화면(약관·소개)은 짧게, 입력칸이 많거나 표와 조작이 함께 있는 화면은 길게 준다
+ * (집터 11/16: 발견 8건 중 6건이 16턴 이후에 계획한 시나리오, 폼·링크·버튼 없는 약관·소개 5개에 약 $2.9·발견 0).
+ * 크롤 정보가 없거나 수집에 실패한 종류는 기본값이다(0개로 보고 줄이지 않는다). 대표로 방문한 페이지들 중 가장 큰 값을 본다.
+ * shortcut: 기준(입력칸 5개, 조작 2개)은 집터·Maison 두 개발 앱에서 정한 값이다. 다른 앱 비교에서 단순 화면의 발견이 빠지면 기준을 고친다.
+ */
+export function turnTier(map: SiteMap, template: Template, base: number): { tier: TurnTier; maxTurns: number } {
+  const infos = template.pages.map(p => map.structure?.[p]).filter((x): x is NonNullable<typeof x> => !!x && !!x.shape && x.controls !== undefined);
+  if (!infos.length) return { tier: 'normal', maxTurns: base };
+  const fields = Math.max(...infos.map(i => i.forms.filter(f => !f.layout).reduce((n, f) => n + f.fields.length, 0)));
+  const forms = Math.max(...infos.map(i => i.forms.filter(f => !f.layout).length));
+  const controls = Math.max(...infos.map(i => i.controls ?? 0));
+  const table = infos.some(i => /table:1/.test(i.shape));
+  const links = Math.max(...infos.map(i => i.links.filter(l => !l.layout).length));
+  // 이 페이지만 부르는 데이터 요청(여러 페이지가 함께 부르는 요청 제외)이 있으면 상태를 보여 주는 화면이다. 비어 있는 장바구니·메시지함도
+  // 다른 화면에서 상태를 만들어 와 확인해야 하므로 짧게 주지 않는다(Maison 11/16: 비로그인 장바구니·위시리스트가 조작 0으로 보임).
+  const all = Object.values(map.structure ?? {});
+  const common = (k: string) => all.filter(s => s.api.includes(k)).length >= Math.max(2, all.length * 0.6);
+  const ownApi = infos.some(i => i.api.some(k => k.startsWith('GET ') && !common(k)));
+  // 본문 링크가 하나라도 있으면 줄이지 않는다. 빈 장바구니·위시리스트처럼 안내 링크 하나만 있는 빈 상태 화면은 상태를 만들어 와 확인해야 한다
+  // (Maison 11/16: 비로그인 장바구니·위시리스트는 데이터를 브라우저에 두어 전용 요청도 없다).
+  if (fields === 0 && controls <= 2 && !table && links === 0 && !ownApi) return { tier: 'simple', maxTurns: Math.min(10, base) };
+  if (fields >= 5 || forms >= 2 || (table && fields + controls >= 3)) return { tier: 'complex', maxTurns: Math.round(base * 1.2) };
+  return { tier: 'normal', maxTurns: base };
+}
 /** 템플릿별 대화가 함께 쓰는 번호·기록. 도구는 대화마다 새로 만들어 이전 대화의 대상·인용·행동 상태가 새지 않게 한다. */
 /** 대화가 계획 제출 없이 끝났을 때 쓸 계획: make = 한 번 더 묻기 때 통과한 계획, partial = 거부된 제출에서 받아 둔 시나리오 */
-export type Held = { make?: () => Plan; ids?: string[]; partial?: () => Plan | undefined };
+/** status: 매 턴 도구 결과 뒤에 붙일 진행 현황(받아 둔 시나리오·시나리오 없는 기능·다음 할 일) */
+export type Held = { make?: () => Plan; ids?: string[]; partial?: () => Plan | undefined; status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined };
+
+/** 검사 깊이 종류. 하네스가 계획 형식에서 기계적으로 센다(사이트 무관) */
+const BOUNDARY_RULES = new Set(['required-input', 'invalid-input-feedback', 'quantity-bounds']);
+const ELSEWHERE_RULES = new Set(['effect-shown-elsewhere', 'state-persists']);
+export const DEPTH = ['정상', '경계·오류', '앞뒤 일치', '다른 화면'] as const;
+/** 기능(F#·R#)별로 받아 둔 시나리오에 어떤 깊이의 검사가 있는지 */
+export function depthOf(draft: Draft, pinned: Map<string, Pinned>): Map<string, Set<(typeof DEPTH)[number]>> {
+  const out = new Map<string, Set<(typeof DEPTH)[number]>>();
+  const path = (u: string) => { try { return new URL(u).pathname; } catch { return u; } };
+  for (const s of draft.scenarios) {
+    const kinds = new Set<(typeof DEPTH)[number]>();
+    for (const c of s.checks) {
+      const afterAction = c.after !== 'start';
+      if (afterAction) kinds.add('정상');
+      if (c.source?.rule && BOUNDARY_RULES.has(c.source.rule)) kinds.add('경계·오류');
+      if (c.expected_from) kinds.add('앞뒤 일치');
+      const at = c.target ? pinned.get(c.target)?.url : undefined;
+      if (afterAction && ((c.source?.rule && ELSEWHERE_RULES.has(c.source.rule)) || (at && path(at) !== path(s.start.url)))) kinds.add('다른 화면');
+    }
+    for (const f of s.covers) out.set(f, new Set([...(out.get(f) ?? []), ...kinds]));
+  }
+  return out;
+}
+/** "F3(정상만)"처럼 깊이 검사(경계·앞뒤 일치·다른 화면)가 하나도 없는 기능 */
+function shallow(depth: Map<string, Set<string>>, only?: Set<string>): string[] {
+  return [...depth].filter(([f, k]) => (!only || only.has(f)) && !['경계·오류', '앞뒤 일치', '다른 화면'].some(x => k.has(x)))
+    .map(([f, k]) => `${f}(${k.size ? [...k].join('·') + '만' : '행동 뒤 검사 없음'})`);
+}
 export type Part = { taken: Set<string>; next: { T: number; Q: number }; questions: Question[]; urls: Set<string> };
 /** reviewEarly: 턴의 절반도 쓰지 않고 통과한 계획에 한 번 "더 볼 것"을 묻는다(A/B로 효과를 확인하기 전까지 기본 끔) */
 /** storageState: 대화가 시작하는 브라우저 상태(로그인). restart 도구가 이 상태로 되돌린다 */
@@ -64,7 +128,9 @@ export async function explore(o: Task & { browser: Browser; send: Send; model: s
   /** 로그인 상태(login.ts). 사이트 지도와 모든 탐색 대화가 이 상태로 시작한다 */
   storageState?: StorageState;
   /** 탐색·계획 대화의 effort(기본은 agent.ts의 medium) */
-  effort?: 'low' | 'medium' | 'high' }): Promise<ExploreResult> {
+  effort?: 'low' | 'medium' | 'high';
+  /** 페이지 종류마다 같은 턴 상한(turnsPerTemplate)을 준다. 기본은 화면 규모에 따라 나눈다(turnTier). 비교 실행용 */
+  fixedTurns?: boolean }): Promise<ExploreResult> {
   assertStartAllowed(o);
   // 탐색하는 동안에는 분류·재현 몫을 예약 하한으로 걸어, 진행 중인 대화도 그 몫을 쓰지 못하게 한다.
   const floor = o.budget.floorUsd;
@@ -78,12 +144,18 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
   const reader = await openContext(o.browser, { ...o.policy, allowWrites: false }, undefined, o.storageState);
   let map: SiteMap;
   try {
-    map = await crawl(await reader.context.newPage(), o.startUrl, o.policy, { maxPages: o.maxPages ?? 30, perTemplate: 2, timeoutMs: SETTLE_TIMEOUT, audit: true });
+    const first = await reader.context.newPage();
+    await watch(first, 'sitemap');
+    map = await crawl(first, o.startUrl, o.policy, { maxPages: o.maxPages ?? 30, perTemplate: 2, timeoutMs: SETTLE_TIMEOUT, audit: true });
   } finally {
     await reader.context.close();
   }
   // 구조 AI 검토는 대화 시작 전에 한 번 한다(사이트 지도 요약만 보내고 사이트를 다시 열지 않는다). 실패하면 규칙 결과를 그대로 쓴다.
   if (o.structureModel) map = await reviewStructure({ map, startUrl: new URL(o.startUrl).href, send: o.send, model: o.structureModel, budget: o.budget });
+  // 로그인해서 모으면 로그인 화면·가입·비밀번호 찾기처럼 로그인하지 않았을 때만 열리는 페이지를 놓친다(로그인하면 다른 곳으로 보냄).
+  // 로그인하지 않은 상태로도 가볍게 모아, 로그인 상태에서 보지 못한 페이지 종류만 더한다. 이 종류는 로그인하지 않은 대화로 탐색하고 실행한다.
+  // 구조 검토 뒤에 더해 검토가 로그인 종류와 섞어 묶지 않게 한다.
+  if (o.storageState) map = await withAnonPages(o, map);
   const blocked = [...reader.blocked];
   // 앱 API가 형제 하위 도메인(api.example.com)에 있으면 정책이 막아 목록·상세가 비어 보인다. 권한은 넓히지 않고 사람에게 알린다.
   // shortcut: 상위 도메인을 끝 두 조각으로 어림한다(co.kr·github.io 같은 공용 접미사는 구분하지 않아 경고가 더 나올 수 있다).
@@ -103,7 +175,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const concurrency = single ? 1 : Math.max(1, o.concurrency ?? 1);
     const part: Part = { taken: new Set(), next: { T: 1, Q: 1 }, questions: [], urls: new Set() };
     type Job = { template: Template; group?: Template[]; retryOf?: number };
-    type Done = { job: Job; url: string; result: AgentResult };
+    type Done = { job: Job; url: string; result: AgentResult; limit?: ReturnType<typeof turnTier> };
     const done: Done[] = [];
     let stopped: string | undefined;
     let started = 0;
@@ -114,34 +186,44 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
       // 대화마다 새 브라우저 상태(쿠키·저장소 없음)로 시작한다. 실행도 시나리오마다 빈 상태에서 시작하므로,
       // 앞 대화에서 담은 장바구니·위시리스트를 보고 계획하면 실행에서 시작 조건이 맞지 않는다(Maison 실측 2026-10-16).
       // 정책 위반 목록은 모든 대화가 함께 쓴다. 사이트 지도 수집과 지금까지(동시에 도는 대화 포함)의 위반이 계획 제출을 막는다.
-      const guarded = await openContext(o.browser, o.policy, violations, o.storageState);
+      // 로그인하지 않았을 때만 열리는 종류(anon)는 로그인 상태 없이 탐색하고, 그 시나리오도 로그인 없이 실행한다(auth: anon).
+      const state = template.anon ? undefined : o.storageState;
+      const anonPlan = (p: unknown) => { if (template.anon && p) for (const s of (p as Plan).scenarios) s.auth = 'anon'; };
+      const guarded = await openContext(o.browser, o.policy, violations, state);
       try {
         const page = await guarded.context.newPage();
+        emit({ type: 'conversation', id: template.key, url, state: 'start' });
+        await watch(page, template.key);
         await page.goto(url).catch(() => {});
         // 동시에 시작한 대화는 S#·F#를 앞 대화의 제출 전에 정하므로, 대화마다 100개씩 번호 구간을 나눈다.
         // 구간을 넘는 ID는 제출에서 거부한다(완료 순서에 따라 어느 대화가 거부될지 달라지지 않게).
         const next = (prefix: string) => concurrency > 1 ? index * 100 + 1
           : Math.max(0, ...[...part.taken].filter(id => id.startsWith(prefix)).map(id => Number(id.slice(1)))) + 1;
         const held: Held = {};
-        const tools = exploreTools(page, o, violations, single ? undefined : part, concurrency > 1 ? [index * 100 + 1, index * 100 + 100] : undefined, held);
+        const tools = announce(exploreTools(page, { ...o, storageState: state }, violations, single ? undefined : part, concurrency > 1 ? [index * 100 + 1, index * 100 + 100] : undefined, held), template.key, page);
         const retry = job.retryOf === undefined ? undefined : done[job.retryOf].result.turns.length;
         const group = job.group && job.group.length > 1 ? { templates: job.group, lines: groupLines(structure!, job.group, map), previous } : undefined;
         const user = taskMessage(o, single ? undefined : { map, template, url, nextScenario: next('S'), nextFeature: next('F'), retry, ...(group ? { group } : {}) });
+        const base = o.turnsPerTemplate ?? 25;
+        const limit = single ? { tier: 'normal' as const, maxTurns: o.maxTurns } : o.fixedTurns ? { tier: 'normal' as const, maxTurns: base } : turnTier(map, template, base);
         const result = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools, user, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}),
-          maxTurns: single ? o.maxTurns : o.turnsPerTemplate ?? 25 });
+          maxTurns: limit.maxTurns, status: held.status });
         if (result.stop === 'budget') stopped = '예산 소진';
         // "한 번 더 묻기" 뒤 다시 제출하지 않고 끝났으면 그때 통과한 계획을 쓴다(이메일 사이트 11/3: 통과한 계획이 버려짐).
         if (!result.result) {
           const kept = held.make?.(), partial = kept ? undefined : held.partial?.();
           const plan = kept ?? partial;
           if (plan) {
+            anonPlan(plan);
             for (const id of [...plan.scenarios.map(s => s.id), ...plan.features.map(f => f.id)]) part.taken.add(id);
-            return { job, url, result: { ...result, result: plan, detail: kept ? `${result.stop}: 한 번 더 묻기 뒤 다시 제출하지 않아 앞서 통과한 계획을 씀`
+            return { job, url, limit, result: { ...result, result: plan, detail: kept ? `${result.stop}: 한 번 더 묻기 뒤 다시 제출하지 않아 앞서 통과한 계획을 씀`
               : `${result.stop}${result.detail ? ` (${result.detail})` : ''}: 계획을 마치지 못해 받아 둔 시나리오 ${plan.scenarios.map(s => s.id).join(', ')}만 씀` } };
           }
         }
-        return { job, url, result };
+        anonPlan(result.result);
+        return { job, url, limit, result };
       } finally {
+        emit({ type: 'conversation', id: template.key, url, state: 'end' });
         blocked.push(...guarded.blocked);
         await guarded.context.close();
       }
@@ -168,6 +250,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     };
     const jobs: Job[] = single ? [{ template: { key: startKey ?? o.startUrl, pages: [o.startUrl] } }]
       : groups ? groups.flatMap(g => g.map(template => ({ template, group: g }))) : templates.map(template => ({ template }));
+    emit({ type: 'phase', phase: 'explore', conversations: jobs.length });
     await drain(single || !groups ? jobs.map(j => [j]) : groups.map(g => jobs.filter(j => j.group === g)));
     // 큐 순환(설계 5장 2단계): 턴 한도로 계획 없이 끝난 템플릿은 첫 순회 뒤 새 대화로 한 번 더 시도한다.
     if (!single) await drain(done.flatMap((d, i) => d.result?.stop === 'max_turns' && !d.result.result ? [[{ ...d.job, retryOf: i }]] : []));
@@ -175,8 +258,9 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const order = (d: Done) => (d.job.retryOf === undefined ? 0 : jobs.length) + jobs.findIndex(j => j.template === d.job.template);
     done.sort((a, b) => order(a) - order(b));
     const keys = (job: Job) => job.group && job.group.length > 1 ? { cluster: job.group[0].key } : {};
-    const conversations: ExploreResult['conversations'] = done.map(({ job, url, result }) => result
-      ? { template: job.template.key, ...keys(job), url, stop: result.stop, ...(result.detail ? { detail: result.detail } : {}), turns: result.turns.length, planned: !!result.result }
+    const conversations: ExploreResult['conversations'] = done.map(({ job, url, result, limit }) => result
+      ? { template: job.template.key, ...keys(job), url, stop: result.stop, ...(result.detail ? { detail: result.detail } : {}), turns: result.turns.length, planned: !!result.result,
+        ...(limit ? { maxTurns: limit.maxTurns, tier: limit.tier } : {}) }
       : { template: job.template.key, ...keys(job), url, stop: 'not_attempted', detail: stopped, turns: 0, planned: false });
     const ran = done.filter(d => d.result);
     const plans = ran.flatMap(d => d.result.result ? [d.result.result as Plan] : []);
@@ -189,7 +273,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const questions = part.questions.map(q => submitted.has(q.id) || !q.feature ? q : (({ feature: _, ...rest }) => rest)(q));
     const merged = plans.length ? (single ? plans[0] : { ...mergePlans(plans, o.requirements), questions }) : undefined;
     const tainted = !!merged && violations.length > 0;
-    const plan = tainted ? undefined : merged && cloneScenarios(merged, otherPages(merged, map, o.pagesPerTemplate ?? 3));
+    const plan = tainted ? undefined : merged && cloneScenarios(merged, otherPages(merged, map, o.pagesPerTemplate ?? 3), u => map.heads?.[u]?.heading);
     // 한도 때문에 대화를 하나도 시작하지 못했으면 한도 사유로 끝난다.
     return { messages: [], ...last, stop: plan ? 'done' : tainted ? 'error' : last?.stop ?? 'budget',
       ...(tainted ? { detail: `정책 위반이 있어 계획을 버림: ${violations.join(', ')}` } : last ? {} : { detail: stopped }),
@@ -266,12 +350,21 @@ export function taskMessage(o: Task, scope?: Scope): string {
       '사이트 지도 (페이지 종류별, 같은 종류는 대표 URL 하나로 다룸):',
       ...scope.map.templates.map(t => `- ${t.key} (발견 ${t.pages.length}개)${t.key === scope.template.key ? '  ← 이번 대화' : ''}`),
       '(페이지 종류는 URL 모양으로 묶은 잠정 분류입니다. 같은 종류로 묶였는데 기능이 다르면 observations에 적으세요.)',
+      ...(scope.template.anon ? ['이 페이지 종류는 로그인하지 않았을 때만 열리는 페이지라 로그인하지 않은 상태로 엽니다. 시나리오도 로그인 없이 실행됩니다. 계정 비밀번호는 주어지지 않으므로 로그인에 성공하는 흐름은 계획하지 말고, 잘못된 입력·안내·이동처럼 로그인 없이 확인할 수 있는 것을 검사하세요.'] : []),
       `이번 대화의 범위: 페이지 종류 ${scope.template.key}. 이 종류에서 시작하는 기능을 계획하세요. 행동의 결과가 다른 페이지에 나타나면(목록·모음·내 정보 화면 등) 같은 시나리오 안에서 그 페이지로 이동해 이어서 확인하세요. 다른 종류에서 시작하는 기능은 다른 대화에서 다룹니다. 이 종류와 관련 없는 요구사항은 계획하지도 unplanned에 적지도 마세요.`,
       ...(scope.group ? [`이 종류는 본문 링크로 이어진 묶음(${scope.group.templates.length}개 종류)에 속합니다. 묶음의 구조:`, ...scope.group.lines,
         '묶음 안 다른 종류는 각자 대화에서 다룹니다. 이 종류에서 묶음 안 다른 종류로 이어지는 흐름(목록 → 상세, 담기 → 장바구니, 폼 제출 → 결과)을 우선 계획하세요.',
         ...(scope.group.previous?.length ? ['이 묶음의 앞 대화가 이미 계획한 시나리오(겹치게 계획하지 마세요):', ...scope.group.previous.map(t => `- ${t}`)] : [])] : []),
+      // 공통 메뉴·푸터 링크 검사에 행동을 쓰느라 페이지 고유 기능을 못 봤다(Maison·집터 11/17 미계획 이유 대부분). 하네스가 수집 때 이미 본다.
+      '머리말·메뉴·꼬리말·펼침 메뉴의 공통 링크는 하네스가 사이트를 모을 때 열어 응답 상태(깨진 링크)와 링크 이름-도착 페이지 제목을 따로 점검했습니다. 공통 링크를 하나씩 눌러 보는 이동 검사에 행동을 쓰지 말고, 이 페이지 고유의 기능과 행동 뒤 결과(값·상태가 바뀌는 동작)에 행동을 쓰세요. 본문의 카드·목록 링크(누르면 그 항목 상세가 열리는지)는 계속 검사합니다.',
+      // 머리말 검색·꼬리말 구독처럼 링크가 아닌 공통 기능은 어느 대화의 "고유 기능"도 아니라 매번 미계획이거나 여러 대화가 겹쳐 계획했다(Maison v4: 검색 미계획, 구독 3번).
+      scope.template.pages.includes(o.startUrl) || scope.template.key === o.startUrl
+        ? '머리말·꼬리말에 있는 링크가 아닌 공통 기능(검색창·구독 폼·언어·테마 전환 등)은 이 대화(시작 페이지)가 맡습니다. 다른 대화에서는 다루지 않으니 여기서 계획하세요.'
+        : '머리말·꼬리말에 있는 링크가 아닌 공통 기능(검색창·구독 폼 등)은 시작 페이지 대화가 맡습니다. 이 대화에서는 계획하지도 unplanned에 적지도 마세요.',
+      // 안내는 모델이 골라 읽는데, 폼 페이지 대화가 읽지 않고 잘못된 값만 넣고 끝낸 일이 있다(Maison v4 비밀번호 찾기). 본문 폼이 있으면 처음부터 준다.
+      ...(scope.template.pages.some(p => scope.map.structure?.[p]?.forms.some(f => !f.layout)) ? ['이 페이지 종류에는 본문 입력 폼이 있습니다. 입력 폼 점검 안내(read_guide form과 같은 내용이니 다시 읽지 않아도 됩니다):', GUIDES.form] : []),
       `ID는 이어서 씁니다: 시나리오 S${scope.nextScenario}부터, 기능 F${scope.nextFeature}부터.`,
-      ...(scope.retry === undefined ? [] : [`이 페이지 종류의 앞선 대화는 턴 ${scope.retry}개를 쓰고 계획 없이 끝났습니다. 핵심 기능부터 계획하고 일찍 제출하세요.`]),
+      ...(scope.retry === undefined ? [] : [`이 페이지 종류의 앞선 대화는 턴 ${scope.retry}개를 쓰고 계획 없이 끝났습니다. 핵심 기능부터 확인하는 대로 add_scenarios로 추가하세요.`]),
     ] : []),
     `허용 origin: ${o.policy.origins.join(', ')} (쓰기 요청 ${o.policy.allowWrites ? '허용' : '차단'})`,
     ...(o.requirements.length
@@ -325,9 +418,24 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
     }
     return undefined;
   };
+  // 기능별 "다음에 확인할 것"(add_scenarios의 next). 진행 현황과 마지막 제출 안내에 보여 준다.
+  const nexts = new Map<string, string[]>();
+  let nudged = false;
+  const cap = (xs: string[], n = 6) => xs.length > n ? `${xs.slice(0, n).join(', ')} 외 ${xs.length - n}개` : xs.join(', ');
+  // 매 턴 붙이는 진행 현황. 남은 횟수를 마지막에만 알면 계획을 끝에 몰아 쓴다(집터 11/16: 21개 대화 모두 20~24번째 행동에서 첫 제출).
+  held.status = ({ turnsLeft, maxTurns }) => {
+    const used = maxTurns - turnsLeft, sc = accepted?.scenarios ?? [];
+    const covered = new Set(sc.flatMap(s => s.covers)), parked = new Set((accepted?.unplanned ?? []).map(u => u.requirement));
+    const open = (accepted?.features ?? []).map(f => f.id).filter(f => !covered.has(f) && !parked.has(f));
+    const todo = [...nexts].map(([f, t]) => `${f} ${t.join('; ')}`);
+    const line = [`[진행] 행동 ${used}/${maxTurns}`, `받아 둔 시나리오 ${sc.length}개`, ...(open.length ? [`시나리오 없는 기능 ${cap(open)}`] : []), ...(todo.length ? [`다음 할 일 ${cap(todo, 4)}`] : [])].join(' · ');
+    if (sc.length || nudged || used * 3 < maxTurns) return line;
+    nudged = true;
+    return `${line}\n아직 받아 둔 시나리오가 없습니다. 확인을 마친 기능부터 pin하고 add_scenarios로 추가하세요.`;
+  };
   const nextTarget =() => part ? `T${part.next.T++}` : `T${pinned.size + 1}`;
   return [...browserTools(page, o.policy, pinned, violations, seen, nextTarget, u => part?.urls.add(u), o.storageState), {
-    def: { name: 'read_guide', strict: true, description: `기능 유형별 점검 안내(무엇을 시도하고 어떤 규칙·형식으로 검사할지)를 읽는다. 그 유형의 기능을 처음 만났을 때 한 번 읽는다. form 입력 폼, list 목록·필터·정렬·페이지 넘김, navigation 이동·링크, dialog 메뉴·모달·탭, flow 여러 화면에 걸친 결과, screen 모바일·겹침·빈 상태`,
+    def: { name: 'read_guide', strict: true, description: `기능 유형별 점검 안내(무엇을 시도하고 어떤 규칙·형식으로 검사할지)를 읽는다. 그 유형의 기능을 처음 만났을 때 한 번 읽는다. form 입력 폼, list 목록·필터·정렬·페이지 넘김, navigation 이동·링크, dialog 메뉴·모달·탭, flow 여러 화면에 걸친 결과, calc 조건·입력에 따라 계산되는 결과(요금·한도·할인)`,
       input_schema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { enum: Object.keys(GUIDES) } } } },
     run: async ({ kind }: { kind: string }) => GUIDES[kind] ? { text: GUIDES[kind] } : { text: `알 수 없는 유형: ${kind}`, isError: true },
   }, {
@@ -346,9 +454,23 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       return { text: `${id}로 남겼습니다${overLimit ? ` (질문 한도 ${MAX_QUESTIONS}개를 넘어 사용자에게 묻지 않고 "규칙 미확인"으로 기록)` : ''}. 답은 이번 실행 중에 오지 않습니다. 이 규칙에 의존하는 기대값은 쓰지 말고 다른 기능을 계속 탐색하세요.` };
     },
   }, {
-    def: { name: 'submit_plan', description: '완성한 테스트 계획을 제출한다. 오류가 있으면 오류 목록이 돌아온다. 오류 없는 시나리오는 받아 두므로, 다시 낼 때는 고친 시나리오와 unplanned 전체만 보내면 된다(features·observations는 바꿀 때만 전체).', input_schema: DRAFT_SCHEMA },
-    run: async ({ withdraw = [], ...submitted }: Draft & { withdraw?: string[] }, ctx?: { turnsLeft: number; maxTurns: number }) => {
+    def: { name: 'add_scenarios', description: '기능 하나를 확인하면 그 자리에서 시나리오를 추가한다. 바로 검사해 통과한 시나리오는 받아 두고 오류는 돌려준다. 대화는 끝나지 않는다. 새로 찾은 기능은 features에, 이 기능에서 다음에 확인할 것은 next에 적는다.', input_schema: ADD_SCHEMA },
+    run: (input: AddInput, ctx?: { turnsLeft: number; maxTurns: number }) => submit(input, 'add', ctx),
+  }, {
+    def: { name: 'submit_plan', description: '탐색을 마칠 때 마지막으로 제출한다. add_scenarios로 받아 둔 시나리오는 다시 보내지 않는다. 남은 시나리오, unplanned 전체(시나리오가 없는 기능마다 이유), 새 관찰을 보낸다. 통과하면 대화가 끝난다. 오류가 있으면 오류 목록이 돌아온다(features·observations는 보낸 것이 앞의 것에 더해진다).', input_schema: DRAFT_SCHEMA },
+    run: (input: AddInput, ctx?: { turnsLeft: number; maxTurns: number }) => submit(input, 'finish', ctx),
+  }];
+
+  /** add: 받아 두고 대화를 이어 간다. finish: 마지막 제출(통과하면 대화 끝). 검사(validate)는 같고, add는 계획 전체의 완결성(모든 기능 계획·질문 기능 선언)만 보지 않는다. */
+  async function submit({ withdraw = [], next, ...submitted }: AddInput, mode: 'add' | 'finish', ctx?: { turnsLeft: number; maxTurns: number }): Promise<ToolOutcome> {
       if (violations.length) return { text: `정책 위반이 있어 계획을 받을 수 없다: ${violations.join(', ')}`, isError: true };
+      if (mode === 'add') {
+        if (!submitted.scenarios?.length) return { text: 'add_scenarios에는 시나리오를 하나 이상 넣으세요. 시나리오 없이 마치려면 submit_plan을 쓰세요.', isError: true };
+        submitted.unplanned = accepted?.unplanned ?? [];
+        // 이번에 다룬 기능의 예전 "다음 할 일"은 지우고 새로 적은 것만 남긴다.
+        for (const f of submitted.scenarios.flatMap(s => s.covers ?? [])) nexts.delete(f);
+        for (const n of next ?? []) if (n.todo?.trim()) nexts.set(n.feature, [...(nexts.get(n.feature) ?? []), n.todo.trim()]);
+      }
       if (idRange) {
         const out = [...(submitted.scenarios ?? []).map(s => s.id), ...(submitted.features ?? []).map(f => f.id)]
           .filter(id => { const n = Number(String(id).slice(1)); return !(n >= idRange[0] && n <= idRange[1]); });
@@ -362,8 +484,14 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       if (held.make && (withdraw.some(id => held.ids?.includes(id)) || (submitted.scenarios ?? []).some(s => held.ids?.includes(s.id)))) { held.make = undefined; held.ids = undefined; }
       const unknown = withdraw.filter(id => !accepted?.scenarios.some(s => s.id === id));
       if (unknown.length) return { text: `withdraw는 받아 둔 시나리오 ID만 쓸 수 있다: ${unknown.join(', ')}`, isError: true };
+      // 나눠 내므로 기능·관찰은 앞의 것에 더한다(같은 기능 ID는 새 것으로 바꾼다).
+      if (accepted?.features && submitted.features) submitted.features = [...accepted.features.filter(f => !submitted.features!.some(x => x.id === f.id)), ...submitted.features];
+      if (accepted?.observations && submitted.observations) submitted.observations = [...accepted.observations, ...submitted.observations.filter(x => !accepted!.observations!.some(y => y.page === x.page && y.note === x.note))];
       const draft = accepted ? combineDraft(accepted, submitted, withdraw) : submitted;
+      // 앞서 미계획으로 둔 기능을 이번에 시나리오로 다루면 미계획에서 뺀다.
+      if (mode === 'add') draft.unplanned = draft.unplanned.filter(u => !draft.scenarios.some(s => s.covers.includes(u.requirement)));
       let errors: string[];
+      const fixed = autoFix(draft, pinned);
       // 앞선 제출에서 시작 URL을 새로 열어 확인한 대상도 쓴다(받아 둔 시나리오를 다시 열지 않는다).
       const check = (onStart: Set<string>) => validate(draft, o.requirements, pinned, o.policy.origins, seen.join('\n'), onStart, part);
       try { errors = check(verified); } catch (e) {
@@ -381,8 +509,12 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         }
         errors = check(verified);
       }
+      const starts = errors.filter(e => e.includes('not on the start page'));
+      if (starts.length) { const moved = autoFix(draft, pinned, starts); if (moved.length) { fixed.push(...moved); errors = check(verified); } }
       const declared = new Set((draft.features ?? []).map(f => f.id));
       for (const q of questions) if (q.feature && !declared.has(q.feature)) errors.push(`question ${q.id}: feature ${q.feature} is not in features`);
+      // 중간 추가는 아직 다루지 않은 기능·질문의 기능 선언을 따지지 않는다(마지막 제출에서 본다).
+      if (mode === 'add') errors = errors.filter(e => !/is neither covered nor unplanned$/.test(e) && !/^question Q\d+: feature /.test(e));
       if (errors.length) {
         // 오류가 가리키지 않는 시나리오는 받아 둔다. 다음 제출은 고칠 부분만 보내면 되므로 계획 전체를 다시 쓰지 않는다(비용, 2026-10-28).
         // 형식이 틀린 ID(S#가 아님)는 오류가 어느 시나리오인지 가리키지 못하므로 받지 않는다. 기능도 F# 형식만 받는다.
@@ -390,10 +522,21 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         accepted = { ...draft, scenarios: draft.scenarios.filter(s => /^S\d+$/.test(s.id) && !bad.has(s.id)),
           features: (draft.features ?? []).filter(f => /^F\d+$/.test(f.id)) };
         const kept = accepted.scenarios.map(s => s.id);
-        return { text: [
+        return { text: [...fixed,
           ...(kept.length ? [`오류 없는 시나리오는 받아 두었습니다: ${kept.join(', ')}. 다시 보내지 않아도 됩니다(같은 ID로 보내면 새 내용으로 바뀌고, withdraw에 ID를 적으면 뺍니다).`,
-            '다음 제출에는 고친 시나리오와 unplanned 전체를 보내세요. features·observations는 바꿀 때만 전체를 보내고, 생략하면 이전 것을 씁니다.'] : []),
+            mode === 'add' ? '고친 시나리오만 add_scenarios로 다시 보내세요.'
+              : '다음 제출에는 고친 시나리오와 unplanned 전체를 보내세요. features·observations는 새로 더할 것만 보내고, 생략하면 이전 것을 씁니다.'] : []),
           `계획을 고쳐서 다시 제출하세요:\n- ${errors.join('\n- ')}`].join('\n'), isError: true };
+      }
+      if (mode === 'add') {
+        accepted = draft;
+        // 한 번 더 묻기 때 통과한 계획보다 지금 받아 둔 것이 더 크다. 대화가 끝나면 partial로 확정한다.
+        held.make = undefined; held.ids = undefined;
+        const touched = new Set(submitted.scenarios.flatMap(s => s.covers));
+        const thin = shallow(depthOf(draft, pinned), touched);
+        return { text: [...fixed, `받아 두었습니다: ${submitted.scenarios.map(s => s.id).join(', ')} (받아 둔 시나리오 모두 ${draft.scenarios.length}개). 대화는 계속됩니다.`,
+          ...(thin.length ? [`깊이 검사(경계·오류, 앞서 읽은 값과 비교, 다른 화면 반영)가 아직 없는 기능: ${thin.join(', ')}. 해당되는 것이 있으면 이어서 확인해 추가하세요.`] : []),
+          '다음 기능을 탐색하고, 확인을 마칠 때마다 add_scenarios로 추가하세요. 끝낼 때 submit_plan으로 unplanned와 관찰을 냅니다.'].join('\n') };
       }
       // 턴의 절반도 쓰지 않고 통과하면 한 번만 더 볼 것이 있는지 묻는다. 계획은 받아 두므로 그대로 다시 내면 확정된다.
       // 일찍 끝내 계획이 작아지는 경우(Sonnet 10/30: 대화 8개 중 4개가 2~3턴에 제출, 시나리오 41→11)를 범위 축소 없이 줄이려는 안내다. 거부가 아니다.
@@ -402,7 +545,11 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       const formatGap = draft.scenarios.some(s => s.steps.some(st => st.op === 'fill' && st.value?.trim()))
         && !draft.scenarios.some(s => s.checks.some(c => c.source?.rule === 'invalid-input-feedback'));
       const early = !!o.reviewEarly && !!ctx && ctx.turnsLeft * 2 >= ctx.maxTurns;
-      if (!reviewed && ctx && ctx.turnsLeft >= 3 && (early || formatGap)) {
+      // 작은 시나리오만 내고 일찍 끝내지 않도록: 적어 둔 다음 할 일이나 깊이 검사가 없는 기능이 있으면 한 번 보여 준다(거부 아님).
+      const pending = [...nexts].map(([f, t]) => `${f}: ${t.join('; ')}`);
+      const thin = shallow(depthOf(draft, pinned));
+      const deep = !!o.reviewEarly && (pending.length > 0 || thin.length > 0);
+      if (!reviewed && ctx && ctx.turnsLeft >= 3 && (early || formatGap || deep)) {
         reviewed = true;
         accepted = draft;
         const used = new Set(startTargetsElsewhere(draft, pinned).map(x => `${x.id} ${x.url}`));
@@ -416,14 +563,15 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         return { text: [`계획이 검사를 통과해 받아 두었습니다(시나리오 ${draft.scenarios.map(s => s.id).join(', ')}). 아직 남은 턴이 ${ctx.turnsLeft}번 있습니다.`,
           ...(early ? ['이 페이지 종류에서 아직 써 보지 않은 기능이 있는지 확인하세요: 입력 폼(잘못된 입력 포함), 목록의 필터·정렬·페이지 넘김·개수, 메뉴·모달·탭, 다른 화면에 결과가 반영되는 흐름, 모바일 화면, 겹침·잘림 같은 화면 상태.'] : []),
           ...(formatGap ? ['입력칸에 값을 넣는 시나리오가 있지만 형식이 틀린 값을 넣는 검사(invalid-input-feedback)가 없습니다. 이메일·주소·숫자·날짜·전화처럼 형식이 있는 칸이면 틀린 형식 값(예: @ 없는 주소, 글자 섞인 숫자)을 넣고 받아들여지지 않는지와 안내가 나오는지 검사하세요. 형식이 없는 칸(검색어·본문)뿐이면 그대로 확정하면 됩니다.'] : []),
-          '있으면 더 탐색해 새 시나리오와 바뀐 features·unplanned 전체를 제출하세요. 더 볼 것이 없으면 scenarios: []와 지금과 같은 unplanned로 다시 제출하면 그대로 확정됩니다.'].join('\n') };
+          ...(deep && pending.length ? [`적어 둔 다음 할 일이 남아 있습니다: ${pending.join(' / ')}. 시나리오로 추가하거나, 할 수 없으면 unplanned·관찰에 이유를 적으세요.`] : []),
+          ...(deep && thin.length ? [`깊이 검사가 없는 기능: ${thin.join(', ')}. 잘못된 입력, 앞서 읽은 값과의 비교, 결과가 다른 화면에 반영되는지 중 해당되는 것이 있으면 확인해 추가하세요. 해당되지 않으면 그대로 두면 됩니다.`] : []),
+          '있으면 더 탐색해 add_scenarios로 추가한 뒤 submit_plan을 다시 내세요. 더 볼 것이 없으면 scenarios: []와 지금과 같은 unplanned로 submit_plan을 다시 내면 그대로 확정됩니다.'].join('\n') };
       }
       // 템플릿별 대화면 이 계획의 ID를 다음 대화가 다시 쓰지 못하게 남긴다.
       for (const id of [...draft.scenarios.map(s => s.id), ...(draft.features ?? []).map(f => f.id)]) part?.taken.add(id);
       const used = new Set(startTargetsElsewhere(draft, pinned).map(x => `${x.id} ${x.url}`));
       return { text: '계획을 받았습니다.', done: freeze(draft, o.requirements, pinned, questions, [...verified].filter(v => used.has(v))) };
-    },
-  }];
+  }
 }
 
 /**
@@ -431,6 +579,25 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
  * 메뉴 안에서 늦게 발견된 로그인·회원가입·계정 폼이 예산에 밀려 대화를 열지 못했다(Maison 8081 11/11: /login·/signup·/forgot-password·/account 모두 not_attempted).
  * 입력 검증·쓰기 검사는 폼 페이지에서만 할 수 있고, 다른 페이지의 기능 일부는 공통 레이아웃이라 앞선 대화에서도 보인다.
  */
+/**
+ * 로그인하지 않은 상태로 사이트를 가볍게 모아(화면 점검·가벼운 확인 없음), 로그인 상태의 지도에 없는 경로의 페이지만 anon 종류로 더한다.
+ * 로그인 여부로 내용만 달라지는 같은 경로는 더하지 않는다(로그인 상태로 한 번만 탐색). 모으지 못하면 원래 지도를 그대로 쓴다.
+ */
+async function withAnonPages(o: Parameters<typeof explore>[0], map: SiteMap): Promise<SiteMap> {
+  const anon = await openContext(o.browser, { ...o.policy, allowWrites: false });
+  try {
+    const m = await crawl(await anon.context.newPage(), o.startUrl, o.policy, { maxPages: Math.min(15, o.maxPages ?? 30), perTemplate: 1, timeoutMs: SETTLE_TIMEOUT, lightMax: 0 });
+    const known = new Set(map.templates.flatMap(t => t.pages).map(p => pathOf(p, map.scheme)));
+    const only = m.visited.filter(u => !known.has(pathOf(u, map.scheme)));
+    if (!only.length) return map;
+    const extra = groupTemplates(only, map.scheme).map(t => ({ ...t, anon: true as const }));
+    return { ...map, templates: [...map.templates, ...extra], visited: [...map.visited, ...only],
+      structure: { ...map.structure, ...Object.fromEntries(only.flatMap(u => m.structure?.[u] ? [[u, m.structure[u]]] : [])) },
+      fields: { ...map.fields, ...Object.fromEntries(only.map(u => [u, m.fields?.[u] ?? 0])) } };
+  } catch { return map; }
+  finally { await anon.context.close(); }
+}
+
 export function templateOrder(map: SiteMap, startUrl: string): Template[] {
   const startKey = map.templates.find(t => t.pages.includes(new URL(startUrl).href))?.key;
   const base = map.fields?.[map.visited[0]] ?? 0;
@@ -440,12 +607,60 @@ export function templateOrder(map: SiteMap, startUrl: string): Template[] {
 }
 
 /**
+ * 행동 전후 snapshot에서 바뀐 요소만 고른다. 요소는 ref로 맞추고, ref 없는 자식 줄(- text:, /url)은 그 요소의 내용으로 함께 비교한다.
+ * + 새로 생긴 요소(하위 트리째, 위치를 알 수 있게 이름 있는 상위 요소를 붙인다), ~ 내용이 바뀐 요소(전 → 후), - 사라진 요소.
+ * 행동마다 페이지 전체(접은 상태)를 붙였더니 바뀌지 않은 본문까지 다시 실려 비용이 늘었다(Maison·집터 11/16: +14%·+27%, 턴 수는 같음).
+ * 바뀐 요소가 너무 많으면(화면 대부분이 다시 그려짐) undefined를 돌려 호출자가 전체를 보낸다.
+ */
+export function screenDiff(before: string, after: string, maxShare = 0.5): string | undefined {
+  type El = { ref: string; head: string; body: string; indent: number; parent?: El; line: number };
+  const parse = (text: string) => {
+    const lines = text.split('\n'), out = new Map<string, El>(), stack: El[] = [];
+    const indent = (l: string) => l.length - l.trimStart().length;
+    lines.forEach((l, i) => {
+      const ref = l.match(new RegExp(String.raw`\[ref=(${REF})\]`))?.[1];
+      while (stack.length && stack.at(-1)!.indent >= indent(l)) stack.pop();
+      if (!ref) { if (stack.length) stack.at(-1)!.body += `\n${l.trim().replace(/^- /, '')}`; return; }
+      const el: El = { ref, head: l.trim().replace(/^- /, ''), body: '', indent: indent(l), parent: stack.at(-1), line: i };
+      out.set(ref, el);
+      stack.push(el);
+    });
+    return { lines, els: out };
+  };
+  const a = parse(before), b = parse(after);
+  const content = (e: El) => `${e.head}${e.body}`;
+  const added = [...b.els.values()].filter(e => !a.els.has(e.ref));
+  const removed = [...a.els.values()].filter(e => !b.els.has(e.ref));
+  const changed = [...b.els.values()].filter(e => a.els.has(e.ref) && content(a.els.get(e.ref)!) !== content(e));
+  if (!added.length && !removed.length && !changed.length) return '';
+  if (added.length + removed.length + changed.length > Math.max(8, b.els.size * maxShare)) return undefined;
+  const where = (e: El) => {
+    for (let p = e.parent; p; p = p.parent) if (/"[^"]+"/.test(p.head)) return ` (${p.head.replace(/\s*\[ref=[^\]]+\]/g, '').replace(/:$/, '')} 안)`;
+    return '';
+  };
+  const out: string[] = [];
+  const addedSet = new Set(added.map(e => e.ref));
+  for (const e of added) {
+    if (e.parent && addedSet.has(e.parent.ref)) continue;
+    // 새 하위 트리는 원래 줄을 그대로(들여쓰기 상대값) 보여 준다.
+    let j = e.line + 1;
+    while (j < b.lines.length && b.lines[j].length - b.lines[j].trimStart().length > e.indent) j++;
+    out.push(`+ 새로 생김${where(e)}:`, ...b.lines.slice(e.line, j).map(l => `  ${l.slice(e.indent)}`));
+  }
+  for (const e of changed) out.push(`~ 바뀜: ${content(a.els.get(e.ref)!).replace(/\n/g, ' ')}\n  → ${content(e).replace(/\n/g, ' ')}`);
+  const removedTop = removed.filter(e => !(e.parent && removed.some(x => x.ref === e.parent!.ref)));
+  for (const e of removedTop.slice(0, 15)) out.push(`- 사라짐: ${e.head}${where(e)}`);
+  if (removedTop.length > 15) out.push(`- 사라짐: 그 밖에 ${removedTop.length - 15}개 영역이 사라짐`);
+  return out.join('\n');
+}
+
+/**
  * 페이지 전체 snapshot에서 이 대화에 이미 보낸 것과 글자·ref까지 똑같은 하위 트리(minLines줄 이상)를 한 줄로 접는다.
  * 메뉴·헤더·푸터·필터처럼 행동 뒤에도 그대로인 영역을 매번 다시 보내 대화가 길어지고 그만큼 캐시 쓰기·읽기 비용이 늘었다
  * (toolshop 11/10: 탐색 비용의 43%가 새로 붙은 내용 쓰기, 64%가 쓰기+다시 읽기). ref까지 같아야 접으므로 접힌 영역의 ref는 앞서 받은 그대로 쓸 수 있다.
  * sent에는 지금 보낸(펼친) 하위 트리를 더한다. 깊이 차이는 무시한다(들여쓰기를 상대값으로 비교).
  */
-export function collapseSeen(text: string, sent: Set<string>, minLines = 6): string {
+export function collapseSeen(text: string, sent: Set<string>, minLines = 6, unchanged?: Set<string>): string {
   const lines = text.split('\n');
   const indent = (l: string) => l.length - l.trimStart().length;
   const endOf = (i: number) => { let j = i + 1; while (j < lines.length && indent(lines[j]) > indent(lines[i])) j++; return j; };
@@ -454,9 +669,10 @@ export function collapseSeen(text: string, sent: Set<string>, minLines = 6): str
   const shownKeys: string[] = [];
   const walk = (from: number, to: number) => {
     for (let i = from; i < to;) {
-      const j = endOf(i), k = key(i, j), ref = lines[i].match(/\[ref=(e\d+)\]/)?.[1];
-      if (j - i >= minLines && ref && sent.has(k)) {
-        out.push(`${lines[i].replace(/:\s*$/, '')} (이 대화에서 이미 본 것과 같은 ${j - i}줄, ref 그대로 사용 가능. 펼치려면 snapshot ref=${ref})`);
+      const j = endOf(i), k = key(i, j), ref = lines[i].match(new RegExp(String.raw`\[ref=(${REF})\]`))?.[1];
+      // 맨 위 요소는 접지 않는다. 화면 전체가 한 줄로 접히면 모델이 다시 펼치느라 한 턴을 더 쓴다(행동 결과로 본 화면을 곧바로 snapshot할 때).
+      if (j - i >= minLines && ref && indent(lines[i]) > indent(lines[0]) && (sent.has(k) || unchanged?.has(k))) {
+        out.push(`${lines[i].replace(/:\s*$/, '')} (${sent.has(k) ? '이 대화에서 이미 본 것과' : '행동 전과'} 같은 ${j - i}줄, ref 그대로 사용 가능. 펼치려면 snapshot ref=${ref})`);
       } else {
         if (j - i >= minLines) shownKeys.push(k);
         out.push(lines[i]);
@@ -494,15 +710,48 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   // 마지막 이동 뒤 행동이 없으면 지금 화면은 URL만으로 다시 만들 수 있으므로, pin한 대상이 새로 열어도 있는지 확인한다.
   let acted = false;
   // 화면 상태: URL, 포커스된 요소, ai 모드 접근성 트리. settle도 같은 모드로 찍으므로 모델이 받은 ref 표를 바꾸지 않는다.
-  const state = async () => `${page.url()}\n${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? '').catch(() => '')}\n${await page.locator('body').ariaSnapshot({ mode: 'ai' }).catch(() => '')}`;
+  type State = { key: string; tree: string; url: string };
+  const state = async (): Promise<State> => {
+    const tree = await page.locator('body').ariaSnapshot({ mode: 'ai' }).catch(() => '');
+    return { tree, url: page.url(), key: `${page.url()}\n${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? '').catch(() => '')}\n${tree}` };
+  };
+  // constraint 인용은 모델에게 실제로 보여 준 텍스트로만 확인하므로 보여 준 snapshot을 seen에 남긴다.
+  const shown = (text: string) => { seen.push(text); return text; };
+  /** 상한 안으로 줄인 snapshot. 페이지 전체는 같은 화면 접기를 거친다(unchanged: 행동 전과 같은 하위 트리도 접는다). 영역 snapshot은 접지 않는다(펼치기 포함). */
+  const fit = async (ref: string | undefined, limit: number, unchanged?: Set<string>) => {
+    const full = ref ? await snapshot(page, ref) : collapseSeen(await snapshot(page), sent, 6, unchanged);
+    if (full.length <= limit) return full;
+    for (let depth = 8; depth >= 2; depth--) {
+      const part = await snapshot(page, ref, depth);
+      if (part.length <= limit) return `${part}\n(깊이 ${depth}까지만 표시. 자세히 볼 영역의 ref로 다시 snapshot하세요.)`;
+    }
+    return `${(await snapshot(page, ref, 1)).slice(0, limit)}\n(너무 커서 일부만 표시. 영역 ref로 다시 snapshot하세요.)`;
+  };
   let still = 0;
-  const after = async (what: string, before: string): Promise<ToolOutcome> => {
+  // 행동 뒤에는 바뀐 화면을 함께 돌려준다. "클릭함"만 주면 모델은 바뀐 화면을 보려고 한 턴을 더 쓰고(Maison 11/14: 클릭 직후 snapshot 770번),
+  // 그사이 다시 그려진 요소의 옛 ref를 써서 실패했다(집터 11/16: 옛 ref 오류 61번). 행동 전과 같은 영역은 접어 크기를 줄인다.
+  const after = async (what: string, before: State): Promise<ToolOutcome> => {
     await settle(page, SETTLE_TIMEOUT);
     onUrl(page.url());
-    still = (await state()) === before ? still + 1 : 0;
+    const now = await state();
+    still = now.key === before.key ? still + 1 : 0;
     const mine = [...new Set(ours.splice(0))];
+    let screen = '';
+    if (!still) {
+      // 같은 화면 안의 변화는 바뀐 요소만 보낸다. 다른 페이지로 갔거나 화면 대부분이 다시 그려졌으면 전체(접은 상태)를 보낸다.
+      const path = (u: string) => { try { const x = new URL(u); return x.pathname + x.hash; } catch { return u; } };
+      const diff = path(now.url) === path(before.url) ? screenDiff(before.tree, now.tree) : undefined;
+      if (diff !== undefined && diff.length <= AFTER_CHARS) {
+        screen = diff ? `\n바뀐 부분(행동 전과 비교, 나머지는 그대로. 전체가 필요하면 snapshot):\n${shown(diff)}` : '\n(화면 요소는 그대로, 포커스·주소만 바뀜)';
+      } else {
+        const unchanged = new Set<string>();
+        collapseSeen(before.tree, unchanged);
+        screen = `\n바뀐 화면:\n${shown(await fit(undefined, AFTER_CHARS, unchanged).catch(() => '(화면을 읽지 못함. snapshot을 다시 받으세요)'))}`;
+      }
+    }
     const text = `${what}${still ? ` (화면 변화 없음, ${still}번 연속)` : ''}. 현재 URL: ${page.url()}${violations.length ? `\n정책 위반: ${violations.join(', ')}` : ''}`
-      + (mine.length ? `\n테스트 정책이 막은 앱 요청(앱 결함 아님): ${mine.slice(0, 5).join(', ')}. 이 요청 뒤 화면의 실패 알림·변화 없음은 앱 결함으로 적지 마세요. 이 요청이 필요한 행동은 실행에서도 막힙니다. 처음 상태로 돌아가려면 restart를 쓰세요.` : '');
+      + (mine.length ? `\n테스트 정책이 막은 앱 요청(앱 결함 아님): ${mine.slice(0, 5).join(', ')}. 이 요청 뒤 화면의 실패 알림·변화 없음은 앱 결함으로 적지 마세요. 이 요청이 필요한 행동은 실행에서도 막힙니다. 처음 상태로 돌아가려면 restart를 쓰세요.` : '')
+      + screen;
     if (still >= STALL_END) return { text, stall: `화면이 바뀌지 않는 행동 ${still}번 연속` };
     if (still >= STALL_WARN) return { text: `${text}\n화면이 바뀌지 않는 행동이 이어집니다. 지금까지 찾은 기능으로 계획을 제출하거나 다른 기능을 보세요. ${STALL_END}번 연속이면 이 대화를 끝냅니다.` };
     return { text };
@@ -512,22 +761,24 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[],
     run: (input: any) => Promise<string | ToolOutcome>): Tool => ({
     def: { name, description, strict: true, input_schema: { type: 'object', properties, required, additionalProperties: false } },
-    run: async input => { const r = await run(input); return typeof r === 'string' ? { text: r } : r; },
+    run: async input => {
+      try {
+        const r = await run(input);
+        return typeof r === 'string' ? { text: r } : r;
+      } catch (e) {
+        // 화면이 다시 그려지면 ref가 바뀐다. Playwright 원문 오류만 주면 모델이 다른 옛 ref로 거듭 실패했다(집터 11/16: 61번). 지금 화면을 함께 준다.
+        if (input?.ref && /does not match any element|Invalid frame in aria-ref/.test(String((e as Error).message))) {
+          return { text: `${input.ref}는 지금 화면에 없는 ref입니다(행동·이동 뒤 화면이 다시 그려져 ref가 바뀜). 아래 지금 화면의 ref를 쓰세요.\n${shown(await fit(undefined, AFTER_CHARS).catch(() => ''))}`, isError: true };
+        }
+        throw e;
+      }
+    },
   });
 
   return [
     tool('snapshot', '현재 페이지(또는 ref 영역)의 접근성 트리를 ref와 함께 읽는다.', { ref: { ...ref, description: '생략하면 페이지 전체' } }, [],
       async ({ ref }) => {
-        // constraint 인용은 모델에게 실제로 보여 준 텍스트로만 확인한다.
-        const shown = (text: string) => { seen.push(text); return text; };
-        // 영역을 지정한 snapshot은 그 영역을 보려는 것이라 접지 않는다(접힌 영역 펼치기 포함).
-        const full = ref ? await snapshot(page, ref) : collapseSeen(await snapshot(page), sent);
-        if (full.length <= SNAPSHOT_CHARS) return shown(full);
-        for (let depth = 8; depth >= 2; depth--) {
-          const part = await snapshot(page, ref, depth);
-          if (part.length <= SNAPSHOT_CHARS) return shown(`${part}\n(깊이 ${depth}까지만 표시. 자세히 볼 영역의 ref로 다시 snapshot하세요.)`);
-        }
-        return shown(`${(await snapshot(page, ref, 1)).slice(0, SNAPSHOT_CHARS)}\n(너무 커서 일부만 표시. 영역 ref로 다시 snapshot하세요.)`);
+        return shown(await fit(ref, SNAPSHOT_CHARS));
       }),
     tool('navigate', '허용 origin 안의 URL로 이동한다.', { url: { type: 'string' } }, ['url'], async ({ url }) => {
       const href = allowedUrl(url);
@@ -588,7 +839,8 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
       }),
     tool('pin', '계획에 쓸 요소를 고정하고 대상 ID(T1 등)를 받는다. 개수를 세거나 항목들을 읽을 요소는 group=true. '
       + 'ref가 없는 텍스트(예: "- text: 합계 100원")는 그 줄을 담은 요소의 ref와 text로 고정한다. '
-      + '새로고침마다 바뀌는 목록(추천 등)의 요소는 position=true로 이름 대신 순서로 고정한다.',
+      + '새로고침마다 바뀌는 목록(추천 등)의 요소는 position=true로 이름 대신 순서로 고정한다. '
+      + '카드·링크를 눌러 연 페이지의 주 제목(h1)처럼 열린 페이지마다 글자가 바뀌는 제목도 position=true로 고정하면 글자와 무관하게 "페이지 주 제목"을 읽는다.',
       { ref, group: { type: 'boolean' }, text: { type: 'string', description: 'ref 요소 안의 텍스트 (선택)' },
         position: { type: 'boolean', description: '이름 대신 라벨 영역 안 순서로 고정 (선택)' } }, ['ref', 'group'],
       async ({ ref, group, text, position }) => {
@@ -613,7 +865,10 @@ const REASONS: Record<string, string> = {
   unnamed: '이름·텍스트가 없고, 가까운 영역에 기준이 될 고유한 라벨도 없어 식별할 수 없음',
   value_only: '숫자 값만 있고, 가까운 영역에 기준이 될 고유한 라벨도 없어 값이 바뀌면 식별할 수 없음',
   // 같은 이름 항목이 둘 있는 목록에서 그 항목만 거부된 뒤 기능 전체를 포기하는 일이 있었다(email 11/8: 내게 보낸 메일이 받은·보낸 두 줄). 다른 길을 알려 준다.
-  ambiguous: '같은 모양의 요소와 구분되지 않음. 목록이면 이름이 겹치지 않는 다른 항목을 pin하거나, 항목 전체를 group: true로 pin하세요',
+  // group: true로 다시 해도 같은 이유로 실패하던 안내였다(집터 11/16: 고정 실패 105번 중 묶음 77번). 실제로 되는 방법만 적는다.
+  ambiguous: '같은 모양의 요소와 구분되지 않고, 가까운 고유 라벨(제목 등)로도 범위를 정하지 못함. '
+    + '목록·표 전체를 읽으려면 목록 컨테이너가 아니라 항목 하나(listitem·row, 표의 열은 그 열의 칸 하나)를 group: true로 pin하세요. '
+    + '하나만 쓸 거면 이름이 겹치지 않는 요소나 그 요소를 담은 이름 있는 영역 안의 요소를 고르세요. 같은 ref로 다시 시도하지 마세요',
   text_not_found: '그 ref 요소가 직접 담은 텍스트가 아님 (- text: 줄의 바로 위 요소 ref를 쓰세요)',
 };
 
@@ -662,4 +917,12 @@ const DRAFT_SCHEMA: Anthropic.Tool.InputSchema = {
       properties: { page: { type: 'string' }, note: { type: 'string' } } } },
     withdraw: { type: 'array', items: { type: 'string' }, description: '앞선 제출에서 받아 둔 시나리오 중 뺄 ID (다시 제출할 때만)' },
   },
+};
+type AddInput = Draft & { withdraw?: string[]; next?: { feature: string; todo: string }[] };
+const { unplanned: _unplanned, ...ADD_PROPS } = (DRAFT_SCHEMA as { properties: Record<string, unknown> }).properties;
+/** add_scenarios: 마지막 제출과 같은 형식에서 unplanned를 빼고 next(이 기능에서 다음에 확인할 것)를 더한다 */
+const ADD_SCHEMA: Anthropic.Tool.InputSchema = {
+  type: 'object', additionalProperties: false, required: ['scenarios'],
+  properties: { ...ADD_PROPS, next: { type: 'array', description: '이번에 다룬 기능에서 아직 확인하지 않은 것(예: 잘못된 값 입력, 다른 화면에 반영되는지). 진행 현황에 보이고, 그 기능의 시나리오를 다시 추가하면 지워진다', items: {
+    type: 'object', additionalProperties: false, required: ['feature', 'todo'], properties: { feature: { type: 'string', description: '기능 ID (F#)' }, todo: { type: 'string' } } } } },
 };

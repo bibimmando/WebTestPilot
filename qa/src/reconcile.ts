@@ -46,6 +46,8 @@ export type ScenarioResult = {
   writes?: { after: string; request: string; status: number }[];
   /** 선행조건 검사 결과: 없음(시작 조건 미선언) · 모두 통과 · 실패 */
   precondition: 'none' | 'met' | 'failed';
+  /** 첫 실행에서 시작 조건이 실패해 초기화 뒤 다시 돌린 결과면 그 폴더(실행 폴더 기준 상대 경로). 증거 경로도 그 폴더를 가리킨다 */
+  retriedFrom?: string;
   steps: StepResult[]; checks: CheckResult[];
   blocked: string[]; violations: string[];
   /** 기대값 없이 잡힌 콘솔·요청 오류. 판정이 아니라 검토 대상이다 */

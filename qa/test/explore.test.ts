@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium, type Browser } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
-import { collapseSeen, explore, otherPages, templateOrder } from '../src/explore.ts';
+import { collapseSeen, depthOf, explore, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier } from '../src/explore.ts';
 import { Budget, type Send } from '../src/agent.ts';
 import { validate, type Draft } from '../src/plan.ts';
 import { crawl } from '../src/sitemap.ts';
@@ -67,6 +67,9 @@ function ref(text: string, needle: string, n = 0): string {
   assert.ok(m, hits[n]);
   return m[1];
 }
+
+// 행동 결과에 바뀐 화면이 붙고, 그 뒤 snapshot은 이미 본 영역을 접는다. ref는 가장 최근 출력부터 찾는다(실제 모델도 앞서 받은 ref를 쓴다).
+const recent = (all: string[]) => [...all].reverse().join('\n');
 
 const run = (path: string, requirements: { id: string; text: string }[], steps: Step[], budget = 1) => {
   const send = scripted(steps);
@@ -134,9 +137,9 @@ test('모달: 행동 후에 나타난 요소를 그 상태에서 고정하고, �
     () => [{ name: 'snapshot', input: {} }],
     snap => [{ name: 'click', input: { ref: ref(snap, 'button "쿠폰 적용"') } }],
     () => [{ name: 'snapshot', input: {} }],
-    snap => [
-      { name: 'pin', input: { ref: ref(snap, 'textbox "쿠폰 코드"'), group: false } },
-      { name: 'pin', input: { ref: ref(snap, 'button "확인"'), group: false } },
+    (_, all) => [
+      { name: 'pin', input: { ref: ref(recent(all), 'textbox "쿠폰 코드"'), group: false } },
+      { name: 'pin', input: { ref: ref(recent(all), 'button "확인"'), group: false } },
     ],
     // 대상 번호를 실제 pin 순서대로 쓰도록 계획을 다시 쓴다: T1 쿠폰 적용, T2 결제 금액, T3 코드, T4 확인
     () => { const p = plan([]); renumber(p.input); return [p]; },
@@ -169,9 +172,9 @@ test('폼: 탐색 중 쓰기 요청은 서버에 닿지 않고, 허용 밖 이�
     () => [{ name: 'navigate', input: { url: 'http://localhost:1/' } }],
     out => { navError = out; return [{ name: 'navigate', input: { url: origin + '/form.html' } }]; },
     () => [{ name: 'snapshot', input: {} }],
-    snap => [
-      { name: 'pin', input: { ref: ref(snap, 'textbox "이메일"'), group: false } },
-      { name: 'pin', input: { ref: ref(snap, 'button "가입"'), group: false } },
+    (_, all) => [
+      { name: 'pin', input: { ref: ref(recent(all), 'textbox "이메일"'), group: false } },
+      { name: 'pin', input: { ref: ref(recent(all), 'button "가입"'), group: false } },
     ],
     out => [{ name: 'submit_plan', input: { scenarios: [], unplanned: [] } }],
   ]);
@@ -384,6 +387,100 @@ test('부분 확정: 앞 제출에서 시작 URL을 새로 열어 확인한 대�
   assert.deepEqual(r.plan!.startVerified!.sort(), [`T1 ${origin}/list.html`, `T2 ${origin}/list.html`]);
 });
 
+const cartScenario = (id: string, f: string, target = 'T2') => ({ id, title: id, covers: [f], start: { url: origin + '/list.html' },
+  steps: [{ id: `${id}.A1`, op: 'click', target: 'T1' }],
+  checks: [
+    { id: `${id}.C1`, after: 'start', target, read: 'text', op: 'equals', expected: '장바구니 (0)', source: { kind: 'observed' }, precondition: true },
+    { id: `${id}.C2`, after: `${id}.A1`, target, read: 'text', op: 'equals', expected_from: `${id}.C1`, offset: 1,
+      source: { kind: 'inferred', rule: 'step-by-one', quote: '담기를 한 번 누르면 개수가 하나 는다' } },
+  ] });
+const cartPins: Step = snap => [
+  { name: 'pin', input: { ref: ref(snap, 'button "담기"', 16), group: false } },
+  { name: 'pin', input: { ref: ref(snap, '- banner'), group: false, text: '장바구니 (0)' } },
+];
+const lastText = (req: Anthropic.MessageCreateParamsNonStreaming) => {
+  const c = req.messages.at(-1)!.content;
+  return Array.isArray(c) ? c.map(b => b.type === 'text' ? b.text : '').join('\n') : String(c);
+};
+
+test('add_scenarios: 받아 두고 대화를 이어 가며, 매 턴 진행 현황(받아 둔 시나리오·시나리오 없는 기능·다음 할 일)을 붙이고 submit_plan으로 마친다', async () => {
+  const f = [{ id: 'F1', name: '담기', page: origin + '/list.html' }, { id: 'F2', name: '다시 담기', page: origin + '/list.html' }];
+  const outs: string[] = [];
+  const r = await run('/list.html', [], [
+    () => [{ name: 'snapshot', input: {} }],
+    cartPins,
+    () => [{ name: 'add_scenarios', input: { features: f, scenarios: [cartScenario('S1', 'F1')], next: [{ feature: 'F1', todo: '두 번 누르면 2가 되는지' }] } }],
+    out => { outs.push(out); return [{ name: 'snapshot', input: {} }]; },
+    // 마지막 제출은 받아 둔 S1·기능을 다시 보내지 않는다.
+    () => [{ name: 'submit_plan', input: { scenarios: [], unplanned: [{ requirement: 'F2', reason: '쓰기가 필요함' }] } }],
+  ]);
+  assert.match(outs[0], /받아 두었습니다: S1 \(받아 둔 시나리오 모두 1개\)\. 대화는 계속됩니다/);
+  assert.match(lastText(r.send.seen[3]), /\[진행\] 행동 3\/20 · 받아 둔 시나리오 1개 · 시나리오 없는 기능 F2 · 다음 할 일 F1 두 번 누르면 2가 되는지/);
+  assert.equal(r.stop, 'done', r.detail ?? '');
+  assert.deepEqual(r.plan!.scenarios.map(x => x.id), ['S1']);
+  assert.deepEqual(r.plan!.features.map(x => x.id), ['F1', 'F2']);
+  assert.deepEqual(r.plan!.unplanned, [{ requirement: 'F2', reason: '쓰기가 필요함' }]);
+});
+
+test('add_scenarios: 아직 다루지 않은 기능은 오류로 보지 않고, 거부된 시나리오만 돌려주며, 마치지 못해도 받아 둔 시나리오는 실행한다', async () => {
+  const f = [{ id: 'F1', name: '담기', page: origin + '/list.html' }, { id: 'F2', name: '다시 담기', page: origin + '/list.html' }, { id: 'F3', name: '결제', page: origin + '/list.html' }];
+  const outs: string[] = [];
+  const r = await run('/list.html', [], [
+    () => [{ name: 'snapshot', input: {} }],
+    cartPins,
+    () => [{ name: 'add_scenarios', input: { features: f, scenarios: [cartScenario('S1', 'F1'), cartScenario('S2', 'F2', 'T9')] } }],
+    out => { outs.push(out); return null; },
+  ]);
+  assert.match(outs[0], /받아 두었습니다: S1\./);
+  assert.match(outs[0], /S2\.C1: target "T9" was not pinned/);
+  assert.match(outs[0], /고친 시나리오만 add_scenarios로/);
+  assert.doesNotMatch(outs[0], /neither covered nor unplanned/);
+  assert.equal(r.stop, 'done', r.detail ?? '');
+  assert.deepEqual(r.plan!.scenarios.map(x => x.id), ['S1']);
+  assert.deepEqual(r.plan!.unplanned.map(u => u.requirement), ['F2', 'F3']);
+});
+
+test('진행 현황: 상한의 1/3이 지나도록 받아 둔 시나리오가 없으면 한 번 추가를 재촉한다', async () => {
+  const r = await run('/list.html', [], [...Array(8)].map(() => () => [{ name: 'snapshot', input: {} }]));
+  const texts = r.send.seen.map(lastText);
+  assert.doesNotMatch(texts[6], /아직 받아 둔 시나리오가 없습니다/);
+  assert.match(texts[7], /\[진행\] 행동 7\/20 · 받아 둔 시나리오 0개\n아직 받아 둔 시나리오가 없습니다/);
+  assert.equal(texts.filter(t => t.includes('아직 받아 둔 시나리오가 없습니다')).length, 1);
+});
+
+test('마지막 제출 관문: reviewEarly면 적어 둔 다음 할 일을 한 번 보여 주고, 그대로 다시 내면 확정된다', async () => {
+  const outs: string[] = [];
+  const send = scripted([
+    () => [{ name: 'snapshot', input: {} }],
+    cartPins,
+    () => [{ name: 'add_scenarios', input: { features: [{ id: 'F1', name: '담기', page: origin + '/list.html' }], scenarios: [cartScenario('S1', 'F1')], next: [{ feature: 'F1', todo: '수량 상한' }] } }],
+    () => [{ name: 'submit_plan', input: { scenarios: [], unplanned: [] } }],
+    out => { outs.push(out); return [{ name: 'submit_plan', input: { scenarios: [], unplanned: [] } }]; },
+  ]);
+  const r = await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: origin + '/list.html', requirements: [], reviewEarly: true,
+    send, model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 20 });
+  assert.match(outs[0], /적어 둔 다음 할 일이 남아 있습니다: F1: 수량 상한/);
+  assert.equal(r.stop, 'done', r.detail ?? '');
+  assert.deepEqual(r.plan!.scenarios.map(x => x.id), ['S1']);
+});
+
+test('depthOf: 기능별로 행동 뒤 검사·경계·앞뒤 일치·다른 화면 반영을 센다', () => {
+  const page = origin + '/form.html';
+  const pinned = new Map([['T1', { target: { role: 'button' }, group: false, url: page }], ['T2', { target: { role: 'status' }, group: false, url: origin + '/done.html' }]]) as Map<string, any>;
+  const draft = { unplanned: [], scenarios: [
+    { id: 'S1', title: '', covers: ['F1'], start: { url: page }, steps: [{ id: 'S1.A1', op: 'click', target: 'T1' }],
+      checks: [{ id: 'S1.C1', after: 'S1.A1', target: 'T1', read: 'visible', op: 'equals', expected: 'true', source: { kind: 'inferred', rule: 'invalid-input-feedback', quote: '' } }] },
+    { id: 'S2', title: '', covers: ['F2'], start: { url: page }, steps: [{ id: 'S2.A1', op: 'click', target: 'T1' }],
+      checks: [{ id: 'S2.C1', after: 'S2.A1', target: 'T2', read: 'text', op: 'contains', expected: '완료', source: { kind: 'constraint', quote: '완료' } }] },
+    { id: 'S3', title: '', covers: ['F3'], start: { url: page }, steps: [],
+      checks: [{ id: 'S3.C1', after: 'start', target: 'T1', read: 'visible', op: 'equals', expected: 'true', source: { kind: 'observed' } }] },
+  ] } as unknown as Draft;
+  const d = depthOf(draft, pinned);
+  assert.deepEqual([...d.get('F1')!].sort(), ['경계·오류', '정상'].sort());
+  assert.deepEqual([...d.get('F2')!].sort(), ['다른 화면', '정상'].sort());
+  assert.deepEqual([...d.get('F3')!], []);
+});
+
 test('일찍 통과한 계획: reviewEarly면 한 번 더 볼 것을 묻고, 그대로 다시 내면 확정된다. 두 번째 통과는 묻지 않는다', async () => {
   const sc = (id: string, f: string) => ({ id, title: id, covers: [f], start: { url: origin + '/list.html' },
     steps: [{ id: `${id}.A1`, op: 'click', target: 'T1' }],
@@ -515,8 +612,10 @@ test('여러 페이지 사이트: 사이트 지도를 만들고 페이지 종류
   assert.deepEqual(r.conversations.map(c => [c.template.replace(origin, ''), c.planned]), [['/home.html', true], ['/item/:x', true], ['/cart.html', true]]);
   assert.match(firsts[1], /이번 대화의 범위: 페이지 종류 .*\/item\/:x/);
   assert.deepEqual(r.plan!.scenarios.filter(s => !s.variantOf).map(s => [s.id, s.title]), [['S1', '홈 화면 제목'], ['S2', '상품 A 제목'], ['S3', '장바구니 제목']]);
-  assert.deepEqual(r.plan!.scenarios.filter(s => s.variantOf).map(s => [s.variantOf, s.start.url.replace(origin, '')]), [['S2', '/item/b.html'], ['S2', '/item/c.html']],
-    'C4: 상품 템플릿 계획을 같은 템플릿 다른 페이지 2개(대표 포함 3)에 복제한다');
+  // 가짜 모델은 상품 제목(h1 "상품 A")을 이름으로 고정한다. 그 이름은 다른 상품 페이지에 없으므로 복제하지 않고 사유를 남긴다.
+  assert.deepEqual(r.plan!.scenarios.filter(s => s.variantOf), []);
+  assert.deepEqual(r.plan!.variants!.map(v => [v.from, v.url.replace(origin, ''), /주 제목\("상품 A"\)/.test(v.skipped ?? '')]), [['S2', '/item/b.html', true], ['S2', '/item/c.html', true]],
+    'C4: 같은 템플릿 다른 페이지 2개(대표 포함 3)를 골라 복제를 시도한다');
   assert.deepEqual(Object.keys(r.plan!.targets).sort(), ['T1', 'T2', 'T3'], '대상 ID는 대화 사이에 겹치지 않는다');
   assert.deepEqual(r.plan!.unplanned, [{ requirement: 'R1', reason: '어느 페이지 종류의 대화에서도 계획하지 않음' }]);
   assert.deepEqual(validate(r.plan!, r.plan!.requirements, new Map(Object.entries(r.plan!.targets)), [origin]), [], '합친 계획은 실행 검증을 통과한다');
@@ -796,7 +895,7 @@ test('화면 크기: 모바일에서 pin한 대상은 모바일 시나리오에�
     () => [{ name: 'snapshot', input: {} }],
     snap => [{ name: 'click', input: { ref: ref(snap, 'button "메뉴 열기"') } }],
     () => [{ name: 'snapshot', input: {} }],
-    snap => [{ name: 'pin', input: { ref: ref(snap, 'link "소개"'), group: false } }],
+    (_, all) => [{ name: 'pin', input: { ref: ref(recent(all), 'link "소개"'), group: false } }],
     () => [draft()],
     out => { firstError = out; return [draft('mobile')]; },
   ]);
@@ -824,6 +923,72 @@ test('snapshot 접기: 이 대화에서 글자·ref까지 같은 6줄 이상 하
   const small = new Set<string>();
   collapseSeen('- list [ref=e1]:\n  - listitem [ref=e2]: a', small);
   assert.equal(collapseSeen('- list [ref=e1]:\n  - listitem [ref=e2]: a', small), '- list [ref=e1]:\n  - listitem [ref=e2]: a');
+});
+
+test('턴 등급: 조작할 것이 없는 화면은 짧게, 입력칸이 많거나 표와 조작이 함께 있으면 길게, 버튼만 있는 화면·수집 실패는 기본값', () => {
+  const info = (o: { fields?: number; layoutFields?: number; controls?: number; table?: boolean; shape?: string }) => ({
+    links: [], search: false, api: [], controls: o.controls,
+    shape: o.shape ?? `h1:1 form:0 field:0 table:${o.table ? 1 : 0} dialog:0`,
+    forms: [...(o.fields ? [{ action: '', method: '', submit: '', layout: false, fields: Array.from({ length: o.fields }, () => ({ type: 'text', name: 'x', required: false })) }] : []),
+      ...(o.layoutFields ? [{ action: '', method: '', submit: '검색', layout: true, fields: [{ type: 'search', name: '검색', required: false }] }] : [])] });
+  const tier = (o: Parameters<typeof info>[0] | undefined) => {
+    const map = { visited: ['http://x/p'], templates: [], structure: o ? { 'http://x/p': info(o) } : undefined } as unknown as Parameters<typeof turnTier>[0];
+    const r = turnTier(map, { key: 'http://x/p', pages: ['http://x/p'] }, 25);
+    return `${r.tier}:${r.maxTurns}`;
+  };
+  assert.equal(tier({ controls: 0, layoutFields: 1 }), 'simple:10', '머리말 검색칸만 있는 약관');
+  assert.equal(tier({ controls: 4 }), 'normal:25', '폼 없이 버튼으로 동작하는 화면(메시지함)은 줄이지 않는다');
+  assert.equal(tier({ fields: 6, controls: 1 }), 'complex:30');
+  assert.equal(tier({ table: true, fields: 1, controls: 3 }), 'complex:30', '표 + 필터·정렬');
+  assert.equal(tier({ table: true, controls: 0 }), 'normal:25', '조작 없는 표는 기본');
+  assert.equal(tier(undefined), 'normal:25', '크롤 정보 없음');
+  assert.equal(tier({ controls: undefined }), 'normal:25', '조작 수를 모으기 전 기록');
+  assert.equal(tier({ controls: 0, shape: '' }), 'normal:25', '수집 실패');
+  // 이 페이지만 부르는 데이터 요청이 있으면(빈 장바구니) 상태 화면이라 줄이지 않는다. 모든 페이지가 부르는 요청은 상관없다.
+  const withApi = (own: boolean) => {
+    const page = (api: string[]) => ({ ...info({ controls: 0 }), api });
+    const structure = { 'http://x/cart': page(['GET /api/me', ...(own ? ['GET /api/cart'] : [])]), 'http://x/a': page(['GET /api/me']), 'http://x/b': page(['GET /api/me']) };
+    const map = { visited: Object.keys(structure), templates: [], structure } as unknown as Parameters<typeof turnTier>[0];
+    return turnTier(map, { key: 'http://x/cart', pages: ['http://x/cart'] }, 25).tier;
+  };
+  assert.equal(withApi(true), 'normal');
+  assert.equal(withApi(false), 'simple');
+});
+
+test('snapshot 접기: 접두가 붙은 ref(f1e12)도 접는다', () => {
+  const nav = ['  - navigation [ref=f1e2]:', ...[3, 4, 5, 6, 7].map(i => `    - link "L${i}" [ref=f1e${i}]`)];
+  const sent = new Set<string>();
+  collapseSeen(['- generic [ref=f1e1]:', ...nav].join('\n'), sent);
+  assert.match(collapseSeen(['- generic [ref=f1e1]:', ...nav, '  - heading "새" [ref=f1e9]'].join('\n'), sent), /navigation \[ref=f1e2\] \(이 대화에서 이미 본 것과 같은 6줄/);
+});
+
+test('행동 결과: 같은 화면 안의 변화는 바뀐 요소만 주고, 다시 그려져 사라진 옛 ref는 지금 화면과 함께 알린다', async () => {
+  let clicked = '', stale = '';
+  await run('/rerender.html', [], [
+    () => [{ name: 'snapshot', input: {} }],
+    snap => [{ name: 'click', input: { ref: ref(snap, 'button "보기"') } }, { name: 'snapshot', input: { ref: ref(snap, 'paragraph') } }],
+    out => { [clicked, stale] = out.split('지금 화면에 없는 ref'); return null; },
+  ]);
+  assert.match(clicked, /클릭함/);
+  assert.match(clicked, /바뀐 부분[\s\S]*\+[\s\S]*heading "바뀐 화면"/, clicked);
+  assert.match(clicked, /- 사라짐: heading "처음 화면"/, '사라진 요소도 알린다');
+  assert.ok(!clicked.includes('link "실거래가"') && !clicked.includes('banner'), '바뀌지 않은 머리말은 보내지 않는다');
+  assert.match(stale ?? '', /새 내용/, '옛 ref 오류에 지금 화면을 붙인다');
+});
+
+test('screenDiff: ref로 요소를 맞춰 새로 생긴·내용이 바뀐·사라진 요소만 고르고, 화면 대부분이 바뀌면 전체를 보내게 한다', () => {
+  const page = (cart: number, toast: boolean, items: string[]) => ['- generic [ref=e1]:', '  - banner [ref=e2]:', `    - link "Cart (${cart})" [ref=e3]`,
+    '  - main [ref=e4]:', '    - heading "상품" [ref=e5]', '    - list "목록" [ref=e6]:', ...items.map((x, i) => `      - listitem [ref=e${10 + i}]: ${x}`),
+    '    - generic [ref=e7]:', '      - text: 합계', `      - text: ${cart * 10}원`, ...(toast ? ['    - status [ref=e8]:', '      - text: 담았습니다'] : [])].join('\n');
+  const d = screenDiff(page(0, false, ['사과', '배']), page(1, true, ['사과']))!;
+  assert.match(d, /\+ 새로 생김:\n  - status \[ref=e8\]:\n    - text: 담았습니다/, d);
+  assert.match(d, /~ 바뀜: link "Cart \(0\)" \[ref=e3\]\n  → link "Cart \(1\)" \[ref=e3\]/, d);
+  assert.match(d, /~ 바뀜: generic \[ref=e7\]: text: 합계 text: 0원\n  → generic \[ref=e7\]: text: 합계 text: 10원/, 'ref 없는 글자 줄의 변화는 그 요소의 변화로 본다');
+  assert.match(d, /- 사라짐: listitem \[ref=e11\]: 배 \(list "목록" 안\)/, d);
+  assert.ok(!d.includes('heading "상품"'), '바뀌지 않은 요소는 없다');
+  assert.equal(screenDiff(page(0, false, ['사과']), page(0, false, ['사과'])), '');
+  const other = page(0, false, ['사과']).replace(/ref=e(\d+)/g, (_, n) => `ref=f1e${n}`);
+  assert.equal(screenDiff(page(0, false, ['사과']), other), undefined, '모든 ref가 바뀌면(다시 그려짐) 전체를 보낸다');
 });
 
 test('탐색 순서: 시작 페이지, 그다음 공통 레이아웃보다 입력칸이 많은 폼 페이지, 나머지는 발견 순서', () => {
@@ -864,4 +1029,16 @@ test('정책이 막은 앱 요청을 행동 결과에 알리고, restart로 대�
   ]);
   await explore({ browser: browser!, policy, startUrl: origin + '/signin.html', requirements: [], send: send2, model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 5, storageState: state });
   assert.match(seen[0], /Already Signed In/, seen[0]);
+});
+
+test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡고, 본문 폼이 있는 종류에는 form 안내를 처음부터 준다', () => {
+  const home = { key: 'http://a.test/', pages: ['http://a.test/'] }, join = { key: 'http://a.test/join', pages: ['http://a.test/join'] };
+  const form = (layout: boolean) => ({ links: [], search: false, shape: '', api: [], forms: [{ action: '', method: 'post', submit: '가입', layout, fields: [] }] });
+  const map = { templates: [home, join], structure: { 'http://a.test/': form(true), 'http://a.test/join': form(false) } } as never;
+  const task = { policy: { origins: ['http://a.test'], allowWrites: false } as never, startUrl: 'http://a.test/', requirements: [] };
+  const msg = (template: typeof home) => taskMessage(task, { map, template: template as never, url: template.key, nextScenario: 1, nextFeature: 1 });
+  assert.match(msg(home), /이 대화\(시작 페이지\)가 맡습니다/);
+  assert.ok(!msg(home).includes(GUIDES.form), '머리말·꼬리말 폼만 있는 종류에는 붙이지 않는다');
+  assert.match(msg(join), /시작 페이지 대화가 맡습니다/);
+  assert.ok(msg(join).includes(GUIDES.form));
 });

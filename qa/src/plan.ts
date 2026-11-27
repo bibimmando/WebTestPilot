@@ -32,7 +32,9 @@ export type Check = {
 };
 /** covers: 요구사항(R#) 또는 탐색으로 찾은 기능(F#). variantOf: 같은 템플릿의 다른 페이지에서 실행하려고 복제한 원래 시나리오(C4) */
 /** viewport: 실행 화면 크기. 없으면 desktop */
-export type Scenario = { id: string; title: string; covers: string[]; start: { url: string }; viewport?: Viewport; steps: Step[]; checks: Check[]; variantOf?: string };
+export type Scenario = { id: string; title: string; covers: string[]; start: { url: string }; viewport?: Viewport; steps: Step[]; checks: Check[]; variantOf?: string;
+  /** 하네스만 붙인다: anon이면 로그인 없이 실행한다(로그인하지 않았을 때만 열리는 페이지 종류의 대화에서 나온 시나리오) */
+  auth?: 'anon' };
 /** 탐색으로 찾은 기능. 요구사항에 없는 기능도 남긴다(자율 탐색). requirements는 관련 요구사항 ID */
 export type Feature = { id: string; name: string; page: string; requirements?: string[] };
 /** 탐색 중 ask_user로 남긴 업무 규칙 질문. 답을 기다리지 않는다. 답 받기는 M5·M7 */
@@ -67,6 +69,8 @@ const OPS = ['click', 'fill', 'select', 'press'];
 export const READS: Read[] = ['text', 'value', 'checked', 'visible', 'count', 'url', 'items', 'visual'];
 export const COMPARES: Op[] = ['satisfies', 'record', 'equals', 'not_equals', 'contains', 'less', 'greater', 'same_number', 'all_equal', 'all_contain', 'any_equal', 'any_contain', 'sorted_asc', 'sorted_desc'];
 const KINDS = ['requirement', 'constraint', 'observed', 'inferred'];
+// 입력칸의 이름은 라벨이라 그 칸에 든 값과 따로 정해진다.
+const FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
 /** 읽기 종류마다 쓸 수 있는 비교 */
 const ALLOWED: Record<Read, Op[]> = {
   text: ['equals', 'not_equals', 'contains', 'less', 'greater', 'same_number'],
@@ -115,7 +119,32 @@ export const SORT_BY = ['number', 'text'] as const;
  */
 const NUM = /-?\d[\d,]*(?:\.\d+)?/g;
 const MONEY = /[$€£¥₩]\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s?(?:원|円|€|USD|KRW|EUR)/g;
+/**
+ * 큰 수 단위(조·억·만)로 쓴 금액 하나를 숫자로. 단위 없는 마지막 숫자는 바로 아래 단위로 본다("97억 3,000" = 97억 3,000만, 표기 관례).
+ * 단위가 커지거나 같은 단위가 다시 나오면 금액이 둘 이상이라 undefined("34억 3,000 1억 3,406"처럼 가격과 평당가가 함께 있는 칸).
+ */
+const UNITS: [string, number][] = [['조', 1e12], ['억', 1e8], ['만', 1e4]];
+export function unitAmount(text: string): number | undefined {
+  // 큰 단위 없이 "원"을 붙인 숫자 하나는 그대로 원 단위다("0원"). 단위도 원도 없는 숫자만 있는 칸은 어느 단위인지 모른다.
+  const won = text.match(/^\D*(\d[\d,]*)\s*원\D*$/);
+  if (won && !/조|억|만/.test(text)) return Number(won[1].replace(/,/g, ''));
+  let total = 0, prev = -1, unit = false;
+  for (const m of text.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(조|억|만)?/g)) {
+    // 단위 없는 숫자는 앞 단위의 한 단계 아래(앞이 만이면 1). 앞에 단위가 없으면 금액이 아니다.
+    const i = m[2] ? UNITS.findIndex(u => u[0] === m[2]) : prev + 1;
+    if (i <= prev || (!m[2] && prev < 0)) return undefined;
+    total += Number(m[1].replace(/,/g, '')) * (UNITS[i]?.[1] ?? 1);
+    unit ||= !!m[2];
+    prev = i;
+  }
+  return unit ? total : undefined;
+}
 function numberKeys(text: string[]): number[] | undefined {
+  // 한 항목이라도 큰 수 단위가 있으면 모두 단위로 환산해 비교한다("120억"을 120으로, "97억 3,000"을 환산값으로 섞지 않게, 집터 11/17 가격순 못 읽음).
+  if (text.some(t => /\d\s*(조|억|만)/.test(t))) {
+    const keys = text.map(unitAmount);
+    return keys.every(k => k !== undefined) ? keys as number[] : undefined;
+  }
   const keys = text.map(t => {
     const one = (xs: string[]) => { const v = new Set(xs.map(x => Number(x.replace(/,/g, '')))); return v.size === 1 ? [...v][0] : undefined; };
     return one(t.match(NUM) ?? []) ?? one([...t.matchAll(MONEY)].map(m => m[1] ?? m[2]));
@@ -316,7 +345,8 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
 
   function checkRead(c: Check, s: Scenario) {
     if (c.op === 'record') {
-      if (!s.variantOf) errors.push(`${c.id}: op record is internal to copied scenarios`);
+      // 원본 시나리오에서는 뒤 검사가 비교 기준으로 쓰는 읽기(autoFix가 바꾼 것)만 기록으로 둔다.
+      if (!s.variantOf && !s.checks.some(x => x.expected_from === c.id)) errors.push(`${c.id}: op record is internal to copied scenarios`);
     } else if (!ALLOWED[c.read].includes(c.op)) errors.push(`${c.id}: read ${c.read} allows op ${ALLOWED[c.read].join('|')}`);
     if (c.read === 'url') {
       if (c.target !== undefined) errors.push(`${c.id}: read url takes no target`);
@@ -374,10 +404,17 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
       const rule = ruleOf(c.source.rule);
       if (!rule) return errors.push(`${c.id}: inferred needs source.rule from the general rule list (${[...RULE_IDS].join(', ')})`);
       if (len < 10) errors.push(`${c.id}: inferred needs source.quote explaining why rule ${rule.id} applies here (10+ characters)`);
-      if (rule.form === 'relation' && c.expected_from === undefined) errors.push(`${c.id}: rule ${rule.id} compares with a value read earlier; use expected_from`);
+      // action-has-effect에 "행동 뒤 이 값"을 고정값으로 쓰는 거부가 가장 많았다(저장 실행 5개, 125회). 대신 쓸 형태를 오류에 함께 보여 준다.
+      if (rule.form === 'relation' && c.expected_from === undefined) errors.push(`${c.id}: rule ${rule.id} compares with a value read earlier; use expected_from${rule.id === 'action-has-effect'
+        ? '. action-has-effect only checks that something changed (op not_equals vs the same target read before the action). To expect a specific result, cite the on-screen notice as source constraint, or compare with another value read earlier (link-target, effect-shown-elsewhere, values-agree, state-persists); if neither exists, do not plan that expectation'
+        : ''}`);
       if (rule.offset && !c.offset) errors.push(`${c.id}: rule ${rule.id} needs offset (how many steps up or down from the value read earlier)`);
       if (rule.form === 'bound' && c.op !== 'less' && c.op !== 'greater') errors.push(`${c.id}: rule ${rule.id} is a bound; use op less or greater`);
-      if ((rule.form === 'items' || rule.read === 'items') && c.read !== 'items') errors.push(`${c.id}: rule ${rule.id} checks every item; use read items`);
+      // 칸 하나에 결과가 나오는 경우(single)는 그 칸을 자기 글자가 아닌 라벨·영역으로 고정했을 때만 받는다. 이름으로 고정하면 결과가 없을 때 불일치 대신 대상이 사라진다.
+      const one = !!rule.single && (c.read === 'text' || c.read === 'value');
+      const t = c.target ? pinned.get(c.target)?.target : undefined;
+      if (one && t && !(t.anchor || !(t.name || t.text) || FIELD_ROLES.has(t.role ?? ''))) errors.push(`${c.id}: rule ${rule.id} on one element needs it pinned by its label or area (anchor), not by its own name or text (a missing result would make the target vanish instead of mismatch); otherwise read the result list as items`);
+      if ((rule.form === 'items' || rule.read === 'items') && c.read !== 'items' && !one) errors.push(`${c.id}: rule ${rule.id} checks every item; use read items${rule.single ? ` (or, when the result is one field, read text|value of that field pinned by its label)` : ''}`);
       if (rule.form === 'hidden') {
         if (!(c.read === 'visible' && c.expected === 'false')) errors.push(`${c.id}: rule ${rule.id} checks that the closed element is not visible; use read visible, op equals, expected "false"`);
         // 닫기 행동 뒤이고, 같은 대상이 그보다 앞선 시점에 열려 있었음을 읽어 둔 검사가 있어야 한다. 처음부터 없던 요소를 "닫힘"으로 세지 않는다.
@@ -391,7 +428,8 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
       }
       if ((rule.form === 'visual') !== (c.read === 'visual')) errors.push(`${c.id}: ${rule.form === 'visual' ? `rule ${rule.id} is judged from a screenshot; use read visual` : `read visual needs a visual rule (${RULES.filter(r => r.form === 'visual').map(r => r.id).join(', ')})`}`);
       // 규칙마다 허용한 비교 연산만 쓴다. 다른 연산으로 바꿔 결함 상태를 통과시키는 우회를 막는다(예: 정렬 규칙에 any_equal).
-      if (rule.ops && !rule.ops.includes(c.op)) errors.push(`${c.id}: rule ${rule.id} allows op ${rule.ops.join('|')}`);
+      const ops = one ? rule.single : rule.ops;
+      if (ops && !ops.includes(c.op)) errors.push(`${c.id}: rule ${rule.id} allows op ${ops.join('|')}${one ? ` when reading one field` : ''}`);
       return;
     }
     if (c.source.kind === 'constraint') {
@@ -436,13 +474,18 @@ export function mergePlans(plans: Plan[], requirements: Requirement[]): Plan {
  * - 관찰값 고정 검사(visible·checked 제외)는 "기록만"(record)으로 바꾼다. 관측 참조는 그 페이지에서 새로 읽은 값을 쓴다.
  * - 요구사항·화면 제약 근거의 고정값 검사는 페이지마다 다를 수 있어 뺀다(관측 참조가 가리키면 기록만으로 바꾼다). 뺀 검사는 사유와 함께 남긴다.
  * 규칙 근거 검사가 남지 않거나 복제본이 계약을 어기면 복제하지 않고 사유를 남긴다.
+ * titleOf: 페이지의 주 제목(h1). 대표 페이지의 주 제목(상품명·글 제목)으로 고정한 대상은 다른 페이지에 없으므로 복제하지 않는다.
  */
-export function cloneScenarios(plan: Plan, pages: Record<string, string[]>): Plan {
+export function cloneScenarios(plan: Plan, pages: Record<string, string[]>, titleOf: (url: string) => string | undefined = () => undefined): Plan {
   let next = Math.max(0, ...plan.scenarios.map(s => Number(s.id.slice(1)))) + 1;
   const pinned = new Map(Object.entries(plan.targets));
   const clones: Scenario[] = [];
   const variants: NonNullable<Plan['variants']> = [];
   for (const s of plan.scenarios) for (const url of pages[s.id] ?? []) {
+    const title = titleOf(s.start.url)?.trim();
+    // 패턴을 제목에 맞춰 보지 않는다(짧은 글자 와일드카드는 아무 제목에나 맞는다). 제목 글자를 그대로 담은 패턴만 그 페이지의 이름이다.
+    const lit = title?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const named = (t?: Target) => !!t && !!title && [t.name, t.text, t.anchorTitle ? undefined : t.anchor].some(x => !!x && (x.includes(title) || x.includes(lit!)));
     const id = `S${next}`;
     const ren = (x: string) => x.startsWith(`${s.id}.`) ? id + x.slice(s.id.length) : x;
     const referenced = new Set(s.checks.map(c => c.expected_from).filter(Boolean));
@@ -460,6 +503,12 @@ export function cloneScenarios(plan: Plan, pages: Record<string, string[]>): Pla
     });
     const clone: Scenario = { ...structuredClone(s), id, variantOf: s.id, title: `${s.title} (같은 템플릿 다른 페이지)`, start: { url },
       steps: s.steps.map(st => ({ ...st, id: ren(st.id) })), checks };
+    // 복제본에 남는 행동·검사만 본다(빼는 고정값 검사의 대상은 상관없다).
+    const own = title ? [...new Set([...s.steps, ...checks].map(x => x.target).filter((x): x is string => !!x))].filter(x => named(plan.targets[x]?.target)) : [];
+    if (own.length) {
+      variants.push({ from: s.id, url, dropped, skipped: `대표 페이지의 주 제목("${title}")으로 고정한 대상(${own.join(', ')})은 다른 페이지에 없음` });
+      continue;
+    }
     if (!checks.some(c => c.op !== 'record' && c.source.kind !== 'observed')) {
       variants.push({ from: s.id, url, dropped, skipped: '규칙 근거 검사가 남지 않음' });
       continue;
@@ -543,4 +592,33 @@ function isOwnLabel(quote: string, c: Check, s: Scenario, pinned: Map<string, Pi
 /** 같은 페이지인지 비교하기 위한 URL (쪽 안 hash 제외, hash 라우팅은 포함). */
 function page(url: string): string {
   try { const u = new URL(url); return u.origin + u.pathname + u.search + hashRoute(u); } catch { return url; }
+}
+
+/**
+ * 모델이 다시 쓰느라 행동을 쓰던 두 거부를 하네스가 뜻이 바뀌지 않는 범위에서 고친다(Maison v5: 탐색 중 22번 거부).
+ * - 행동 뒤나 요구사항 근거 검사에 붙인 precondition 표시는 뺀다. 선행조건으로 숨기지 못하게 하려는 거부라 빼는 쪽이 같은 뜻이다.
+ * - 첫 행동의 대상을 시작 URL이 아닌 페이지에서 고정했고, 시작 시점 검사도 모두 그 페이지에서 고정했으며 URL을 읽지 않으면 그 페이지에서 시작한다.
+ * startErrors: 시작 URL을 새로 열어 확인한 뒤에도 남은 "not on the start page" 오류. 고친 내용을 모델에게 알릴 문장으로 돌려준다.
+ */
+export function autoFix(draft: Draft, pinned: Map<string, Pinned>, startErrors: string[] = []): string[] {
+  const notes: string[] = [];
+  for (const s of draft.scenarios) {
+    for (const c of s.checks) if (c.precondition && (c.after !== 'start' || c.source.kind === 'requirement')) {
+      delete c.precondition;
+      notes.push(`${c.id}: 시작 시점 검사가 아니라 precondition 표시를 뺐습니다(일반 검사로 실행).`);
+    }
+    // 행동 뒤에 지금 본 값을 기대로 적은 읽기라도, 뒤 검사가 그 값을 비교 기준(expected_from)으로 쓰면 기준값 기록으로 바꾼다. 판정에는 뒤 검사만 쓴다.
+    for (const c of s.checks) if (c.source.kind === 'observed' && c.after !== 'start' && c.op !== 'record' && c.expected !== undefined && s.checks.some(x => x.expected_from === c.id)) {
+      notes.push(`${c.id}: 행동 뒤 관찰값은 기대가 될 수 없어, 뒤 검사의 비교 기준으로만 읽도록 op record로 바꿨습니다(기대 ${JSON.stringify(c.expected)}는 쓰지 않음).`);
+      Object.assign(c, { op: 'record', expected: '' });
+    }
+    if (s.variantOf || !startErrors.some(e => e.startsWith(`${s.id}.`))) continue;
+    const first = s.steps[0]?.target ? pinned.get(s.steps[0].target) : undefined;
+    if (!first) continue;
+    const at = s.checks.filter(c => c.after === 'start');
+    if (at.some(c => c.read === 'url') || at.some(c => c.target && page(pinned.get(c.target)?.url ?? '') !== page(first.url))) continue;
+    notes.push(`${s.id}: 첫 행동의 대상을 고정한 ${first.url}에서 시작하도록 start.url을 바꿨습니다(${s.start.url}에서 그 페이지로 가는 단계가 필요하면 steps에 넣어 다시 보내세요).`);
+    s.start = { ...s.start, url: first.url };
+  }
+  return notes;
 }

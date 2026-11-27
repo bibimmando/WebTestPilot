@@ -2,9 +2,10 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runPlan } from '../src/run.ts';
+import { retryFailedStart, runPlan } from '../src/run.ts';
 import { specFor, sequence } from '../src/generate.ts';
 import { reconcile, type Entry } from '../src/reconcile.ts';
 import { cloneScenarios, validate, type Plan } from '../src/plan.ts';
@@ -13,10 +14,14 @@ import { preclassify, systemVerdict, groupSignals } from '../src/triage.ts';
 let server: Server | undefined;
 let origin = '';
 const writes: string[] = [];
+// 서버에 남는 상태(안 읽은 메시지 수). 앞 시나리오가 읽어 0이 된 상황과 초기화를 흉내 낸다.
+let unread = 1;
 before(async () => {
   server = createServer(async (req, res) => {
     if (req.method !== 'GET') { writes.push(`${req.method} ${req.url}`); return res.end('ok'); }
     if (req.url === '/api/denied') { res.statusCode = 403; return res.end(); }
+    if (req.url === '/unread') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(`<main><p>안 읽음 ${unread}</p></main>`); }
+    if (req.url === '/whoami') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(`<main><p>${/session=1/.test(req.headers.cookie ?? '') ? '로그인됨' : '로그인 안 됨'}</p></main>`); }
     if (req.url === '/api/slow') { setTimeout(() => { res.statusCode = 500; res.end(); }, 600); return; }
     try {
       res.setHeader('content-type', 'text/html; charset=utf-8');
@@ -315,6 +320,10 @@ test('C4: 같은 템플릿 다른 페이지에서 계획을 실행하고, 대상
   assert.deepEqual([p.scenarios[3].checks[0].op, p.scenarios[3].checks[0].precondition], ['record', undefined], '대표 페이지에서 본 값은 기록만 한다');
   assert.deepEqual(p.variants!.find(x => x.from === 'S5'), { from: 'S5', url: b, dropped: ['S5.C1: 페이지마다 다를 수 있는 화면 제약 고정값'], skipped: '규칙 근거 검사가 남지 않음' },
     '복제하지 않은 사유와 뺀 검사를 남긴다');
+  // 대표 페이지의 주 제목을 알면, 그 이름으로 고정한 대상(T2 "상품 A")을 쓰는 시나리오는 복제하지 않는다. 역할만으로 고정한 S1은 그대로 복제한다.
+  const titled = cloneScenarios(base, { S1: [b], S2: [b] }, u => u === a ? '상품 A' : undefined);
+  assert.deepEqual(titled.scenarios.filter(s => s.variantOf).map(s => s.variantOf), ['S1']);
+  assert.match(titled.variants!.find(x => x.from === 'S2')!.skipped!, /주 제목\("상품 A"\).*T2/);
   const r = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: runDir('c4'), timeoutMs: 1500 });
   const s6 = r.scenarios.find(s => s.id === 'S6')!;
   assert.deepEqual(s6.checks.map(c => c.status), ['passed', 'passed'], JSON.stringify(s6));
@@ -489,7 +498,7 @@ test('실행: 처음부터 닫혀 있는 메뉴는 라벨이 있고 같은 역�
   const r = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: runDir('closedmenu'), timeoutMs: 4000 });
   const [closed, late] = r.scenarios.map(s => s.checks.find(c => c.id.endsWith('.C1'))!);
   assert.deepEqual([closed.status, closed.actual], ['passed', 'false'], JSON.stringify(closed));
-  assert.match(closed.reason ?? '', /라벨은 있고/);
+  assert.match(closed.reason ?? '', /같은 모양 요소가 페이지에 하나도 없음/);
   assert.notEqual(late.status, 'passed', `늦게 나타난 메뉴를 닫힘으로 통과시키면 안 된다: ${JSON.stringify(late)}`);
 });
 
@@ -552,4 +561,46 @@ test('실행 폴더를 상대 경로로 줘도 실행한다', async () => {
     const r = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: rel, timeoutMs: 1500 });
     assert.equal(r.scenarios[0].start, 'ok', JSON.stringify(r.scenarios[0]));
   } finally { process.chdir(cwd); }
+});
+
+test('시작 조건 실패 다시 실행: 초기화 뒤 시작 조건이 맞으면 그 결과로 바꾸고 증거 경로를 다시 돌린 폴더로 옮긴다', async () => {
+  const p: Plan = { version: 1, observations: [], features: [{ id: 'F1', name: '안 읽음', page: `${origin}/unread` }], questions: [], requirements: [], unplanned: [],
+    targets: { T1: { target: { text: '안 읽음 \\d+' }, group: false, url: `${origin}/unread` } },
+    scenarios: [{ id: 'S1', title: '안 읽음', covers: ['F1'], start: { url: `${origin}/unread` }, steps: [],
+      checks: [{ id: 'S1.C1', after: 'start', target: 'T1', read: 'text', op: 'equals', expected: '안 읽음 1', source: { kind: 'observed' }, precondition: true },
+        { id: 'S1.C2', after: 'start', target: 'T1', read: 'visible', op: 'equals', expected: 'true', source: { kind: 'inferred', rule: 'no-error-page', quote: '페이지가 오류 없이 열린다' } }] }] } as unknown as Plan;
+  unread = 0;
+  const dir = runDir('retry');
+  const policy = { origins: [origin], allowWrites: true };
+  const run = await runPlan({ plan: p, policy, runDir: dir, timeoutMs: 1500 });
+  assert.equal(run.scenarios[0].precondition, 'failed');
+  let resets = 0;
+  const r = await retryFailedStart(run, { plan: p, policy, runDir: `${dir}-retry`, reset: async () => { resets++; unread = 1; return { ok: true }; } });
+  assert.deepEqual(r, { retried: ['S1'], recovered: ['S1'] });
+  assert.equal(resets, 1);
+  assert.equal(run.scenarios[0].precondition, 'met');
+  assert.match(run.scenarios[0].retriedFrom!, /-retry$/);
+  assert.ok(run.scenarios[0].startEvidence!.every(e => e.startsWith('../')), JSON.stringify(run.scenarios[0].startEvidence));
+  assert.ok(existsSync(join(dir, run.scenarios[0].startEvidence![0])));
+  // 초기화해도 시작 조건이 맞지 않으면 첫 결과를 그대로 둔다.
+  unread = 0;
+  const dir2 = runDir('retry-fail');
+  const run2 = await runPlan({ plan: p, policy, runDir: dir2, timeoutMs: 1500 });
+  const r2 = await retryFailedStart(run2, { plan: p, policy, runDir: `${dir2}-retry`, reset: async () => ({ ok: true }) });
+  assert.deepEqual(r2, { retried: ['S1'], recovered: [] });
+  assert.equal(run2.scenarios[0].precondition, 'failed');
+});
+
+test('로그인 없이 실행: auth anon 시나리오는 실행 설정의 로그인 상태를 쓰지 않고, 나머지는 로그인 상태로 실행한다', async () => {
+  const url = `${origin}/whoami`;
+  const sc = (id: string, expected: string, auth?: 'anon') => ({ id, title: id, covers: ['F1'], start: { url }, steps: [], ...(auth ? { auth } : {}),
+    checks: [{ id: `${id}.C1`, after: 'start', target: 'T1', read: 'text', op: 'equals', expected, source: { kind: 'observed' } },
+      { id: `${id}.C2`, after: 'start', target: 'T1', read: 'visible', op: 'equals', expected: 'true', source: { kind: 'inferred', rule: 'no-error-page', quote: '페이지가 오류 없이 열린다' } }] });
+  const p = { version: 1, observations: [], features: [{ id: 'F1', name: '상태', page: url }], questions: [], requirements: [], unplanned: [],
+    targets: { T1: { target: { text: '로그인' }, group: false, url } },
+    scenarios: [sc('S1', '로그인됨'), sc('S2', '로그인 안 됨', 'anon')] } as unknown as Plan;
+  const host = new URL(origin).hostname;
+  const r = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: runDir('anon'), timeoutMs: 1500,
+    storageState: { cookies: [{ name: 'session', value: '1', domain: host, path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }], origins: [] } as any });
+  assert.deepEqual(r.scenarios.map(s => s.checks[0].status), ['passed', 'passed'], JSON.stringify(r.scenarios.map(s => s.checks[0])));
 });

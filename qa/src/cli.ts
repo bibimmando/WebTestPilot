@@ -3,21 +3,23 @@
 //
 //   node src/cli.ts --url <시작 URL> [--requirements <요구사항.json>] [--app <앱 설정.json>] [--budget 10] [--name maison]
 import { siteStructure } from './structure.ts';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Anthropic from '@anthropic-ai/sdk';
 import { chromium } from 'playwright';
 import { explore } from './explore.ts';
-import { runPlan } from './run.ts';
+import { retryFailedStart, runPlan } from './run.ts';
 import { judge } from './triage.ts';
 import { writeReport } from './report.ts';
 import { writeHeadlines } from './headline.ts';
-import { login, readAppConfig, type StorageState } from './login.ts';
+import { login, loginReturn, readAppConfig, type StorageState } from './login.ts';
 import { resetApp, type ResetResult } from './reset.ts';
 import { Budget, type Send } from './agent.ts';
+import { openaiSend } from './openai.ts';
 import type { Requirement } from './plan.ts';
+import { emit } from './live.ts';
 
 const QA = fileURLToPath(new URL('..', import.meta.url));
 const { values: a } = parseArgs({ options: {
@@ -26,10 +28,12 @@ const { values: a } = parseArgs({ options: {
   name: { type: 'string', default: 'live' }, origins: { type: 'string' },
   // 앱 설정: 로그인 절차(비밀값은 환경 변수 이름만)와 요청하지 않을 주소
   app: { type: 'string' },
-  'plan-model': { type: 'string', default: 'claude-opus-5-5' }, 'triage-model': { type: 'string', default: 'claude-sonnet-5-5' },
+  // 모델 제공자: anthropic(기본, Opus·Sonnet) 또는 openai(GPT-6.2 Astra·Sol, OPENAI_API_KEY). 모델을 따로 주면 그 모델을 쓴다
+  provider: { type: 'string', default: 'anthropic' },
+  'plan-model': { type: 'string' }, 'triage-model': { type: 'string' },
   'max-turns': { type: 'string', default: '40' }, 'allow-writes': { type: 'boolean', default: false },
-  // 일찍 통과한 계획에 한 번 더 볼 것을 묻기(explore.ts reviewEarly). A/B로 확인하기 전까지 기본 끔
-  'review-early': { type: 'boolean', default: false },
+  // 마지막 제출 전 한 번 더 보기(explore.ts reviewEarly): 일찍 끝냄, 적어 둔 다음 할 일, 깊이 검사 없는 기능. 끄려면 --no-review-early
+  'review-early': { type: 'boolean', default: true },
   // 탐색·계획 effort(low·medium·high). 생략하면 medium
   'plan-effort': { type: 'string' },
   // 여러 페이지 종류가 있는 사이트: 사이트 지도 방문 한도, 탐색할 페이지 종류 수, 종류마다 대화 턴 수
@@ -42,26 +46,39 @@ const { values: a } = parseArgs({ options: {
   sessions: { type: 'string', default: 'template' },
   // 사이트 구조 AI 검토(--triage-model로): 애매한 페이지 종류 묶기·중심 노드를 AI가 한 번 판정. A/B 확인 전까지 기본 끔
   'ai-structure': { type: 'boolean', default: false },
-} });
+  // 페이지 종류마다 같은 턴 상한(--turns-per-template). 기본은 화면 규모로 나눈다(단순 10, 보통 기본값, 복잡 1.2배(기본 30)). 비교 실행용
+  'fixed-turns': { type: 'boolean', default: false },
+  // 저장된 결과 폴더의 계획으로 실행·판정·보고서만 다시 한다(탐색·계획 모델 호출 없음). 실행 단계가 하네스 문제로 깨졌을 때 쓴다
+  resume: { type: 'string' },
+}, allowNegative: true });
 if (!['template', 'cluster'].includes(a.sessions!)) { console.error(`--sessions는 template·cluster 중 하나: ${a.sessions}`); process.exit(2); }
 if (a['plan-effort'] !== undefined && !['low', 'medium', 'high'].includes(a['plan-effort'])) {
   console.error(`--plan-effort는 low·medium·high 중 하나: ${a['plan-effort']}`);
   process.exit(2);
 }
+const resumed = a.resume ? resolve(a.resume) : undefined;
+const prior = resumed ? JSON.parse(readFileSync(join(resumed, 'summary.json'), 'utf8')) : undefined;
+if (prior) a.url ??= prior.startUrl;
 if (!a.url || !(Number(a.budget) > 0)) {
   console.error('사용법: node src/cli.ts --url <시작 URL> [--requirements <요구사항.json>] [--budget <USD, 기본 10>] [--name 이름]');
   process.exit(2);
 }
 
+if (!['anthropic', 'openai'].includes(a.provider!)) { console.error(`--provider는 anthropic·openai 중 하나: ${a.provider}`); process.exit(2); }
+const openai = a.provider === 'openai';
+// 같은 역할의 모델로 바꾼다: 탐색·계획(Opus ↔ GPT-6.2 Astra), 분류·재현·제목(Sonnet ↔ GPT-6.2 Sol).
+a['plan-model'] ??= openai ? 'gpt-6.2-astra' : 'claude-opus-5-5';
+a['triage-model'] ??= openai ? 'gpt-6.2-sol' : 'claude-sonnet-5-5';
 // 키는 환경변수가 우선이고, 없으면 저장소 루트 .env에서 읽는다. 값은 출력하지 않는다.
-const apiKey = process.env.ANTHROPIC_API_KEY ?? readDotEnv(join(QA, '..', '.env')).ANTHROPIC_API_KEY;
-if (!apiKey) throw new Error('ANTHROPIC_API_KEY가 없다 (환경변수 또는 루트 .env)');
-const client = new Anthropic({ apiKey });
-const calls: { at: string; model: string; ms: number; usage?: Anthropic.Usage; error?: string }[] = [];
+const keyName = openai ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+const apiKey = process.env[keyName] ?? readDotEnv(join(QA, '..', '.env'))[keyName];
+if (!apiKey) throw new Error(`${keyName}가 없다 (환경변수 또는 루트 .env)`);
+const create: Send = openai ? openaiSend(apiKey) : (client => req => client.messages.create(req))(new Anthropic({ apiKey }));
+const calls: { at: string; model: string; ms: number; usage?: Anthropic.Usage; error?: string }[] = resumed ? JSON.parse(readFileSync(join(resumed, 'calls.json'), 'utf8')) : [];
 const send: Send = async req => {
   const started = Date.now();
   try {
-    const res = await client.messages.create(req);
+    const res = await create(req);
     calls.push({ at: new Date().toISOString(), model: req.model, ms: Date.now() - started, usage: res.usage });
     return res;
   } catch (e) {
@@ -78,10 +95,17 @@ const requirements: Requirement[] = a.requirements ? JSON.parse(readFileSync(a.r
 const app = a.app ? readAppConfig(a.app) : {};
 const policy = { origins: a.origins ? a.origins.split(',') : [new URL(a.url).origin], allowWrites: a['allow-writes'], ...(app.deny ? { deny: app.deny } : {}) };
 const budget = new Budget(Number(a.budget));
+// 다시 실행은 앞 실행의 비용을 이어 센다(보고서의 비용이 전체 비용이 되게). 한도도 앞 실행과 합친 금액이다.
+if (prior) budget.spent = Number(prior.spentUsd) || 0;
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const out = join(QA, 'runs', `${a.name}-${stamp}`);
-if (existsSync(out)) throw new Error(`이미 있음: ${out}`);
-mkdirSync(out, { recursive: true });
+const out = resumed ?? join(QA, 'runs', `${a.name}-${stamp}`);
+if (resumed) {
+  // 앞 실행의 실행·재현 결과는 지우지 않고 옆으로 옮겨 둔다(최초 실패 보존).
+  for (const d of ['run', 'run-retry', 'repro']) if (existsSync(join(out, d))) renameSync(join(out, d), join(out, `${d}-before-resume-${stamp}`));
+} else {
+  if (existsSync(out)) throw new Error(`이미 있음: ${out}`);
+  mkdirSync(out, { recursive: true });
+}
 const save = (name: string, data: unknown) => writeFileSync(join(out, name), JSON.stringify(data, null, 2));
 const t0 = Date.now();
 const timing: Record<string, number> = {};
@@ -95,7 +119,8 @@ const hideEnv = app.login ? [app.login.env.username, app.login.env.password] : [
 let loginStatus: { status: 'none' | 'ok' | 'failed'; reason?: string } = { status: 'none' };
 // 등록된 초기화: 쓰기 허용 실행에서만 실행 전에 한 번, 재현 전에 한 번. 결과는 보고서 범위에 남긴다.
 // 초기화가 서버 세션을 지울 수 있어, 로그인하는 앱이면 초기화 뒤 다시 로그인한 상태로 실행·재현한다.
-const resetLog: { at: 'run' | 'repro'; ok: boolean; reason?: string }[] = [];
+const resetLog: { at: 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] = [];
+let resetPhase: 'run' | 'retry' | 'repro' = 'run';
 const reset = app.reset && policy.allowWrites ? async (): Promise<ResetResult> => {
   let r: ResetResult = await resetApp(policy, app.reset!, storageState);
   if (r.ok && app.login) {
@@ -103,7 +128,7 @@ const reset = app.reset && policy.allowWrites ? async (): Promise<ResetResult> =
     r = again.ok ? { ok: true, storageState: again.state } : { ok: false, reason: `초기화 뒤 다시 로그인 실패: ${again.reason}` };
     if (again.ok) storageState = again.state;
   }
-  resetLog.push({ at: resetLog.length ? 'repro' : 'run', ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) });
+  resetLog.push({ at: resetPhase, ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) });
   return r;
 } : undefined;
 if (app.login) {
@@ -112,8 +137,9 @@ if (app.login) {
   console.log(`로그인: ${r.ok ? '성공' : `실패 — ${r.reason}`}`);
 }
 try {
-  const e = await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']),
-    maxPages: Number(a['max-pages']), maxTemplates: Number(a['max-templates']), turnsPerTemplate: Number(a['turns-per-template']), pagesPerTemplate: Number(a['pages-per-template']), concurrency: Number(a.concurrency), sessions: a.sessions as 'template' | 'cluster', ...(a['ai-structure'] ? { structureModel: a['triage-model'] } : {}),
+  emit({ type: 'phase', phase: 'sitemap', out });
+  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']),
+    maxPages: Number(a['max-pages']), maxTemplates: Number(a['max-templates']), turnsPerTemplate: Number(a['turns-per-template']), pagesPerTemplate: Number(a['pages-per-template']), concurrency: Number(a.concurrency), sessions: a.sessions as 'template' | 'cluster', fixedTurns: a['fixed-turns'], ...(a['ai-structure'] ? { structureModel: a['triage-model'] } : {}),
     // 분류·재현·제목 몫. 30%를 남겼더니 실제 분류는 $0.09~0.35만 써(Maison·Adminator·Agora 11/14, 예산 $6) 약 $1.5가 매번 남고 탐색은 7~8종에서 멈췄다.
     // 15%(최소 $0.5)로 줄인다. 분류가 모자라면 남은 항목은 판정 못 함으로 남는다(오류가 아니다).
     keepUsd: Math.max(0.5, budget.limitUsd * 0.15), deadline: t0 + Number(a['explore-minutes']) * 60_000, storageState });
@@ -125,22 +151,42 @@ try {
     templates: e.sitemap?.templates.map(t => ({ key: t.key, pages: t.pages.length })), unvisited: e.sitemap?.unvisited.length } };
   if (!e.plan) throw new Error(`계획 없음: ${e.stop} ${e.detail ?? ''}`);
   save('plan.json', e.plan);
+  emit({ type: 'phase', phase: 'plan', scenarios: e.plan.scenarios.map(s => `${s.id} ${s.title}`), spentUsd: budget.spent });
 
   // 실행 전 초기화가 실패하면 시작 상태를 모른다. 실행은 하되 보고서 범위에 남기고, 재현은 판단하지 않는다(reset_failed).
   const startReset = reset ? await reset() : undefined;
   if (startReset) console.log(`초기화: ${startReset.ok ? '확인됨' : `실패 — ${startReset.reason}`}`);
+  // 이동 점검: 로그인해야 열리는 페이지가 로그인 뒤 원래 자리로 돌아오는지(모델 없음). 로그인한 실행에서만, 로그인 화면은 빼고 본다.
+  // 쓰기 허용 탐색이 계정 상태(비밀번호·세션)를 바꿨을 수 있어 초기화 뒤에 본다. 결과는 explore.json의 화면 점검에 더해 다시 저장한다.
+  if (app.login && storageState && e.sitemap) {
+    const map = e.sitemap, wall = new URL(app.login.url).pathname, errors: string[] = [];
+    const pages = map.templates.filter(t => !t.anon).map(t => map.visited.find(v => t.pages.includes(v)) ?? t.pages[0]).filter(u => new URL(u).pathname !== wall);
+    const back = await loginReturn(browser, policy, app.login, pages, undefined, undefined, undefined, errors);
+    if (back.length) map.audit = [...map.audit ?? [], ...back];
+    if (errors.length) map.auditErrors = [...map.auditErrors ?? [], ...errors];
+    if (back.length || errors.length) save('explore.json', { stop: e.stop, detail: e.detail, blocked: e.blocked, violations: e.violations, sitemap: map, conversations: e.conversations,
+      complete: e.complete, exploredUrls: e.exploredUrls, turns: e.turns });
+  }
+  emit({ type: 'phase', phase: 'run', scenarios: e.plan.scenarios.length });
   const run = await runPlan({ plan: e.plan, policy, runDir: join(out, 'run'), workers: Number(a.workers), storageState, hideEnv });
+  // 시작 조건이 실패한 시나리오는 초기화 뒤 한 번 다시 돌린다(앞 시나리오가 바꾼 서버 상태). 초기화가 등록된 쓰기 허용 실행에서만.
+  resetPhase = 'retry';
+  const retry = reset && startReset?.ok ? await retryFailedStart(run, { plan: e.plan, policy, runDir: join(out, 'run-retry'), reset, storageState, hideEnv, workers: Number(a.workers) }) : undefined;
+  if (retry?.retried.length) console.log(`시작 조건 실패 다시 실행: ${retry.retried.length}개 중 ${retry.recovered.length}개 회복${retry.reason ? ` (${retry.reason})` : ''}`);
   timing.run = Date.now() - t0 - timing.explore;
+  resetPhase = 'repro';
+  emit({ type: 'phase', phase: 'judge' });
   const j = await judge({ plan: e.plan, run, send, model: a['triage-model']!, budget, reproduceDir: join(out, 'repro'), concurrency: Number(a.concurrency), storageState, hideEnv, reset, startReset });
   timing.judge = Date.now() - t0 - timing.explore - timing.run;
-  summary = { ...summary, run: { exitCode: run.exitCode, problems: run.problems,
-    scenarios: run.scenarios.map(s => ({ id: s.id, valid: s.valid, start: s.start, ready: s.ready, precondition: s.precondition, steps: s.steps.map(x => x.status), checks: s.checks.map(c => c.status) })) },
+  emit({ type: 'phase', phase: 'verdicts', levels: j.verdicts.reduce<Record<string, number>>((n, v) => (v.system && (n[v.system.level] = (n[v.system.level] ?? 0) + 1), n), {}) });
+  summary = { ...summary, run: { exitCode: run.exitCode, problems: run.problems, ...(retry?.retried.length ? { retry } : {}),
+    scenarios: run.scenarios.map(s => ({ id: s.id, valid: s.valid, start: s.start, ready: s.ready, precondition: s.precondition, ...(s.retriedFrom ? { retriedFrom: s.retriedFrom } : {}), steps: s.steps.map(x => x.status), checks: s.checks.map(c => c.status) })) },
     verdicts: j.verdicts.map(v => ({ id: v.id, observed: v.observed, class: v.class, reproduction: v.reproduction, system: v.system })), requirements: j.requirements,
     system: j.system, features: j.features, questions: j.pendingQuestions, observations: e.plan.observations };
 } finally {
   const persist = () => {
     save('calls.json', calls);
-    save('summary.json', { startUrl: a.url, login: loginStatus, reset: { registered: !!app.reset, used: !!reset, calls: resetLog }, ...summary, timingMs: { ...timing, total: Date.now() - t0 }, spentUsd: budget.spent, budgetUsd: budget.limitUsd,
+    save('summary.json', { startUrl: a.url, login: loginStatus, reset: { registered: !!app.reset, used: !!reset, calls: resetLog }, ...summary, timingMs: { ...timing, total: Date.now() - t0 }, ...(prior ? { resumedFrom: { timingMs: prior.timingMs, spentUsd: prior.spentUsd } } : {}), spentUsd: budget.spent, budgetUsd: budget.limitUsd,
       models: { plan: a['plan-model'], triage: a['triage-model'] }, calls: calls.length });
   };
   persist();
@@ -152,10 +198,12 @@ try {
     persist();
     try {
       const r = await writeReport(out, browser);
+      emit({ type: 'report', html: join(out, 'report.html'), ...(r.pdf ? { pdf: r.pdf } : { error: r.pdfError }) });
       console.log(`보고서: report.json · report.html${r.pdf ? ' · report.pdf' : ` (PDF 실패: ${r.pdfError})`}`);
     } catch (e) { console.error(`보고서를 만들지 못함: ${(e as Error).message}`); }
   }
   await browser.close();
+  emit({ type: 'done', out, spentUsd: budget.spent, seconds: Math.round((Date.now() - t0) / 1000) });
   console.log(`결과: ${out}`);
   console.log(`비용(토큰 기준 추정): $${budget.spent.toFixed(4)} / 한도 $${budget.limitUsd}  호출 ${calls.length}회  ${((Date.now() - t0) / 1000).toFixed(0)}초`);
 }

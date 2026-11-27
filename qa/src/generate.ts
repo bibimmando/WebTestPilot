@@ -16,6 +16,8 @@ export function specFor(s: Scenario, fixtureImport: string): string {
   const body = sequence(s).map(x => `  await ${x.call}(page, ${JSON.stringify(x.id)});`).join('\n');
   return [
     `import { test, start, act, check, finish } from ${JSON.stringify(fixtureImport)};`,
+    // 로그인하지 않았을 때만 열리는 페이지의 시나리오는 실행 설정의 로그인 상태를 비운다.
+    ...(s.auth === 'anon' ? ['test.use({ storageState: { cookies: [], origins: [] } });'] : []),
     '',
     `test(${JSON.stringify(`${s.id} ${s.title}`)}, async ({ page }) => {`,
     body,

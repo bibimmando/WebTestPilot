@@ -19,7 +19,9 @@ import type { Op } from './plan.ts';
 /** read: 형태와 별도로 요구하는 읽기(relation이면서 목록을 비교하는 규칙). 안내(ruleForm)와 검사(checkSource)가 같은 필드를 쓴다 */
 export type Rule = { id: string; group: 1 | 2 | 3; rule: string; applies: string; exceptions?: string; form: 'relation' | 'bound' | 'items' | 'any' | 'visual' | 'hidden'; offset?: true; deterministic?: true;
   read?: 'items';
-  ops?: Op[] };
+  ops?: Op[];
+  /** 결과가 목록이 아니라 칸 하나(계정 화면의 이메일 등)에 나올 때 read text|value로 쓸 연산. 그 칸은 자기 글자가 아닌 라벨·영역으로 고정해야 한다(식별과 기대값 분리). */
+  single?: Op[] };
 
 export const RULES: Rule[] = [
   { id: 'link-target', group: 1, rule: '링크·카드에 적힌 대상과 눌렀을 때 열린 대상이 같다',
@@ -52,7 +54,11 @@ export const RULES: Rule[] = [
     exceptions: '서버에서만 검사하는 앱', form: 'any', ops: ['contains', 'not_equals', 'equals'] },
   { id: 'effect-shown-elsewhere', group: 2, rule: '앱이 행동의 결과를 알렸으면(완료 안내·개수 증가) 그 결과를 모아 보여 주는 다른 화면에도 반영돼 있다',
     applies: '추가·등록·저장 같은 행동 뒤 결과를 모아 보여 주는 화면 (입력값은 기존 항목과 겹치지 않는 고유한 값으로 넣고, 행동 전에 그 값을 읽어 두고, 결과 화면의 항목들(group)을 items로 읽어 expected_from으로 any_equal·any_contain 비교)',
-    exceptions: '검토·승인 뒤에 보이도록 설계된 경우', form: 'relation', read: 'items', ops: ['any_equal', 'any_contain'] },
+    exceptions: '검토·승인 뒤에 보이도록 설계된 경우', form: 'relation', read: 'items', ops: ['any_equal', 'any_contain'], single: ['equals', 'contains'] },
+  // 같은 값이 두 곳에 다르게 나오는 결함(요약과 설명의 비율, 목록과 상세의 이름·주소)이 쓸 규칙이 없어 관찰로만 남았다(집터·Maison 11/16 관찰의 버그 후보 중 다수).
+  { id: 'values-agree', group: 2, rule: '같은 대상의 같은 값을 화면 두 곳(요약과 설명, 목록과 상세, 제목과 본문, 표와 문구)에 보여 주면 서로 같다',
+    applies: '같은 대상(항목·사용자·계산 결과)의 같은 값(이름·가격·비율·주소·개수)이 두 곳에 나올 때. 한 곳을 read text로 읽고 다른 곳을 expected_from으로 equals(같은 표기)·same_number(숫자만 비교)로 비교한다. 서로 다른 요소여야 하며, 단위가 다르면(㎡·평 등) 비교하지 않는다',
+    exceptions: '반올림·축약 표기가 다른 경우, 기준 시점·범위가 다르다고 화면에 적혀 있는 경우', form: 'relation', ops: ['equals', 'same_number'] },
   { id: 'state-persists', group: 2, rule: '새로고침하거나 뒤로 갔다 와도 사용자가 바꾼 상태가 유지된다', applies: '앱이 반영한 상태(저장한 설정, 추가한 항목, 고른 필터·탭). 저장하지 않은 입력칸은 제외',
     exceptions: '의도적으로 세션 단위로 두는 상태', form: 'relation', ops: ['equals', 'same_number'] },
   // 계산 점검(③ auditPage: 이름 없음·가림·가로 넘침)으로 잡히지 않는 화면 판단. 범용 표현 언어 대신 조건 문장과 시각 판정을 쓴다(설계 6.2).
@@ -78,6 +84,7 @@ export const ruleForm = (r: Rule): string => [
   r.offset ? 'offset 필수(누른 횟수만큼 +n/-n)' : '',
   r.form === 'bound' ? 'op less 또는 greater' : '',
   r.form === 'items' || r.read === 'items' ? 'read items' : '',
+  r.single ? `결과가 목록이 아니라 칸 하나에 나오면 그 칸을 라벨·영역(anchor)으로 고정해 read text|value, op ${r.single.join('|')}도 가능` : '',
   r.form === 'visual' ? 'read visual' : '',
   r.form === 'hidden' ? '행동 뒤 read visible, expected "false"(앞선 시점에 같은 대상이 열려 있었다는 visible 검사 필요: expected "true" 또는 not_equals + expected_from)' : '',
   r.ops && r.form !== 'bound' ? `op ${r.ops.join('|')}` : '',

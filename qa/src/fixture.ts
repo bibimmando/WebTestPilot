@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test as base, expect, type ElementHandle, type Page, type Locator } from '@playwright/test';
 import { absentEverywhere, auditPage, BROKEN, areaOf, ariaText, pressKey, whyNot, ariaTextV1, deniedLink, goneFromArea, guardContext, settle, shapeChanged, toLocator, VIEWPORTS, MOBILE, type AriaNode, type AuditFinding, type Policy, type Signal } from './browser.ts';
 import { compareValues, expectedFrom, sortKeys, type Plan, type Check } from './plan.ts';
+import { emit, watch } from './live.ts';
 
 const dir = process.env.QA_RUN_DIR;
 if (!dir) throw new Error('QA_RUN_DIR가 없다. spec은 run.ts로 실행한다.');
@@ -94,7 +95,10 @@ export const test = base.extend<{ guard: void }>({
     const newTabs: { after: string; url: string; page: import('@playwright/test').Page }[] = [];
     // 시나리오 시작 때의 첫 탭은 테스트 러너가 연다. 그 뒤에 열린 탭만 센다.
     let opened = 0;
-    context.on('page', p => { if (opened++ > 0) newTabs.push({ after: phase, url: p.url() || '(주소 없음)', page: p }); });
+    // GUI 실시간 화면(QA_LIVE=1일 때만): 시나리오의 첫 탭을 보낸다. 페이지 DOM은 건드리지 않는다(live.ts).
+    const sid = info.title.split(' ')[0];
+    context.on('page', p => { if (opened++ > 0) newTabs.push({ after: phase, url: p.url() || '(주소 없음)', page: p }); else void watch(p as never, sid); });
+    emit({ type: 'scenario', id: sid, title: info.title, state: 'start' });
     const favicon = (url: string) => new URL(url).pathname === '/favicon.ico';
     context.on('console', m => {
       // "Failed to load resource"는 브라우저가 실패한 요청을 다시 알리는 문구라 요청 신호와 겹친다.
@@ -124,6 +128,7 @@ export const test = base.extend<{ guard: void }>({
     // 마지막 행동이 연 새 탭은 시나리오가 끝난 뒤에 알려질 수 있다(부하가 클 때). 잠깐 더 기다린다.
     // shortcut: 300ms 안에 열리지 않은 탭은 놓친다. 실측에서 보이면 행동마다 popup 이벤트를 기다린다.
     if (phase !== 'start') await context.waitForEvent('page', { timeout: 300 }).catch(() => {});
+    emit({ type: 'scenario', id: sid, state: 'end', ok: info.errors.length === 0 });
     log({ kind: 'policy', scenario: info.title.split(' ')[0], blocked: g.blocked, violations: g.violations, signals, ...(signalsDropped ? { signalsDropped } : {}),
       ...(stepAudits.length ? { audits: stepAudits } : {}),
       ...(denied.length ? { denied } : {}), ...(writeBlocked.length ? { writeBlocked } : {}), ...(writes.length ? { writes } : {}), ...(newTabs.length ? { newTabs: newTabs.map(t => ({ after: t.after, url: (!t.page.isClosed() && t.page.url()) || t.url })) } : {}) });
@@ -260,7 +265,7 @@ export async function check(page: Page, checkId: string): Promise<void> {
         if (loc && !changed && (await loc.count()) === 1) await remember(page, c.target!);
         r = changed
           ? c.read === 'visible' && await goneFromArea(page, t!, areaFor(page, c.target!)) ? { status: compareValues(c.op, 'false', expected) ? 'passed' : 'mismatch', actual: 'false', count: 0, reason: '처음 찾았을 때의 라벨 영역에 같은 모양 요소가 하나도 없음(사라짐)' }
-            : c.read === 'visible' && await absentEverywhere(page, t!) ? { status: compareValues(c.op, 'false', expected) ? 'passed' : 'mismatch', actual: 'false', count: 0, reason: '라벨은 있고 같은 모양 요소가 페이지에 하나도 없음' }
+            : c.read === 'visible' && await absentEverywhere(page, t!, c.after !== 'start') ? { status: compareValues(c.op, 'false', expected) ? 'passed' : 'mismatch', actual: 'false', count: 0, reason: '같은 모양 요소가 페이지에 하나도 없음(라벨만 있거나 행동 뒤 라벨째 사라짐)' }
             : { status: 'unresolved', reason: '순서로 고정한 영역의 요소 수가 바뀜' }
           : await read(page, loc, c, expected);
         first ??= r;

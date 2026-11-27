@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright';
 import type { Plan, Check } from './plan.ts';
 import { REPRO_REASON_TEXT, type Judgment, type Verdict, type SystemLevel } from './triage.ts';
@@ -70,24 +71,45 @@ export function bugTypeOf(c: Check | undefined, steps: Plan['scenarios'][number]
   if (c.read === 'url') return { type: 'routing', basis: '이동 뒤 주소 확인' };
   return { type: 'function', basis: '그 밖의 동작 확인' };
 }
-/** 화면 점검 결함의 유형: 깨진 링크는 라우팅, 나머지는 UI */
-const auditBugType = (a: AuditFinding): { type: BugType; basis: string } => a.kind === 'broken-link' ? { type: 'routing', basis: '깨진 링크(화면 점검)' } : { type: 'ui', basis: `화면 점검 ${a.kind}` };
+/** 이동 결함인 화면 점검 종류(깨진 링크, 다른 곳으로 가는 링크) */
+const isRoute = (k: AuditFinding['kind']) => k === 'broken-link' || k === 'misdirected-link' || k === 'login-return' || k === 'back-state';
+/** 화면 점검 결함의 유형: 이동 결함은 라우팅, 나머지는 UI */
+const auditBugType = (a: AuditFinding): { type: BugType; basis: string } => isRoute(a.kind) ? { type: 'routing', basis: `${AUDIT_TEXT[a.kind]}(화면 점검)` } : a.kind === 'invalid-input-sent' ? { type: 'input', basis: `${AUDIT_TEXT[a.kind]}(입력 점검)` } : { type: 'ui', basis: `화면 점검 ${a.kind}` };
+const TAG_TEXT: Record<string, string> = { a: '링크', button: '버튼', div: '묶음', span: '글자', img: '이미지', input: '입력칸', textarea: '입력칸', select: '선택 상자', label: '라벨',
+  p: '문단', li: '목록 항목', ul: '목록', ol: '목록', nav: '메뉴', header: '머리말', footer: '꼬리말', section: '구역', form: '입력 양식', svg: '아이콘', table: '표', td: '표 칸', th: '표 칸' };
+/** 받침이 있으면 앞 조사, 없으면(또는 한글이 아니면) 뒤 조사 */
+const josa = (ch: string, withFinal: string, without: string) => { const c = ch.charCodeAt(0) - 0xac00; return c >= 0 && c <= 11171 && c % 28 ? withFinal : without; };
+/**
+ * 화면 점검 기록의 요소 표기(`a "Shop"`, `div[role=dialog] ""` — 태그 이름과 글자)를 읽는 말로(`"Shop" 링크`). 조사는 받침에 맞춘다.
+ * 태그·역할 이름만 일반 규칙으로 바꾸고 사이트별 표현은 넣지 않는다. 기록 원문은 report.json과 부록 B에 그대로 있다.
+ */
+export function readableAudit(s: string): string {
+  const name = (tag: string, role?: string) => (role && ROLE_TEXT[role]) ?? TAG_TEXT[tag] ?? (/^h[1-6]$/.test(tag) ? '제목' : '요소');
+  // 행동 뒤 점검의 앞머리 `"<행동>" 뒤: `는 행동 문구에 따옴표가 있어 겹쳐 보이므로 바깥 따옴표를 뺀다.
+  return s.replace(/^"(.*?)" 뒤: /, '$1 뒤: ').replace(/(?<![\w"])([a-z][a-z0-9]*)(?:\[role=([a-z]+)\])? "([^"]*)"/g, (_, tag: string, role: string | undefined, text: string) => text ? `"${text}" ${name(tag, role)}` : `글자 없는 ${name(tag, role)}`)
+    .replace(/(\S) 를 /g, (_, c: string) => `${c}${josa(c, '을', '를')} `).replace(/(\S) 가 (가림|투명)/g, (_, c: string, w: string) => `${c}${josa(c, '이', '가')} ${w}`);
+}
 export const originOf = (u: string) => { try { return new URL(u).origin; } catch { return ''; } };
 type BugCount = { total: number } & Record<BugType, number>;
 /**
- * 버그 개수: 발견 단위(같은 시나리오의 여러 페이지·검사 = 1, 대표 검사의 유형) + 확인된 화면 점검 결함(도메인 안의 같은 종류·화면·대상 = 1).
- * 개선 제안·보류는 넣지 않는다. 화면에 그릴 때와 report.json이 같은 함수를 쓴다.
+ * 버그 개수: 시나리오 발견 단위(같은 시나리오의 여러 페이지·검사 = 1, 대표 검사의 유형). 판정을 거친 것만 센다.
+ * 화면 점검 결함(AI·시나리오 없이 크롤 중 계산)·개선 제안·보류는 넣지 않는다(2026-11-16 사용자 결정). 화면에 그릴 때와 report.json이 같은 함수를 쓴다.
  */
-export function bugCounts(rep: Pick<Report, 'bugs' | 'visual' | 'uiDefects'>, origins: string[]): BugCount & { byOrigin: ({ origin: string } & BugCount)[] } {
+export function bugCounts(rep: Pick<Report, 'bugs' | 'visual'>, origins: string[]): BugCount & { byOrigin: ({ origin: string } & BugCount)[]; byPage: ({ page: string } & BugCount)[] } {
   const zero = (): BugCount => ({ total: 0, function: 0, routing: 0, ui: 0, input: 0 });
   const by = new Map<string, BugCount>(origins.map(o => [o, zero()]));
   const add = (origin: string, t: BugType) => { const c = by.get(origin) ?? zero(); c.total++; c[t]++; by.set(origin, c); };
-  for (const g of findingGroups({ bugs: rep.bugs, visual: rep.visual.filter(x => x.level === 'ui_defect') })) add(originOf(g[0].page), g[0].bugType?.type ?? (g[0].visual ? 'ui' : 'function'));
-  const seen = new Set<string>();
-  for (const a of rep.uiDefects) { const k = `${originOf(a.page)}|${a.kind}|${a.viewport}|${a.target}`; if (!seen.has(k)) { seen.add(k); add(originOf(a.page), auditBugType(a).type); } }
+  // 페이지별: 한 발견이 여러 페이지에 나오면 페이지마다 센다(그래서 합이 버그 수보다 클 수 있다).
+  const pages = new Map<string, BugCount>();
+  const addPage = (page: string, t: BugType) => { const c = pages.get(page) ?? zero(); c.total++; c[t]++; pages.set(page, c); };
+  for (const g of findingGroups({ bugs: rep.bugs, visual: rep.visual.filter(x => x.level === 'ui_defect') })) {
+    const t = g[0].bugType?.type ?? (g[0].visual ? 'ui' : 'function');
+    add(originOf(g[0].page), t);
+    for (const p of new Set(g.map(x => x.page))) addPage(p, t);
+  }
   const all = zero();
   for (const c of by.values()) for (const k of Object.keys(all) as (keyof BugCount)[]) all[k] += c[k];
-  return { ...all, byOrigin: [...by].map(([origin, c]) => ({ origin, ...c })) };
+  return { ...all, byOrigin: [...by].map(([origin, c]) => ({ origin, ...c })), byPage: [...pages].map(([page, c]) => ({ page, ...c })).sort((a, b) => b.total - a.total) };
 }
 
 /** 사이트 지도에서 페이지마다 계산한 품질·사용성 점검(AI 없음). confirmed = 새로 열어 다시 점검해도 같음 */
@@ -164,7 +186,7 @@ export type Report = {
    * 개수는 발견(같은 시나리오 묶음) 수이고, 점검 개수는 공통 영역 발견을 뺀 것이다. 판정·위의 목록 개수는 바꾸지 않는다.
    */
   areas?: { hub: string; kind: 'hub' | 'menu' | 'all'; templates: { template: string; bugs: number; ui: number; hold: number; improvements: number }[] }[];
-  /** 버그 개수(유형·도메인별). 단위와 유형 기준은 bugCounts·bugTypeOf. 항목별 유형과 근거는 bugs·visual·uiDefects의 bugType */
+  /** 버그 개수(유형·도메인·페이지별, 시나리오 발견만). 단위와 유형 기준은 bugCounts·bugTypeOf. 항목별 유형과 근거는 bugs·visual의 bugType(uiDefects의 bugType은 참고용) */
   bugTypes?: ReturnType<typeof bugCounts>;
   /** 페이지 → 페이지 종류(영역 표시용) */
   templateOf?: Record<string, string>;
@@ -172,8 +194,8 @@ export type Report = {
   commonAudit?: { kind: AuditFinding['kind']; viewport: string; level: string; target: string; detail: string; pages: number }[];
 };
 
-const AUDIT_TEXT: Record<AuditFinding['kind'], string> = { 'unnamed-control': '이름 없는 조작 요소', 'covered-control': '가려진 조작 요소', 'horizontal-overflow': '가로 넘침', 'low-contrast-text': '읽기 어려운 글자 대비', 'invisible-control': '보이지 않는데 눌리는 조작 요소', 'clipped-content': '잘린 스크롤 영역', 'broken-link': '깨진 링크', 'unrendered-value': '채워지지 않은 값' };
-const auditLevel = (a: AuditFinding) => a.kind === 'broken-link' ? '이동 결함' : a.level === 'ui_defect' ? 'UI 결함' : '개선 제안';
+const AUDIT_TEXT: Record<AuditFinding['kind'], string> = { 'unnamed-control': '이름 없는 조작 요소', 'covered-control': '가려진 조작 요소', 'horizontal-overflow': '가로 넘침', 'low-contrast-text': '읽기 어려운 글자 대비', 'invisible-control': '보이지 않는데 눌리는 조작 요소', 'clipped-content': '잘린 스크롤 영역', 'broken-link': '깨진 링크', 'misdirected-link': '다른 곳으로 가는 링크', 'unrendered-value': '채워지지 않은 값', 'clipped-text': '잘린 글자', 'focus-invisible': '보이지 않는 키보드 포커스', 'invalid-input-sent': '막지 않는 잘못된 입력', 'login-return': '로그인 뒤 돌아오지 않음', 'back-state': '뒤로 가기에서 사라진 상태' };
+const auditLevel = (a: AuditFinding) => a.level !== 'ui_defect' ? '개선 제안' : isRoute(a.kind) ? '이동 결함' : a.kind === 'invalid-input-sent' ? '입력 검증 결함' : 'UI 결함';
 const LEVEL_TEXT: Record<SystemLevel, string> = { bug_high: '버그 — 확신 높음', bug_medium: '버그 — 확신 중간', hold: '판단 보류', incomplete: '미완료', not_bug: '버그 아님',
   ui_defect: 'UI 결함(시각 판정)', improvement: '개선 제안(시각 판정)' };
 
@@ -208,12 +230,14 @@ const shownText = (p: string) => {
 };
 /** 대상 설명: "Start Shopping" 링크, "수량" 영역의 버튼 (2개 중 2번째) */
 export function targetText(x: Target): string {
+  if (x.mainTitle) return '페이지 주 제목';
   const role = x.role ? ROLE_TEXT[x.role] ?? x.role : '';
   const name = x.name ?? x.text, shown = name && shownText(name), area = x.anchor && shownText(x.anchor);
   let s = shown ? `"${shown}" ${role || '글자'}` : role || '요소';
   if (area) s = x.anchorTitle ? `페이지 제목("${area}") 영역의 ${s}` : `"${area}" 영역의 ${s}`;
   if (x.href) s += ` (주소 ${x.href})`;
   if (x.hrefPrefix) s += ` (주소가 ${x.hrefPrefix}로 시작)`;
+  if (x.column !== undefined) s += ` (${x.column}번째 열)`;
   if (x.nth !== undefined && (x.of ?? 0) > 1) s += ` (${x.of}개 중 ${x.nth + 1}번째)`;
   return x.within ? `${targetText(x.within)} 안의 ${s}` : s;
 }
@@ -242,7 +266,7 @@ export function buildReport(dir: string): Report {
   const explore = existsSync(join(dir, 'explore.json'))
     ? read<{ sitemap?: SiteMap; conversations?: { template: string; templates?: string[]; stop: string; planned: boolean; turns: number; detail?: string }[]; complete?: boolean }>(join(dir, 'explore.json')) : {};
   const summary = existsSync(join(dir, 'summary.json'))
-    ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'run' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
+    ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
 
   const scenarioOf = new Map(plan.scenarios.map(s => [s.id, s]));
   const resultOf = new Map(results.scenarios.map(s => [s.id, s]));
@@ -319,6 +343,10 @@ export function buildReport(dir: string): Report {
   const audit: AuditItem[] = (explore.sitemap?.audit ?? []).flatMap(a => a.findings.map(f => ({ ...f, page: a.url })));
   for (const b of explore.sitemap?.broken ?? []) audit.push({ kind: 'broken-link', viewport: 'desktop', level: 'ui_defect', target: b.url, page: b.from, confirmed: b.confirmed,
     detail: `"${b.text || '(글자 없음)'}" 링크 → ${new URL(b.url).pathname}${new URL(b.url).search}${hashRoute(new URL(b.url))} 가 ${b.status}` });
+  // 링크 이름과 도착 페이지 불일치: 링크의 실제 주소와 도착 페이지 제목을 비교한 결정적 결과라 확인됨으로 둔다(AI 없음).
+  const route = (u: string) => { const x = new URL(u); return `${x.pathname}${x.search}${hashRoute(x)}`; };
+  for (const m of explore.sitemap?.misdirected ?? []) audit.push({ kind: 'misdirected-link', viewport: 'desktop', level: 'ui_defect', target: m.to, page: m.from, confirmed: true,
+    detail: `"${m.text.trim()}" 링크 → ${route(m.to)}(제목 "${m.toHeading}"), 이 이름의 페이지는 ${route(m.named)}` });
   // 실행 중 행동 뒤 화면 점검: 시작 화면에 없던 문제가 그 행동 뒤에 두 번 다 나온 것(확인됨). 같은 페이지·같은 대상은 한 번만 센다.
   for (const r of results.scenarios) for (const a of r.audits ?? []) {
     const s = scenarioOf.get(r.id);
@@ -414,7 +442,7 @@ export function buildReport(dir: string): Report {
     errorSignals: signals, normalRejections: signals.filter(g => g.normal).length,
     signalsDropped: results.scenarios.reduce((n, s) => n + (s.signalsDropped ?? 0), 0),
     ...(commonNotices.length ? { commonNotices } : {}),
-    uiDefects, bugTypes: bugCounts({ bugs, visual: of('ui_defect', 'improvement'), uiDefects }, policy.origins), improvements: audit.filter(a => a.confirmed && a.level === 'improvement'),
+    uiDefects, bugTypes: bugCounts({ bugs, visual: of('ui_defect', 'improvement') }, policy.origins), improvements: audit.filter(a => a.confirmed && a.level === 'improvement'),
     auditUnconfirmed: audit.filter(a => !a.confirmed), auditErrors: explore.sitemap?.auditErrors ?? [],
     incomplete: { total: incomplete.length, byReason, items: incomplete },
     actions,
@@ -610,6 +638,12 @@ const AUDIT_MEANING: Record<AuditFinding['kind'], string> = {
   'unrendered-value': '화면 글자나 링크 주소에 undefined·NaN·[object Object]·{{이름}} 같은 프로그램 값이 그대로 나온다(데이터를 못 받았거나 화면에 채우지 못함).',
   'clipped-content': '좁은 화면에서 작은 스크롤 영역 아래로 조작 요소가 잘려, 안을 스크롤해야 있는 줄 안다(터치 화면은 스크롤 막대가 잘 안 보임).',
   'broken-link': '같은 사이트 링크를 따라가면 없는 페이지(404)나 서버 오류(5xx)가 나온다. 두 번 요청해 같았던 것만 센다.',
+  'misdirected-link': '링크 글자가 사이트의 한 페이지 이름과 같은데(또는 그 이름으로 시작하는데) 그 페이지가 아닌 곳으로 간다. 도착한 페이지 제목에도 그 이름이 없다.',
+  'clipped-text': '글자가 들어 있는 상자보다 길어 말줄임(…) 표시 없이 잘려 일부가 보이지 않는다.',
+  'focus-invisible': 'Tab 키로 조작 요소에 포커스를 옮겨도 모양이 바뀌지 않아 키보드 사용자가 지금 어디에 있는지 알 수 없다(둘 이상일 때만 센다).',
+  'invalid-input-sent': '이메일·전화·숫자·필수 칸에 형식에 맞지 않는 값을 넣고 제출했는데 화면에서 막지 않고 서버로 보냈다. 쓰기가 허용된 실행에서 서버가 받아들였으면 결함, 쓰기를 막은 실행이면 서버 검사 여부를 모르는 개선 제안이다.',
+  'login-return': '로그인해야 열리는 페이지를 열면 로그인 화면이 나오는데, 로그인하면 그 페이지가 아닌 곳으로 간다. 로그인 화면 주소가 돌아갈 주소를 담고 있었으면 결함, 아니면 개선 제안이다.',
+  'back-state': '선택 상자에서 값을 고르고 다른 페이지에 갔다가 뒤로 가기를 누르면 고른 상태로 돌아오지 않는다. 돌아온 주소가 다르거나 주소와 화면 값이 다르면 결함, 고른 값이 주소에 남지 않는 앱이면 개선 제안이다.',
 };
 const HOLD_TEXT: [string, string][] = [
   ['같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음', '같은 종류의 다른 페이지에 같은 이름의 요소가 없다. 페이지마다 이름이 다른 것인지(예: 상품 이름) 요소가 빠진 것인지 사람이 확인해야 한다.'],
@@ -621,23 +655,27 @@ const holdText = (reason: string) => HOLD_TEXT.find(([k]) => reason.startsWith(k
 
 /**
  * 보고서 HTML. 모든 값은 report.json에서 옮긴다(문장을 지어내지 않고, 내부 코드만 읽는 말로 바꾼다).
- * 읽는 순서 = 중요도 순서: 1쪽 한눈 요약(주요 발견) → 2쪽 검사 범위와 한계 → 발견 상세(시나리오 하나에 한 쪽)
- * → 보류·품질 점검·오류 신호·미완료(묶어서 짧게) → 부록(원자료·내부 기록). 쪽 나눔은 쪽 사이에만 두어 빈 쪽을 만들지 않는다.
- * 레이아웃은 member-05 PDF 프로토타입(표지·번호 구역·가로선 표·문제마다 한 쪽)을 참고했다.
+ * 레이아웃은 사용자 디자인 시안 v5(2026-11-15, 같은 Maison 결과로 만든 PDF)를 따른다:
+ * 1쪽 사이트 이름·1 검사 범위·2 버그 개수·3 페이지별 버그 수(시나리오 발견만, 합계 줄) → 도메인마다 4 버그 목록
+ * → 5 화면 점검 결함(버그 수 밖, 데스크톱·모바일 합침. 앞에서 한 번 보이도록 버그 목록 바로 다음 쪽) → 발견 상세(하나에 한 쪽)·6 판단 보류·7 오류 신호·8 판정하지 못한 항목 → 부록 A~F(쪽마다 새로 시작, 개선 제안은 부록 B).
  */
 export function renderHtml(rep: Report, dir: string): string {
   const img = (path: string, alt: string) => existsSync(join(dir, path))
     ? `<img src="data:image/png;base64,${readFileSync(join(dir, path)).toString('base64')}" alt="${esc(alt)}">` : '';
-  const shot = (x: ReportItem) => { const png = x.evidence.find(e => e.endsWith('.png') && !e.includes('.before.')); return png ? img(png, `${x.title} 화면`) : ''; };
-  const badge = (level: SystemLevel) => `<span class="badge ${level}">${esc(LEVEL_TEXT[level])}</span>`;
+  const shot = (x: ReportItem) => { const png = x.evidence.find(e => e.endsWith('.png') && !e.includes('.before.')); const i = png ? img(png, `${x.title} 화면`) : ''; return i ? `<figure>${i}<p class="cap">검사 시점 화면</p></figure>` : ''; };
   const host = (u: string) => { try { const x = new URL(u); return x.pathname + x.search + hashRoute(x) || '/'; } catch { return u; } };
   const pageList = (pages: string[], max = 6) => `${pages.slice(0, max).map(p => esc(host(p))).join(', ')}${pages.length > max ? ` 외 ${pages.length - max}곳` : ''}`;
   const r = rep.run;
+  const TYPES = Object.keys(BUG_TYPE_TEXT) as BugType[];
+  const dot = (t: BugType) => `<i class="dot t-${t}"></i>`;
+  const CHIP: Partial<Record<SystemLevel, string>> = { bug_high: '확신 높음', bug_medium: '확신 중간', ui_defect: '시각 판정', improvement: '개선 제안(시각 판정)', hold: '판단 보류', incomplete: '미완료', not_bug: '버그 아님' };
+  const chip = (level: SystemLevel) => `<span class="chip ${level}">${esc(CHIP[level] ?? LEVEL_TEXT[level])}</span>`;
+  const fbadge = (n: number, level: SystemLevel) => `<span class="fb ${level}">발견 ${n}</span>`;
+  const sh = (no: string, title: string, right = '') => `<div class="sh"><span class="no">${no}</span><h2>${title}</h2>${right ? `<span class="right">${right}</span>` : ''}</div>`;
+  const kv = (rows: [string, string][]) => `<table class="kv">${rows.filter(([, v]) => v).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>`;
+  const viewport = (v: string) => v === 'mobile' ? '모바일' : '데스크톱';
 
-  // 발견 하나 = 원래 시나리오 하나. 그 안에서 실패한 검사를 차례로 보인다.
-  const scenarioKey = findingKey;
-  const checkKey = (x: ReportItem) => x.id.slice(x.scenario.length);
-  // 도메인(origin): 허용 origin 순서, 그 밖에 결과에 나온 origin을 뒤에. 03~06은 내용이 있는 도메인마다 반복한다(없으면 첫 도메인 한 번).
+  // 도메인(origin): 허용 origin 순서, 그 밖에 결과에 나온 origin을 뒤에. 4~8은 내용이 있는 도메인마다 반복한다(없으면 첫 도메인 한 번).
   const signalOrigin = (g: Report['errorSignals'][number]) => originOf(g.path) || originOf(r.startUrl);
   const lineOrigin = (line: string) => originOf(line.match(/^(.*?): /)?.[1] ?? line);
   const domains = [...new Set([...r.origins, ...[...rep.bugs, ...rep.visual, ...rep.hold, ...rep.incomplete.items, ...rep.uiDefects, ...rep.improvements].map(x => originOf(x.page)),
@@ -648,17 +686,20 @@ export function renderHtml(rep: Report, dir: string): string {
   const has = (d: string) => [...rep.bugs, ...rep.visual, ...rep.hold, ...rep.incomplete.items, ...rep.uiDefects, ...rep.improvements].some(x => originOf(x.page) === d)
     || rep.errorSignals.some(g => signalOrigin(g) === d) || [...rep.coverage.failedUrls, ...rep.auditErrors].some(l => lineOrigin(l) === d);
   const shown = domains.some(has) ? domains.filter(has) : domains.slice(0, 1);
+  const bc = bugCounts(rep, domains);
+  const numOf = (g: ReportItem[]) => findings.indexOf(g) + 1;
+
+  const checkKey = (x: ReportItem) => x.id.slice(x.scenario.length);
   const pagesOf = (items: ReportItem[]) => [...new Set(items.map(x => x.page))];
   const plainTitle = (t: string) => t.replace(' (같은 템플릿 다른 페이지)', '');
-  // 발견 제목: AI가 쓴 문제 한 줄(사실 대조를 통과한 것)이 있으면 그것, 없으면 기대 동작 + 코드가 만든 실제 한 줄.
+  // 발견 제목: AI가 쓴 문제 한 줄(사실 대조를 통과한 것)이 있으면 그것, 없으면 기대 동작(시나리오 제목).
   const headlineOf = (g: ReportItem[]) => rep.headlines?.[findingKey(g[0])]?.text;
+  const typeOf = (x: ReportItem): BugType => x.bugType?.type ?? (x.visual ? 'ui' : 'function');
+  const typeText = (x: ReportItem) => x.level === 'improvement' ? '개선 제안' : `${BUG_TYPE_TEXT[typeOf(x)]} 버그`;
+  const areaOfTemplate = (key: string) => rep.areas?.find(a => a.templates.some(t => t.template === key));
+  const areaName = (a: NonNullable<Report['areas']>[number]) => a.kind === 'hub' ? `${host(a.hub)}에서 이어지는 페이지` : a.kind === 'menu' ? '메뉴로 가는 페이지' : '전체';
+  const areaLine = (page: string) => { const key = rep.templateOf?.[page]; const a = key ? areaOfTemplate(key) : undefined; return key && a ? `${esc(areaName(a))} › ${esc(host(key))}` : ''; };
 
-  const why = (x: ReportItem) => {
-    if (!x.check) return '';
-    const s = x.check.source;
-    const rule = s.rule ? ruleOf(s.rule) : undefined;
-    return `${esc(SOURCE_TEXT[s.kind] ?? s.kind)}${s.id ? ` ${esc(s.id)}` : ''}${rule ? `: ${esc(rule.rule)}` : ''}${s.quote ? `<br><span class="quote">“${esc(s.quote)}”</span>` : ''}`;
-  };
   // 판정을 왜 이 등급으로 했는지(규칙 ID 대신 뜻으로).
   const judged = (x: ReportItem) => {
     const src = x.check?.source.kind;
@@ -669,278 +710,336 @@ export function renderHtml(rep: Report, dir: string): string {
     if (x.level === 'improvement') return '화면 조건을 위반했고 다시 실행한 화면에서도 같았다. 조작을 막지는 않는다.';
     return esc(x.reason);
   };
-  const repro = (x: ReportItem) => x.reproduction
-    ? `<b>${esc({ reproduced: '재현됨', not_reproduced: '재현 안 됨', inconclusive: '판단 불가' }[x.reproduction.result])}</b>${x.reproduction.reasonName ? ` (${esc(x.reproduction.reasonName)})` : ''}`
-    : '다시 실행하지 않음';
-  // 대상 하나(실패한 검사 하나): n. 대상 / n.1 기대 동작 / n.2 실제 동작. 같은 검사를 다른 페이지에서 실행한 결과는 그 아래 표로.
-  const targetOf = (x: ReportItem) => x.check?.target ?? (x.check?.read === 'visual' ? '화면' : x.check ? '현재 주소' : x.steps.at(-1) ?? '행동');
-  const expectedText = (x: ReportItem) => !x.check ? esc(x.title)
-    : x.visual ? `<ol class="criteria">${x.visual.criteria.map(c => `<li>${esc(c.text)}</li>`).join('')}</ol>`
-    : `${esc(checkText(x.check as unknown as Check, targetOf(x)))}${x.check.expectedFromText ? `<br><span class="from">${esc(x.check.expectedFromText)}</span>` : ''}`;
-  const actualText = (x: ReportItem) => x.visual
-    ? `<ol class="criteria">${x.visual.criteria.map(c => `<li>${esc(c.status === 'met' ? '만족' : c.status === 'unmet' ? '위반' : '판단 불가')}${c.evidence ? `: ${esc(c.evidence)}` : ''}</li>`).join('')}</ol>${x.visual.blocksUse !== undefined ? `조작을 막음: ${x.visual.blocksUse ? '예' : '아니요'}` : ''}`
-    : x.check ? `${esc(READ_TEXT[x.check.read] ?? x.check.read)}: ${esc(x.check.actual ?? '(읽지 못함)')}`
-    : esc(x.observed.startsWith('not_executed') ? `행동을 실행하지 못함(${x.observed.split(':').slice(1).join(':')})` : x.observed === 'uncertain_execution' ? '행동이 실행됐는지 확인하지 못함' : x.observed);
-  const targetBlock = (items: ReportItem[], i: number, many: boolean, extra = '') => {
-    const x = items[0];
-    const others = items.slice(1);
-    return `<div class="check">
-    <p class="tno">${i}. ${esc(targetOf(x))}${many ? ` ${badge(x.level)}` : ''}</p>
-    <table class="kv"><tr><th>${i}.1 기대 동작</th><td>${expectedText(x)}</td></tr><tr><th>${i}.2 실제 동작</th><td>${actualText(x)}</td></tr>${extra}</table>
-    ${others.length ? `<p class="muted">같은 검사를 다른 페이지에서도 실행한 결과 (${others.length})</p><table class="small"><tr><th>페이지</th><th>판정</th>${x.check && x.check.read !== 'visual' ? '<th>기대</th><th>실제</th>' : ''}<th>다시 실행</th></tr>${others.map(y => `<tr><td>${esc(host(y.page))}</td><td>${badge(y.level)}</td>${x.check && x.check.read !== 'visual' ? `<td>${esc(y.check?.expected ?? '')}</td><td>${esc(y.check?.actual ?? '(읽지 못함)')}</td>` : ''}<td>${repro(y)}</td></tr>`).join('')}</table>` : ''}
-  </div>`;
-  };
-  // 왜 문제인가 + 판정을 한 문단으로: 판단 기준(근거 종류·규칙·인용) → 판정 이유 → 다시 실행 결과.
-  const whyText = (x: ReportItem) => {
+  const reproText = (x: ReportItem) => x.reproduction
+    ? `${{ reproduced: '재현됨', not_reproduced: '재현 안 됨', inconclusive: '판단 불가' }[x.reproduction.result]}${x.reproduction.reasonName ? ` (${x.reproduction.reasonName})` : ''}` : '다시 실행하지 않음';
+  const basisLine = (x: ReportItem) => {
     const s = x.check?.source, rule = s?.rule ? ruleOf(s.rule) : undefined;
-    return `${s ? `판단 기준은 ${esc(SOURCE_TEXT[s.kind] ?? s.kind)}${s.id ? ` ${esc(s.id)}` : ''}${rule ? `의 규칙 “${esc(rule.rule)}”` : ''}이다.${s.quote ? ` 근거 문구는 “${esc(s.quote)}”이다.` : ''} ` : ''}${judged(x)} 다시 실행한 결과: ${repro(x)}.`;
+    if (!s) return '';
+    return `${esc(SOURCE_TEXT[s.kind] ?? s.kind)}${rule ? ' 규칙' : ''}${s.id ? ` ${esc(s.id)}` : ''}${rule ? ` “${esc(rule.rule)}”` : ''}${s.quote ? `<br><span class="muted">“${esc(s.quote)}”</span>` : ''}`;
   };
-  const typeText = (x: ReportItem) => x.level === 'improvement' ? '개선 제안' : `${BUG_TYPE_TEXT[x.bugType?.type ?? 'function']} 버그`;
-  const finding = (items: ReportItem[], n: number) => {
-    const x = items[0];
+  const targetOf = (x: ReportItem) => x.check?.target ?? (x.check?.read === 'visual' ? '화면' : x.check ? '현재 주소' : x.steps.at(-1) ?? '행동');
+  // 기대·실제 값 한 줄: 조건 설명(checkText)에서 대상 부분을 뺀 것, 읽은 값은 읽는 말로(보임·개수).
+  const expValue = (x: ReportItem) => !x.check ? esc(plainTitle(x.title)) : esc(checkText(x.check as unknown as Check, '').split(' — ').slice(1).join(' — '));
+  const actValue = (x: ReportItem) => {
+    const c = x.check;
+    if (!c) return esc(x.observed.startsWith('not_executed') ? `행동을 실행하지 못함(${x.observed.split(':').slice(1).join(':')})` : x.observed === 'uncertain_execution' ? '행동이 실행됐는지 확인하지 못함' : x.observed);
+    if (c.actual === undefined) return `${esc(READ_TEXT[c.read] ?? c.read)}을 읽지 못함`;
+    if (c.read === 'visible') return c.actual === 'true' ? '보임' : '보이지 않음';
+    if (c.read === 'checked') return c.actual === 'true' ? '선택됨' : '선택 안 됨';
+    if (c.read === 'count') return `${esc(c.actual)}개`;
+    return esc(c.actual);
+  };
+  const steps = (xs: string[]) => `<ol class="steps">${xs.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
+
+  // 대상별 기대와 실제: n 대상(등급) | 기대 | 실제. 같은 검사를 다른 페이지에서 실행한 결과는 그 아래 표로.
+  const targetRow = (items: ReportItem[], i: number) => {
+    const x = items[0], others = items.slice(1), values = x.check && x.check.read !== 'visual';
+    return `<div class="trow"><div><p><span class="light">${i}</span> ${esc(targetOf(x))}</p>${chip(x.level)}</div>
+      <div class="box"><p class="lab">기대</p><p class="strong">${expValue(x)}</p>${x.check?.expectedFromText ? `<p class="small">${esc(x.check.expectedFromText)}</p>` : ''}</div>
+      <div class="box"><p class="lab">실제</p><p class="strong red">${actValue(x)}</p></div></div>
+      ${others.length ? `<p class="small">같은 검사를 다른 페이지에서도 실행한 결과</p><table class="lst"><tr><th>페이지</th><th>판정</th>${values ? '<th>기대</th><th>실제</th>' : ''}<th>다시 실행</th></tr>${others.map(y => `<tr><td>${esc(host(y.page))}</td><td>${chip(y.level)}</td>${values ? `<td>${esc(y.check?.expected ?? '')}</td><td>${esc(y.check?.actual ?? '(읽지 못함)')}</td>` : ''}<td><b>${esc(reproText(y))}</b></td></tr>`).join('')}</table>` : ''}`;
+  };
+  const criteria = (x: ReportItem) => `<ol class="crit">${x.visual!.criteria.map(c => `<li><p>${esc(c.text)}</p>${c.status ? `<p class="small"><span class="${c.status === 'unmet' ? 'red' : ''}">${c.status === 'met' ? '만족' : c.status === 'unmet' ? '위반' : '판단 불가'}</span> ${esc(c.evidence)}</p>` : ''}</li>`).join('')}</ol>`;
+
+  const finding = (items: ReportItem[]) => {
+    const x = items[0], n = numOf(items);
     const pages = pagesOf(items);
     const checks = new Map<string, ReportItem[]>();
     for (const y of items) checks.set(checkKey(y), [...checks.get(checkKey(y)) ?? [], y]);
-    const list = [...checks.values()];
     // 재현 방법은 가장 많은 행동을 거친 검사의 절차(같은 시나리오라 앞부분이 같다). 실패 시점 화면은 마지막 단계 바로 뒤에 둔다.
-    const steps = items.reduce((a, y) => y.steps.length > a.steps.length ? y : a, x).steps;
-    return `<section class="finding" id="f${n}"><div class="head">
-    <p class="kicker">발견 ${n} · ${esc(typeText(x))} · ${esc(x.basis === 'requirement' ? '요구사항 검사' : '자율 검사')}</p>
-    <h3>${badge(x.level)} ${esc(headlineOf(items) ?? plainTitle(x.title))}</h3>
-    <div class="compare"><div class="exp"><p class="label">기대 동작</p><p>${esc(plainTitle(x.title))}</p></div><div class="act"><p class="label">실제 동작</p><p>${esc(actualLine(x))}</p></div></div>
-    <table class="kv">${(() => { const key = rep.templateOf?.[x.page]; const a = key ? areaOfTemplate(key) : undefined; return key && a ? `<tr><th>영역</th><td>${esc(areaName(a))} › ${esc(host(key))}</td></tr>` : ''; })()}<tr><th>영향 페이지</th><td>${pages.length}곳 — ${pageList(pages, 13)}</td></tr>
-      ${x.preconditions.length ? `<tr><th>시작 조건</th><td>${x.preconditions.map(esc).join('<br>')}</td></tr>` : ''}</table></div>
-    <h4>재현 방법</h4>
-    <table class="steps">${steps.map((st, i) => `<tr><td>${i + 1}</td><td>${esc(st)}</td></tr>`).join('')}</table>
-    ${shot(x)}
-    <h4>왜 문제인가 · 판정</h4><p class="why">${whyText(x)}</p>
-    <h4>대상별 기대와 실제</h4>
-    ${list.map((c, i) => targetBlock(c, i + 1, list.length > 1)).join('')}
+    const st = items.reduce((a, y) => y.steps.length > a.steps.length ? y : a, x).steps;
+    return `<section class="finding" id="f${n}">
+    <div class="row"><div>${fbadge(n, x.level)}<p class="small">${x.basis === 'requirement' ? '요구사항 검사' : '자율 검사'}</p></div>
+      <div><h3>${esc(headlineOf(items) ?? plainTitle(x.title))}</h3>
+      <p class="meta">${x.level === 'improvement' ? '' : dot(typeOf(x))}<b>${esc(typeText(x))}</b>, ${esc(CHIP[x.level] ?? LEVEL_TEXT[x.level])}<span class="gap"></span>${pageList(pages, 13)} ${pages.length}곳</p>
+      <p class="small">${areaLine(x.page)}${x.preconditions.length ? `<span class="gap"></span>시작 조건: ${x.preconditions.map(esc).join(', ')}` : ''}</p></div></div>
+    <div class="row"><div class="lbl">요약</div><div class="pair"><div class="box"><p class="lab">기대 동작</p><p class="strong">${esc(plainTitle(x.title))}</p></div>
+      <div class="box"><p class="lab">실제 동작</p>${(() => { const a = actualLine(x), [head, ...rest] = x.visual ? a.split(' — ') : [`${targetOf(x)}: `, a];
+        return x.visual ? `<p class="strong red">${esc(head)}</p>${rest.length ? `<p class="small">${esc(rest.join(' — '))}</p>` : ''}`
+          : `<p class="strong red">${esc(head)}${actValue(x)}</p><p class="small">${esc(a)}</p>`; })()}</div></div></div>
+    <div class="row"><div class="lbl strong">재현 방법</div><div>${steps(st)}${shot(x)}</div></div>
+    <div class="row rule"><div class="lbl">판단 기준</div><div>${basisLine(x)}</div></div>
+    <div class="row"><div class="lbl">판정</div><div>${judged(x)}<p class="small">다시 실행 <b>${esc(reproText(x))}</b></p></div></div>
+    ${x.visual ? `<h4>화면 조건</h4><div class="row"><div class="lbl">${esc(targetOf(x) === '화면' ? '대상 화면' : targetOf(x))}</div><div>${criteria(x)}
+      <p class="small">${x.visual.blocksUse !== undefined ? `조작을 막음: <b>${x.visual.blocksUse ? '예' : '아니요'}</b><span class="gap"></span>` : ''}다시 실행 <b>${esc(reproText(x))}</b></p></div></div>`
+      : `<h4>대상별 기대와 실제</h4>${[...checks.values()].map((c, i) => targetRow(c, i + 1)).join('')}`}
   </section>`;
   };
 
-  // 판단 보류: 같은 검사(시나리오·검사)의 페이지를 모아 n. 대상 / n.1 기대 / n.2 실제 / n.3 보류 이유. 실패 시점 화면이 있으면 넣는다.
-  const holdList = (holds: ReportItem[]) => {
-    const g = new Map<string, ReportItem[]>();
-    for (const x of holds) g.set(`${scenarioKey(x)}${checkKey(x)}`, [...g.get(`${scenarioKey(x)}${checkKey(x)}`) ?? [], x]);
-    return [...g.values()].map((xs, i) => { const pages = pagesOf(xs); return `<div class="group">
-      ${targetBlock([xs[0]], i + 1, false, `<tr><th>${i + 1}.3 판단 보류 이유</th><td>${esc(holdText(xs[0].reason))}</td></tr><tr><th>검사</th><td>${esc(plainTitle(xs[0].title))} · ${pages.length}곳 — ${pageList(pages)}</td></tr>`)}${shot(xs[0])}</div>`; }).join('');
-  };
-  // 품질 점검: 종류·화면별 건수와 뜻, 예시 페이지.
-  const auditGroups = (list: AuditItem[]) => {
+  // 화면 점검 결함(5장): 같은 도메인·종류·대상이면 화면 크기가 달라도 한 항목(데스크톱·모바일). 깨진 링크를 먼저, 그다음 나온 페이지가 많은 순서.
+  const mergeAudit = (list: AuditItem[]) => {
     const g = new Map<string, AuditItem[]>();
-    for (const a of list) g.set(`${a.level}|${a.kind}|${a.viewport}`, [...g.get(`${a.level}|${a.kind}|${a.viewport}`) ?? [], a]);
-    return [...g.values()].sort((a, b) => Number(b[0].level === 'ui_defect') - Number(a[0].level === 'ui_defect'));
+    for (const a of list) { const k = `${originOf(a.page)}|${a.kind}|${a.target}`; g.set(k, [...g.get(k) ?? [], a]); }
+    const pagesIn = (xs: AuditItem[]) => new Set(xs.map(a => a.page)).size;
+    return [...g.values()].sort((a, b) => Number(isRoute(b[0].kind)) - Number(isRoute(a[0].kind)) || pagesIn(b) - pagesIn(a));
   };
-  const auditSummary = (list: AuditItem[]) => list.length ? `<table><tr><th class="nw">구분</th><th>종류</th><th class="nw">화면</th><th class="nw">건수</th><th>뜻</th><th>페이지</th></tr>${auditGroups(list).map(g => `<tr><td class="nw">${auditLevel(g[0])}</td><td class="nw">${esc(AUDIT_TEXT[g[0].kind])}</td><td class="nw">${g[0].viewport === 'mobile' ? '모바일' : '데스크톱'}</td><td class="nw">${g.length}</td><td>${esc(AUDIT_MEANING[g[0].kind])}</td><td>${pageList([...new Set(g.map(a => a.page))], 4)}</td></tr>`).join('')}</table>` : '<p class="empty">없음</p>';
+  const viewports = (xs: AuditItem[]) => (['desktop', 'mobile'] as const).filter(v => xs.some(a => a.viewport === v)).map(viewport).join('·');
+  const isCommonAudit = (a: AuditItem) => rep.commonAudit?.some(c => c.kind === a.kind && c.target === a.target && c.level === a.level);
+
+  const SIGNAL_TEXT: Record<string, string> = { http: '요청 오류 응답', console: '콘솔 오류', pageerror: '페이지 스크립트 오류', requestfailed: '요청 실패' };
+  const holdTarget = (x: ReportItem) => x.check ? targetOf(x) : x.steps.at(-1) ?? '행동';
+  const holdExpected = (x: ReportItem) => x.visual ? `${esc(plainTitle(x.title))}. 조건 ${x.visual.criteria.length}개: ${x.visual.criteria.map(c => esc(c.text)).join(', ')}`
+    : x.check ? esc(checkText(x.check as unknown as Check, targetOf(x))) : esc(plainTitle(x.title));
+
+  const domainBlock = (d: string, i: number) => {
+    const fs = findings.filter(g => originOf(g[0].page) === d);
+    const holds = rep.hold.filter(x => originOf(x.page) === d);
+    const inc = rep.incomplete.items.filter(x => originOf(x.page) === d);
+    const ui = rep.uiDefects.filter(a => originOf(a.page) === d), imp = rep.improvements.filter(a => originOf(a.page) === d);
+    const defects = mergeAudit(ui);
+    const sig = rep.errorSignals.filter(g => signalOrigin(g) === d);
+    const failed = [...rep.coverage.failedUrls.filter(u => lineOrigin(u) === d).map(u => [u, '페이지 열기 실패', '열지 못해 그 페이지를 탐색·검사하지 못함']),
+      ...rep.auditErrors.filter(e => lineOrigin(e) === d).map(e => [e.match(/^(.*?): /)?.[1] ?? e, '화면 점검 실패', e.replace(/^.*?: /, '')])];
+    const qs = rep.questions.filter(q => originOf(q.page) === d || (i === 0 && !domains.includes(originOf(q.page))));
+    const incBy = new Map<string, number>();
+    for (const x of inc) incBy.set(incompleteKind(x), (incBy.get(incompleteKind(x)) ?? 0) + 1);
+    const holdGroups = new Map<string, ReportItem[]>();
+    for (const x of holds) holdGroups.set(`${findingKey(x)}${checkKey(x)}`, [...holdGroups.get(`${findingKey(x)}${checkKey(x)}`) ?? [], x]);
+    const c = bc.byOrigin.find(o => o.origin === d);
+    const visualN = rep.visual.filter(x => originOf(x.page) === d).length;
+    // 오류 신호가 난 시나리오에서 나온 발견: 같은 요청을 다시 보지 않게 연결한다.
+    const sameAs = sig.flatMap(g => { const f = findings.find(f => f.some(y => g.at.some(a => a.scenario === y.scenario))); return f ? [`${esc(g.text.split(' ')[0])} ${esc(host(g.path))}의 ${g.status ?? ''}은 발견 ${numOf(f)}(${esc(clip(headlineOf(f) ?? plainTitle(f[0].title), 40))})과 같은 시나리오에서 났다.`] : []; });
+    return `<div class="domain${i ? ' next' : ''}">
+    <p class="dline"><span class="light">도메인${shown.length > 1 ? ` ${i + 1}/${shown.length}` : ''}</span> ${esc(d)}</p>
+    ${sh('4', `버그 <b>${c?.total ?? 0}건</b>`, '<span class="chip bug_high">확신 높음</span> <span class="chip bug_medium">확신 중간</span> <span class="chip ui_defect">시각 판정</span>')}
+    <p class="small">시나리오 검사의 발견마다 재현 방법과 대상별 기대와 실제를 적는다. 시각 판정(${visualN}건)은 화면을 보고 조건마다 판정한 AI 판정이다. 판정은 시스템 판정이며, 최종 결함 여부는 사람이 확인한다.</p>
+    ${i === 0 ? (rep.commonNotices ?? []).map(n => `<p class="small"><b>같은 화면 알림</b> — 발견 ${n.findings.map(k => findings.findIndex(g => findingKey(g[0]) === k) + 1).filter(x => x > 0).sort((a, b) => a - b).join(', ')}의 실패 시점 화면 알림에 같은 글자가 보였다: “${esc(clip(n.text, 120))}”. 한 원인에서 나온 증상일 수도, 늘 떠 있는 알림일 수도 있으니 함께 확인한다(판정은 그대로).</p>`).join('') : ''}
+    <h3 class="sub">시나리오 발견 <b>${fs.length}건</b></h3>
+    ${fs.length ? `<table class="lst flist"><tr><th>발견</th><th>내용</th></tr>${fs.map(g => `<tr><td><a href="#f${numOf(g)}">${fbadge(numOf(g), g[0].level)}</a></td><td>${esc(headlineOf(g) ?? plainTitle(g[0].title))}<p class="small">${g[0].level === 'improvement' ? '' : dot(typeOf(g[0]))}${esc(g[0].level === 'improvement' ? '개선 제안' : BUG_TYPE_TEXT[typeOf(g[0])])}${g[0].visual ? ', 시각 판정' : ''}, ${pageList(pagesOf(g), 6)}</p></td></tr>`).join('')}</table>` : '<p class="empty">시나리오 검사에서 버그·화면 결함으로 판정한 발견이 없다.</p>'}
+
+    <section class="sec${defects.length ? ' next' : ''}">
+    ${sh('5', `화면 점검 결함 <b>${defects.length}건</b>`)}
+    <p class="small">AI나 시나리오 없이 브라우저가 페이지마다 계산한 점검에서, 실제로 누르거나 읽는 것을 막는 문제다. 판정을 거친 시나리오 발견이 아니어서 버그 개수(2장)에는 넣지 않았다. 새로 열어 다시 점검해도 같았던 것만 적었고, 데스크톱과 모바일에서 같은 종류·같은 대상이면 한 항목으로 합쳤다. 페이지·화면마다 센 기록 ${ui.length}건은 부록 B.</p>
+    ${defects.length ? `<table class="lst"><tr><th>대상</th><th class="nw">화면</th><th>페이지</th></tr>${defects.map(g => { const ps = [...new Set(g.map(a => a.page))]; return `<tr><td>${esc(readableAudit(g[0].detail))}<p class="small">${isRoute(g[0].kind) ? '이동 결함, ' : ''}${esc(AUDIT_TEXT[g[0].kind])}: ${esc(AUDIT_MEANING[g[0].kind])}${isCommonAudit(g[0]) ? ' 방문한 페이지 대부분(60% 이상)에 나온 공통 영역(헤더·메뉴·푸터 등) 문제다.' : ''}</p></td><td class="nw">${viewports(g)}</td><td><b>${ps.length}곳</b> <span class="small">${pageList(ps, 10)}</span></td></tr>`; }).join('')}</table>` : '<p class="empty">없음</p>'}
+    ${imp.length ? `<p class="small">조작은 되지만 고치면 더 좋아지는 개선 제안 ${imp.length}건(이름 없는 조작 요소, 가로 넘침 등)은 버그나 결함으로 세지 않고 부록 B에 적었다.</p>` : ''}
+    ${i === 0 && rep.auditUnconfirmed.length ? `<p class="small">확인하지 못한 점검 발견 ${rep.auditUnconfirmed.length}건은 결함 건수에 넣지 않았다(부록 B).</p>` : ''}
+    </section>
+    ${fs.map(finding).join('')}
+
+    <section class="sec${holds.length ? ' next' : ''}">
+    ${sh('6', `판단 보류 <b>${holds.length}건</b>`)}
+    <p class="small">결함인지 정상인지 시스템이 정하지 못해 사람의 확인이 필요한 항목이다. 같은 검사를 여러 페이지에서 했으면 한 번만 적어서 ${holdGroups.size}개 항목에 ${holds.length}건이다.</p>
+    ${[...holdGroups.values()].map((xs, k) => { const x = xs[0], ps = pagesOf(xs); return `<div class="hold"><p class="hh"><span class="light">${k + 1}</span> <b>${esc(holdTarget(x))}</b> <span class="small">${pageList(ps)} ${ps.length}곳</span></p>
+      ${kv([['기대 동작', holdExpected(x)], ['실제 동작', actValue(x)], ['보류 이유', esc(holdText(x.reason))], ['재현 방법', steps(x.steps)]])}${shot(x)}</div>`; }).join('') || '<p class="empty">없음</p>'}
+    ${qs.length ? `<div class="qbox"><p class="strong">답을 기다리는 업무 규칙 질문</p>${qs.map(q => `<p>${esc(q.question)}${q.overLimit ? ' (질문 한도 초과: 규칙 미확인)' : ''}</p><ul>${q.options.map(o => `<li>${esc(o)}</li>`).join('')}</ul>`).join('')}</div>` : ''}
+    </section>
+
+    <section class="sec${sig.length + failed.length || holds.length ? ' next' : ''}">
+    ${sh('7', `오류 신호 <b>${sig.length + failed.length}건</b>`)}
+    <p class="small">실행 중 기대값 없이 잡힌 콘솔, 요청 오류다. 판정이 아니라 검토 대상이다. 오류가 난 행동 뒤의 검사가 실패했다면 그 실패가 앱 탓인지 자동화 탓인지 가르는 단서가 된다.${failed.length ? ' 열지 못한 페이지는 그 안의 기능을 검사하지 못했다는 뜻이다.' : ''}</p>
+    ${sig.length + failed.length ? `<table class="lst"><tr><th>경로</th><th class="c">응답</th><th>난 곳</th></tr>
+      ${sig.map(g => `<tr><td>${esc(g.kind === 'http' ? `${g.text.split(' ')[0]} ${host(g.path)}` : host(g.path))}<p class="small">${esc(SIGNAL_TEXT[g.kind] ?? g.kind)}${g.normal ? ', 정상 거절일 수 있음' : ''}${g.kind === 'http' ? '' : `: ${esc(clip(g.text, 120))}`}</p></td><td class="c"><b>${g.status ?? '—'}</b></td><td>시나리오 ${g.at.length}곳</td></tr>`).join('')}
+      ${failed.map(([u, kind, why]) => `<tr><td>${esc(host(u))}<p class="small">${esc(kind)}: ${esc(why)}</p></td><td class="c">—</td><td>${kind === '페이지 열기 실패' ? '탐색' : '화면 점검'}</td></tr>`).join('')}</table>` : '<p class="empty">이 도메인에서 잡힌 오류 신호와 열지 못한 페이지가 없다.</p>'}
+    ${sameAs.map(s => `<p class="small">${s}</p>`).join('')}
+    ${i === 0 && rep.signalsDropped ? `<p class="small">단계마다 수집 상한이 있어 수집 상한을 넘어 버린 신호 ${rep.signalsDropped}건은 목록에 없다.</p>` : ''}
+    </section>
+
+    <section class="sec">
+    ${sh('8', `판정하지 못한 항목 <b>${inc.length}건</b>`)}
+    <p class="small">끝까지 판정하지 못한 검사다. 결함이 없다는 뜻이 아니다. 항목별 목록은 부록 A.</p>
+    ${i === 0 ? `<div class="rate"><p class="big">${incompleteRate}%</p><div><p>검사 항목 ${judgedTotal}개 중 ${rep.incomplete.total}개를 판정하지 못했다.</p><p class="small">나머지는 버그 판정 ${rep.bugs.length}, 화면 판정 ${rep.visual.length}, 판단 보류 ${rep.hold.length}, 통과 ${rep.passed.checks}</p></div></div>` : ''}
+    ${inc.length ? `<table class="lst"><tr><th>사유</th><th class="r">건수</th></tr>${[...incBy].sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td><b>${esc(k)}</b><p class="small">${esc(meaningOf(k))}</p></td><td class="r big2">${n}</td></tr>`).join('')}</table>` : '<p class="empty">없음</p>'}
+    ${i === 0 && rep.actions.repeated.length ? `<h3 class="sub">같은 요소에서 반복된 행동 실패</h3><table class="lst">${rep.actions.repeated.map(x => `<tr><td>${esc(x.target)}</td><td>${x.failures}번</td></tr>`).join('')}</table>` : ''}
+    </section>
+    </div>`;
+  };
+
+  // 부록 A: 미완료 항목을 사유별로. 실행되지 않은 항목은 표, 분류 근거가 있는 항목은 문단.
+  const incompleteByReason = () => {
+    const g = new Map<string, ReportItem[]>();
+    for (const x of rep.incomplete.items) g.set(incompleteKind(x), [...g.get(incompleteKind(x)) ?? [], x]);
+    const ev = (x: ReportItem) => `${x.evidence.map(esc).join('<span class="gap"></span>')}`;
+    const expAct = (x: ReportItem) => x.check && x.check.read !== 'visual' && (x.check.expected !== undefined || x.check.actual !== undefined) ? `기대 ${esc(x.check.expected ?? '')} / 실제 ${esc(x.check.actual ?? '(읽지 못함)')}` : '';
+    return [...g].sort((a, b) => b[1].length - a[1].length).map(([k, xs]) => {
+      const plain = xs.every(x => !x.classification.reason && !x.evidence.length && !x.captureErrors);
+      return `<h3 class="sub line">${esc(k)} <b>${xs.length}건</b></h3>${plain
+        ? `<table class="lst fixed"><col style="width:12%"><col style="width:40%"><col style="width:34%"><col style="width:14%"><tr><th>항목</th><th>검사</th><th>기대와 실제</th><th>멈춘 원인</th></tr>${xs.map(x => `<tr><td>${esc(x.id)}</td><td>${esc(plainTitle(x.title))}<p class="small">${esc(host(x.page))}</p></td><td class="small">${expAct(x) || esc(x.observed)}</td><td>${esc(x.reason.match(/원인 ([^)]*)/)?.[1] ?? x.reason)}</td></tr>`).join('')}</table><p class="small">이 항목들은 실행되지 않아 증거 파일이 없다.</p>`
+        : xs.map(x => `<div class="card"><p><b>${esc(x.id)}</b><span class="gap"></span><b>${esc(plainTitle(x.title))}</b> <span class="small">${esc(host(x.page))}</span></p>
+          <p class="small"><span class="ink">${esc(x.observed)}</span><span class="gap"></span>${expAct(x)}</p>
+          ${x.classification.reason ? `<p>${esc(x.classification.reason)}</p>` : `<p>${esc(x.reason)}</p>`}${x.classification.error ? `<p class="small">${esc(x.classification.error)}</p>` : ''}${x.captureErrors ? `<p class="small">수집 실패: ${x.captureErrors.map(esc).join('; ')}</p>` : ''}
+          ${x.evidence.length ? `<p class="ev">${ev(x)}</p>` : ''}</div>`).join('')}`;
+    }).join('');
+  };
   // 부록 B: 페이지별로 한 줄씩.
   const auditByPage = (list: AuditItem[]) => {
     const g = new Map<string, AuditItem[]>();
     for (const a of list) g.set(a.page, [...g.get(a.page) ?? [], a]);
-    return list.length ? `<table class="small"><tr><th>페이지</th><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => xs.map((a, i) => `<tr>${i === 0 ? `<td rowspan="${xs.length}">${esc(host(page))}</td>` : ''}<td class="nw">${auditLevel(a)}</td><td>${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${a.viewport === 'mobile' ? '모바일' : '데스크톱'}</td><td>${esc(a.detail)}</td></tr>`).join('')).join('')}</table>` : '<p class="empty">없음</p>';
-  };
-  // 부록 A: 미완료 항목을 사유별로.
-  const incompleteByReason = () => {
-    const g = new Map<string, ReportItem[]>();
-    for (const x of rep.incomplete.items) {
-      const k = incompleteKind(x);
-      g.set(k, [...g.get(k) ?? [], x]);
-    }
-    return [...g].sort((a, b) => b[1].length - a[1].length).map(([k, xs]) => `<p class="gtitle">${esc(k)} (${xs.length})</p>
-      <table class="small fixed"><col style="width:9%"><col style="width:19%"><col style="width:34%"><col style="width:26%"><col style="width:12%"><tr><th>항목</th><th>검사·페이지</th><th>원래 결과</th><th>판정 사유·분류 근거</th><th>증거</th></tr>${xs.map(x => `<tr><td>${esc(x.id)}</td><td>${esc(plainTitle(x.title))}<br><span class="muted">${esc(host(x.page))}</span></td><td>${esc(x.observed)}${x.check && x.check.read !== 'visual' && (x.check.expected !== undefined || x.check.actual !== undefined) ? `<br>기대 ${esc(x.check.expected ?? '')} / 실제 ${esc(x.check.actual ?? '(읽지 못함)')}` : ''}</td><td>${esc(x.reason)}${x.classification.reason ? `<br>${esc(x.classification.reason)}` : ''}${x.classification.error ? `<br>${esc(x.classification.error)}` : ''}${x.captureErrors ? `<br>수집 실패: ${x.captureErrors.map(esc).join('; ')}` : ''}</td><td>${x.evidence.map(esc).join('<br>') || '없음'}</td></tr>`).join('')}</table>`).join('');
+    return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b> <span class="small">${xs.filter(a => a.level === 'ui_defect').length ? `UI 결함 ${xs.filter(a => a.level === 'ui_defect').length} ` : ''}${xs.filter(a => a.level !== 'ui_defect').length ? `개선 제안 ${xs.filter(a => a.level !== 'ui_defect').length}` : ''}</span></td></tr>${xs.map(a => `<tr class="${a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${auditLevel(a)}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
   };
   const obsByPage = () => {
     const g = new Map<string, string[]>();
     for (const o of rep.observations) g.set(o.page, [...g.get(o.page) ?? [], o.note]);
-    return [...g].map(([page, notes]) => `<p class="gtitle">${esc(host(page))}</p><ul>${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`).join('');
+    return [...g].map(([page, notes]) => `<h3 class="sub line">${esc(host(page))}</h3><ul class="dots">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`).join('');
   };
-
-  // 02 영역별 표: 영역(사이트 구조의 묶음)마다 페이지 종류, 검사한 페이지, 발견 수. 구조 정보가 없으면 예전처럼 종류 목록 하나.
+  // 부록 E 영역별 표: 영역(사이트 구조의 묶음)마다 페이지 종류, 검사한 페이지, 발견 수.
   const cov = new Map(rep.coverage.templates.map(t => [t.template, t]));
-  const areaName = (a: NonNullable<Report['areas']>[number]) => a.kind === 'hub' ? `${host(a.hub)}에서 이어지는 페이지` : a.kind === 'menu' ? '메뉴로 가는 페이지' : '전체';
-  const areaOfTemplate = (key: string) => rep.areas?.find(a => a.templates.some(t => t.template === key));
-  const n = (v: number, tone = '') => v ? `<b class="${tone}">${v}</b>` : '<span class="muted">0</span>';
+  const nz = (v: number) => v ? `<b>${v}</b>` : '<span class="faint">0</span>';
   const areaTable = () => {
     const areas = rep.areas ?? [{ hub: '', kind: 'all' as const, templates: rep.coverage.templates.map(t => ({ template: t.template, bugs: 0, ui: 0, hold: 0, improvements: 0 })) }];
-    return `<table class="list"><tr><th>페이지 종류</th><th>검사한 페이지</th>${rep.areas ? '<th class="nw">버그</th><th class="nw">UI 결함</th><th class="nw">보류</th><th class="nw">개선</th>' : ''}</tr>
-    ${areas.map(a => `${areas.length > 1 ? `<tr class="area"><td colspan="${rep.areas ? 6 : 2}">${esc(areaName(a))}</td></tr>` : ''}${a.templates.map(t => {
+    return `<table class="lst"><tr><th>페이지 종류</th><th>검사한 페이지</th>${rep.areas ? '<th class="c">버그</th><th class="c">UI 결함</th><th class="c">보류</th><th class="c">개선</th>' : ''}</tr>
+    ${areas.map(a => `${areas.length > 1 ? `<tr class="pg"><td colspan="${rep.areas ? 6 : 2}"><b>${esc(areaName(a))}</b></td></tr>` : ''}${a.templates.map(t => {
       const c = cov.get(t.template);
-      return `<tr><td>${esc(host(t.template))}${c?.conversations.some(x => x.planned) ? '' : ' <span class="muted">(계획 못 함)</span>'}</td><td>${c?.executedPages.length ? pageList(c.executedPages, 13) : '<span class="muted">실행된 페이지 없음</span>'}</td>${rep.areas ? `<td class="nw">${n(t.bugs, 'hi')}</td><td class="nw">${n(t.ui, 'uiv')}</td><td class="nw">${n(t.hold)}</td><td class="nw">${n(t.improvements)}</td>` : ''}</tr>`;
-    }).join('')}`).join('')}</table>
-    ${rep.areas && rep.areas.length > 1 ? '<p class="note">영역은 본문 링크로 이어진 페이지 묶음이다(헤더·메뉴·푸터 링크는 빼고 셈). 개수는 같은 시나리오를 하나로 묶은 발견 수이고, 품질 점검은 공통 영역 발견(05)을 뺀 수다.</p>' : ''}`;
+      return `<tr><td class="muted">${esc(host(t.template))}${c?.conversations.some(x => x.planned) ? '' : ' (계획 못 함)'}</td><td>${c?.executedPages.length ? pageList(c.executedPages, 13) : '<span class="muted">실행된 페이지 없음</span>'}</td>${rep.areas ? `<td class="c">${nz(t.bugs)}</td><td class="c">${nz(t.ui)}</td><td class="c">${nz(t.hold)}</td><td class="c">${nz(t.improvements)}</td>` : ''}</tr>`;
+    }).join('')}`).join('')}</table>`;
   };
+
   const pagesRun = new Set(rep.coverage.templates.flatMap(t => t.executedPages)).size;
-  const tile = (n: number | string, label: string, sub = '', tone = '') => `<div class="tile ${tone}"><p class="num">${n}</p><p class="tlabel">${label}</p>${sub ? `<p class="tsub">${sub}</p>` : ''}</div>`;
-  const row = (k: string, v: string) => `<tr><th>${k}</th><td>${v}</td></tr>`;
-  const date = r.name.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  const execPages = [...new Set(rep.coverage.templates.flatMap(t => t.executedPages))];
+  const dateM = r.name.match(/(\d{4})-(\d{2})-(\d{2})/);
   // 판정 항목 전체: 버그·시각 위반·보류·판정 못 함·통과(각각 report.json 개수). 버그 아님으로 끝난 자동화 실패는 판정 못 함에 이미 들어 있다.
   const judgedTotal = rep.bugs.length + rep.visual.length + rep.hold.length + rep.incomplete.total + rep.passed.checks;
   const incompleteRate = judgedTotal ? Math.round(rep.incomplete.total / judgedTotal * 100) : 0;
   const count = (o: Record<string, number | undefined>) => Object.entries(o).filter(([, n]) => n).map(([k, n]) => `${esc(LEVEL_TEXT[k as SystemLevel] ?? k)} ${n}`).join(', ') || '없음';
-  const bc = bugCounts(rep, domains);
-  const SIGNAL_TEXT: Record<string, string> = { http: '요청 오류 응답', console: '콘솔 오류', pageerror: '페이지 스크립트 오류', requestfailed: '요청 실패' };
-  // 05 표: 종류 | 응답 | 경로 | 난 곳. 실행 중 오류 신호, 열지 못한 페이지, 화면 점검을 못 한 페이지를 한 표에.
-  const errorRows = (d: string) => [
-    ...rep.errorSignals.filter(g => signalOrigin(g) === d).map(g => [SIGNAL_TEXT[g.kind] ?? g.kind, `${g.status ? `${g.status} ` : ''}${g.text}${g.normal ? ' (정상 거절일 수 있음)' : ''}`, host(g.path), `시나리오 ${g.at.length}곳`]),
-    ...rep.coverage.failedUrls.filter(u => lineOrigin(u) === d).map(u => ['페이지 열기 실패', '열지 못해 그 페이지를 탐색·검사하지 못함', host(u), '탐색']),
-    ...rep.auditErrors.filter(e => lineOrigin(e) === d).map(e => ['화면 점검 실패', e.replace(/^.*?: /, ''), host(e.match(/^(.*?): /)?.[1] ?? e), '화면 점검']),
-  ];
-  const domainBlock = (d: string, i: number) => {
-    const fs = findings.filter(g => originOf(g[0].page) === d);
-    const impF = fs.filter(g => g[0].level === 'improvement').length;
-    const holds = rep.hold.filter(x => originOf(x.page) === d);
-    const inc = rep.incomplete.items.filter(x => originOf(x.page) === d);
-    const ui = rep.uiDefects.filter(a => originOf(a.page) === d), imp = rep.improvements.filter(a => originOf(a.page) === d);
-    const sig = rep.errorSignals.filter(g => signalOrigin(g) === d), normal = sig.filter(g => g.normal).length;
-    const rows = errorRows(d);
-    const failed = rows.length - sig.length;
-    const qs = rep.questions.filter(q => originOf(q.page) === d || (i === 0 && !domains.includes(originOf(q.page))));
-    const incBy = new Map<string, number>();
-    for (const x of inc) incBy.set(incompleteKind(x), (incBy.get(incompleteKind(x)) ?? 0) + 1);
-    const c = bc.byOrigin.find(o => o.origin === d);
-    return `<div class="domain${i ? ' next' : ''}">
-    <p class="dname">${shown.length > 1 ? `도메인 ${i + 1}/${shown.length}` : '도메인'} · ${esc(d)}</p>
-    <h2><span class="no">03</span>버그 (${c?.total ?? 0})</h2>
-    <p class="note">${(Object.keys(BUG_TYPE_TEXT) as BugType[]).map(t => `${BUG_TYPE_TEXT[t]} ${c?.[t] ?? 0}`).join(' · ')}. 시나리오 검사의 발견마다 재현 방법과 대상별 기대·실제를 적고, 화면 점검 결함은 아래 표로 묶는다. 화면 판정(시각 판정 (${rep.visual.filter(x => originOf(x.page) === d).length})건)은 화면을 보고 조건마다 판정한 AI 판정이다.${impF ? ` 화면 판정 개선 제안 ${impF}개는 버그 수에 넣지 않고 함께 보인다.` : ''}</p>
-    ${i === 0 ? (rep.commonNotices ?? []).map(n => `<p class="note"><b>같은 화면 알림</b> — 발견 ${n.findings.map(k => findings.findIndex(g => findingKey(g[0]) === k) + 1).filter(x => x > 0).sort((a, b) => a - b).join(', ')}의 실패 시점 화면 알림에 같은 글자가 보였다: “${esc(clip(n.text, 120))}”. 한 원인에서 나온 증상일 수도, 늘 떠 있는 알림일 수도 있으니 함께 확인한다(판정은 그대로).</p>`).join('') : ''}
-    ${fs.length ? fs.map(g => finding(g, findings.indexOf(g) + 1)).join('') : '<p class="empty">시나리오 검사에서 버그·화면 결함으로 판정한 발견이 없다.</p>'}
-    <h4 class="audit">화면 점검 — UI 결함 (${ui.length}) · 개선 제안 (${imp.length})</h4>
-    <p class="note">페이지마다 브라우저가 계산한 점검이다(AI 없음). 조작을 막으면 UI 결함(깨진 링크는 이동 결함), 아니면 개선 제안이다. 새로 열어 다시 점검해도 같았던 것만 센다. 건수는 페이지마다 센 것이고, 버그 수(02)에는 같은 대상을 한 번만 넣었다. 한 줄씩은 부록 B.</p>
-    ${auditSummary([...ui, ...imp])}
-    ${i === 0 && rep.commonAudit?.length ? `<p class="gtitle">공통 영역 발견 (${rep.commonAudit.length}종)</p><p class="note">방문한 페이지 대부분(60% 이상)에서 같은 요소에 나온 점검 발견이다. 헤더·메뉴·푸터 같은 공통 영역 문제라 고치면 모든 페이지에서 함께 사라진다. 위 건수에는 페이지마다 들어 있다.</p>
-    <table class="small"><tr><th class="nw">구분</th><th>종류</th><th class="nw">화면</th><th>내용</th><th class="nw">페이지</th></tr>${rep.commonAudit.map(a => `<tr><td class="nw">${auditLevel(a as AuditFinding)}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${a.viewport === 'mobile' ? '모바일' : '데스크톱'}</td><td>${esc(a.detail)}</td><td class="nw">${a.pages}곳</td></tr>`).join('')}</table>` : ''}
-    ${i === 0 && rep.auditUnconfirmed.length ? `<p class="note">확인하지 못한 점검 발견 (${rep.auditUnconfirmed.length})건은 결함 건수에 넣지 않았다(부록 B).</p>` : ''}
+  const loginShort = r.scope.login.startsWith('로그인 안 함') ? '비로그인' : r.scope.login.startsWith('로그인 실패') ? '로그인 실패(비로그인)' : '테스트 계정 로그인';
+  const viewportText = (r.viewports ?? ['desktop']).map(v => v === 'mobile' ? `모바일(폭 ${MOBILE.width}px)` : '데스크톱').join('과 ');
+  const pageSum = bc.byPage.reduce((n, p) => n + p.total, 0);
+  const noBug = execPages.filter(p => !bc.byPage.some(b => b.page === p));
+  const tail = (s: string) => s.split(' — ').slice(1).join(' — ');
 
-    <h2><span class="no">04</span>판단 보류 (${holds.length})</h2>
-    <p class="note">결함인지 정상인지 시스템이 정하지 못해 사람의 확인이 필요한 항목이다. 같은 검사를 여러 페이지에서 했으면 한 번만 적는다.</p>
-    ${holds.length ? holdList(holds) : '<p class="empty">없음</p>'}
-    ${qs.length ? `<p class="gtitle">답을 기다리는 업무 규칙 질문 (${qs.length})</p><ul>${qs.map(q => `<li>${esc(q.question)} — 선택지: ${q.options.map(esc).join(' / ')}${q.overLimit ? ' (질문 한도 초과: 규칙 미확인)' : ''}</li>`).join('')}</ul>` : ''}
-
-    <h2><span class="no">05</span>오류 신호 (${rows.length})</h2>
-    <p class="why">${rows.length ? `실행 중 기대값 없이 잡힌 콘솔·요청 오류 ${sig.length}건${normal ? `(이 중 401·403·422처럼 검사 의도대로의 거절일 수 있는 것 ${normal}건)` : ''}${failed ? `과 열지 못했거나 점검하지 못한 페이지 ${failed}곳` : ''}이 있다. 오류 신호는 판정이 아니라 검토 대상이다. 오류가 난 행동 뒤의 검사가 실패했다면 그 실패가 앱 탓인지 자동화 탓인지 가르는 단서가 되고, 열지 못한 페이지는 그 안의 기능을 검사하지 못했다는 뜻이다.` : '이 도메인에서 잡힌 오류 신호와 열지 못한 페이지가 없다.'}${i === 0 && rep.signalsDropped ? ` 단계마다 수집 상한이 있어 수집 상한을 넘어 버린 신호 ${rep.signalsDropped}건은 목록에 없다.` : ''}</p>
-    ${rows.length ? `<table class="small"><tr><th class="nw">종류</th><th>응답</th><th>경로</th><th class="nw">난 곳</th></tr>${rows.map(x => `<tr><td class="nw">${esc(x[0])}</td><td>${esc(x[1])}</td><td>${esc(x[2])}</td><td class="nw">${esc(x[3])}</td></tr>`).join('')}</table>` : ''}
-
-    <h2><span class="no">06</span>판정하지 못한 항목 (${inc.length})</h2>
-    <p class="note">끝까지 판정하지 못한 검사다. 결함이 없다는 뜻이 아니다. 항목별 목록은 부록 A.</p>
-    ${inc.length ? `<table><tr><th>사유</th><th class="nw">건수</th><th>뜻</th></tr>${[...incBy].sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${esc(k)}</td><td class="nw">${n}</td><td>${esc(meaningOf(k))}</td></tr>`).join('')}</table>` : '<p class="empty">없음</p>'}
-    </div>`;
-  };
-  const viewportText = (r.viewports ?? ['desktop']).map(v => v === 'mobile' ? `모바일(폭 ${MOBILE.width}px)` : '데스크톱').join('·');
-  const execPages = [...new Set(rep.coverage.templates.flatMap(t => t.executedPages))];
-
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>QA 보고서 ${esc(r.name)}</title><style>
-    :root { --accent: #1d5e73; --ink: #1f2a30; --muted: #66757d; --line: #d9e2e7; --head: #e8eff3; --soft: #f5f8fa;
-      --high: #b3261e; --medium: #c77700; --hold: #4a5bb5; --incomplete: #7a858b; --ok: #2e7d4f; --ui: #7b3fc4; }
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(r.title ?? host(r.startUrl))} 검사 보고서</title><style>
+    :root { --ink: #23272c; --muted: #5e646b; --light: #8c9198; --faint: #b4b8bd; --line: #d6d9dd; --box: #f2f3f4; --red: #b42318;
+      --med: #f7dedb; --vis: #dce7f4; --vis-ink: #21497a; --fn: #3e5c8a; --rt: #2f7f79; --ui: #7a5a9a; --in: #9a7b2f; }
     * { box-sizing: border-box; }
-    body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; font-size: 10.5px; line-height: 1.6; color: var(--ink); margin: 0; }
-    @media screen { body { max-width: 900px; margin: 0 auto; padding: 24px 28px 60px; } }
-    /* 쪽 나눔은 표지 뒤와 부록 앞에만 둔다. 나머지는 이어서 흐르고, 내용 덩어리는 쪽 경계에서 쪼개지지 않게 묶는다(넘친 몇 줄만 다음 쪽에 남는 빈 쪽을 막는다). */
-    .cover { break-after: page; } .appendix { break-before: page; }
-    .finding { border-top: 2px solid var(--line); padding-top: 14px; margin-top: 26px; }
-    .head, .check, table.steps, img, .group, table.kv { break-inside: avoid; }
-    .finding h3, .finding .kicker, h4 { break-after: avoid; }
-    h1 { font-size: 26px; font-weight: 400; margin: 4px 0 2px; }
-    .subtitle { font-size: 13px; color: var(--accent); margin: 0 0 4px; word-break: break-all; }
-    h2 { font-size: 16px; font-weight: 400; color: var(--accent); margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); break-after: avoid; }
-    .appendix > h2:first-of-type { margin-top: 0; }
-    h2 .no { font-variant-numeric: tabular-nums; margin-right: 8px; color: var(--muted); }
-    h3 { font-size: 15px; font-weight: 500; margin: 2px 0 2px; line-height: 1.4; } .sub { margin: 0 0 10px; color: var(--muted); }
-    h4 { font-size: 11px; color: var(--accent); margin: 14px 0 4px; font-weight: 600; break-after: avoid; }
-    .kicker { font-size: 9px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; margin: 0; }
-    .note, .muted { color: var(--muted); } .note { font-size: 9.5px; } .empty { color: var(--muted); } .quote { color: var(--muted); }
-    .gtitle { font-weight: 600; margin: 12px 0 4px; break-after: avoid; } .group { break-inside: avoid; }
-    table { border-collapse: collapse; width: 100%; margin: 4px 0 8px; }
-    th { background: var(--head); color: #3d4b52; font-weight: 400; font-size: 9.5px; }
-    td, th { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); word-break: break-word; }
-    tr { break-inside: avoid; }
-    table.kv th { width: 92px; background: none; color: var(--muted); }
-    table.small td, table.small th { padding: 4px 6px; font-size: 9px; }
-    /* 긴 원래 결과(목록 JSON 등)가 자동 너비를 차지해 나머지 열이 한 글자 폭으로 눌리지 않게 열 너비를 고정한다. */
+    body { font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; font-size: 9pt; line-height: 1.6; color: var(--ink); margin: 0; }
+    @media screen { body { max-width: 840px; margin: 0 auto; padding: 32px 36px 60px; } }
+    p { margin: 0; } b, .strong { font-weight: 600; } .red { color: var(--red); } .muted { color: var(--muted); } .light { color: var(--light); } .faint { color: var(--faint); } .ink { color: var(--ink); }
+    .small { font-size: 7.8pt; color: var(--muted); } .gap { display: inline-block; width: 18px; } .empty { color: var(--light); margin: 6px 0; }
+    a { color: inherit; text-decoration: none; }
+    /* 표지 */
+    .brand { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); }
+    .brand b { font-size: 11.5pt; } .brand .q { font-size: 7.8pt; color: var(--muted); } .brand .date { margin-left: auto; font-size: 8.2pt; color: var(--muted); }
+    .logo { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; } .logo i { display: block; width: 3px; background: var(--ink); }
+    .logo i:nth-child(1) { height: 6px; background: var(--light); } .logo i:nth-child(2) { height: 9px; } .logo i:nth-child(3) { height: 12px; }
+    h1.site { font-size: 30pt; font-weight: 700; margin: 34px 0 2px; line-height: 1.2; } .url { color: var(--light); font-size: 8.2pt; margin-bottom: 26px; word-break: break-all; }
+    .sh { display: flex; align-items: baseline; gap: 18px; margin: 30px 0 10px; break-after: avoid; } .sh .no { color: var(--light); font-size: 11.5pt; min-width: 12px; }
+    .sh h2 { font-size: 11.5pt; font-weight: 700; margin: 0; } .sh .right { margin-left: auto; font-size: 8.2pt; color: var(--muted); } .sh .right b { font-size: 12pt; color: var(--ink); }
+    .lead { font-size: 10pt; margin-bottom: 4px; } .lead .muted { color: var(--muted); }
+    .counts { display: grid; grid-template-columns: repeat(4, 1fr) 1.2fr; align-items: start; margin-top: 6px; }
+    .cnt .big { font-size: 25pt; font-weight: 600; line-height: 1.15; margin-bottom: 4px; } .cnt.zero, .cnt.zero b { color: var(--faint); } .cnt.zero .dot { opacity: .45; }
+    .cnt.total { background: var(--box); padding: 8px 14px 12px; }
+    .dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; } .t-function { background: var(--fn); } .t-routing { background: var(--rt); } .t-ui { background: var(--ui); } .t-input { background: var(--in); }
+    /* 표 */
+    table { border-collapse: collapse; width: 100%; margin: 4px 0 10px; }
+    th { font-weight: 400; color: var(--light); font-size: 7.5pt; text-align: left; padding: 4px 8px 6px; border-bottom: 1px solid var(--ink); }
+    td { padding: 7px 8px; vertical-align: top; font-size: 8.4pt; word-break: break-word; } tr { break-inside: avoid; }
+    .c { text-align: center; } .r { text-align: right; } td.nw, th.nw { white-space: nowrap; } td.big2 { font-size: 12.5pt; font-weight: 600; }
     table.fixed { table-layout: fixed; } table.fixed td { overflow-wrap: anywhere; }
-    td.nw, th.nw, table.list td:first-child { white-space: nowrap; }
-    tr.area td { background: var(--soft); color: var(--accent); font-weight: 600; padding-top: 8px; } b.hi { color: var(--high); } b.uiv { color: var(--ui); }
-    .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 14px 0 6px; }
-    .tile { border: 1px solid var(--line); border-top: 3px solid var(--accent); padding: 8px 10px; }
-    .tile.high { border-top-color: var(--high); } .tile.ui { border-top-color: var(--ui); } .tile.hold { border-top-color: var(--hold); } .tile.incomplete { border-top-color: var(--incomplete); } .tile.ok { border-top-color: var(--ok); }
-    .num { font-size: 22px; margin: 0; line-height: 1.2; } .tlabel { margin: 0; font-size: 10px; } .tsub { margin: 0; font-size: 9px; color: var(--muted); }
-    .badge { white-space: nowrap; display: inline-block; font-size: 9px; font-weight: 400; padding: 1px 6px; border-radius: 3px; color: #fff; background: var(--incomplete); vertical-align: 2px; }
-    .badge.bug_high { background: var(--high); } .badge.bug_medium { background: var(--medium); } .badge.hold { background: var(--hold); }
-    .badge.ui_defect, .badge.improvement { background: var(--ui); } .badge.not_bug { background: var(--ok); }
-    .check { margin-top: 10px; } .check + .check { border-top: 1px dashed var(--line); padding-top: 6px; }
-    .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 4px; }
-    .compare > div { border: 1px solid var(--line); border-left: 3px solid var(--ok); padding: 6px 10px; } .compare .act { border-left-color: var(--high); }
-    .compare .label { margin: 0; font-size: 9px; color: var(--muted); } .compare p { margin: 2px 0; word-break: break-all; } .compare .from { font-size: 9px; color: var(--muted); }
-    table.steps td:first-child { width: 28px; color: var(--muted); }
-    ol.criteria { padding-left: 18px; margin: 4px 0; }
-    img { display: block; max-width: 100%; max-height: 300px; border: 1px solid var(--line); margin: 10px 0; }
-    ul, ol { margin: 0; padding-left: 16px; }
-    .domain.next { break-before: page; } h2 + .note, h2 + .why { break-after: avoid; }
-    .dname { color: #fff; background: var(--accent); padding: 4px 10px; margin: 0 0 4px; font-size: 11px; break-after: avoid; }
-    .tile.function { border-top-color: var(--medium); } .tile.routing { border-top-color: var(--hold); } .tile.input { border-top-color: var(--ok); }
-    .tno { font-weight: 600; margin: 8px 0 0; break-after: avoid; } .why { margin: 2px 0 8px; } h4.audit { margin-top: 24px; }
-    .from { font-size: 9px; color: var(--muted); } table.kv td ol.criteria { margin: 0; }
-    .appendix h2 { font-size: 14px; } .appendix .rec { break-inside: avoid; border-bottom: 1px solid var(--line); padding: 4px 0; font-size: 9px; word-break: break-all; }
+    table.pages td { padding: 5px 8px; } table.pages .tot { background: var(--box); text-align: center; } table.pages td.n { text-align: center; }
+    table.pages tr.sum td { border-top: 1px solid var(--ink); font-weight: 600; } table.pages td.z { color: var(--faint); font-weight: 400; }
+    tr.pg td { padding-top: 14px; border-bottom: 1px solid var(--line); } tr.soft td { color: var(--muted); }
+    table.flist td:first-child { width: 72px; } table.flist td { padding: 9px 8px; }
+    /* 배지 */
+    .fb { display: inline-block; padding: 2px 9px; font-size: 8.2pt; font-weight: 600; border-radius: 2px; white-space: nowrap; background: var(--box); color: var(--muted); }
+    .fb.bug_high { background: var(--red); color: #fff; } .fb.bug_medium { background: var(--med); color: var(--red); } .fb.ui_defect, .fb.improvement { background: var(--vis); color: var(--vis-ink); }
+    .chip { font-size: 7.5pt; color: var(--muted); white-space: nowrap; } .chip::before { content: ""; display: inline-block; width: 14px; height: 8px; margin-right: 5px; vertical-align: -1px; background: var(--box); }
+    .chip.bug_high::before { background: var(--red); } .chip.bug_medium::before { background: var(--med); } .chip.ui_defect::before, .chip.improvement::before { background: var(--vis); }
+    /* 도메인·구역 */
+    .cover, .domain.next, .sec.next, .ap { break-before: page; } .cover { break-before: auto; break-after: page; }
+    .dline { padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 8.4pt; } .dline .light { margin-right: 8px; }
+    h3.sub { font-size: 9.2pt; font-weight: 700; margin: 22px 0 4px; break-after: avoid; } h3.sub b { margin-left: 8px; } h3.sub .small { font-weight: 400; margin-left: 10px; }
+    h3.sub.line { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+    /* 발견 한 쪽 */
+    .finding { break-before: page; }
+    .finding h3 { font-size: 11.5pt; font-weight: 700; margin: 0 0 6px; line-height: 1.45; }
+    .row { display: grid; grid-template-columns: 112px 1fr; gap: 12px; margin: 12px 0; break-inside: avoid; } .row.rule { border-top: 1px solid var(--ink); padding-top: 12px; margin-top: 16px; }
+    .lbl { color: var(--muted); } .lbl.strong { color: var(--ink); } .meta { margin-bottom: 2px; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } .box { background: var(--box); padding: 8px 10px; } .lab { font-size: 7.5pt; color: var(--light); }
+    ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; } ol.steps li { counter-increment: s; padding: 2px 0 2px 22px; text-indent: -22px; }
+    ol.steps li::before { content: counter(s); display: inline-block; width: 22px; text-indent: 0; color: var(--light); }
+    figure { margin: 12px 0 0; break-inside: avoid; } figure img { display: block; width: 100%; max-height: 260px; object-fit: contain; object-position: left top; } .cap { font-size: 7.5pt; color: var(--light); margin-top: 4px; }
+    h4 { font-size: 9pt; font-weight: 700; margin: 22px 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); break-after: avoid; }
+    .trow { display: grid; grid-template-columns: 112px 1fr 1fr; gap: 4px; margin: 6px 0; break-inside: avoid; } .trow > div:first-child { padding-right: 6px; }
+    ol.crit { padding-left: 16px; margin: 0 0 8px; } ol.crit li { margin-bottom: 8px; } ol.crit li::marker { color: var(--light); }
+    /* 보류·질문·비율 */
+    .hold { border-top: 1px solid var(--ink); padding-top: 10px; margin-top: 14px; break-inside: avoid; } .hh { margin-bottom: 6px; } .hh .small { margin-left: 8px; }
+    table.kv { margin: 0; } table.kv th { width: 112px; border: none; padding: 3px 0; color: var(--muted); font-size: 8.4pt; vertical-align: top; } table.kv td { padding: 3px 0; }
+    .qbox { background: var(--box); padding: 12px 16px; margin-top: 22px; break-inside: avoid; } .qbox .strong { margin-bottom: 4px; } .qbox ul { margin: 4px 0 6px; padding-left: 16px; }
+    .rate { display: flex; align-items: center; gap: 40px; margin: 22px 0 18px; } .rate .big { font-size: 25pt; font-weight: 700; }
+    /* 부록 */
+    .kicker { font-size: 7.8pt; color: var(--muted); margin-bottom: 6px; }
+    .ap h2 { font-size: 14pt; font-weight: 700; margin: 0 0 4px; } .ap > .small:first-of-type { margin-bottom: 14px; }
+    .card { border-top: 1px solid var(--line); padding: 10px 0; break-inside: avoid; } .card p { margin-bottom: 4px; } .ev { font-size: 7.5pt; color: var(--light); word-break: break-all; }
+    ul.dots { padding-left: 16px; margin: 6px 0 0; } ul.dots li { margin-bottom: 4px; } ul.dots li::marker { color: var(--faint); }
+    .rec { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; break-inside: avoid; } .fh { margin: 22px 0 6px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); break-after: avoid; } .fh .fb { margin-right: 10px; }
+    .links { font-size: 7.8pt; color: var(--muted); } .links span { margin-right: 16px; display: inline-block; }
   </style></head><body>
 
-  <section class="sheet cover">
-    <p class="kicker">WebTestPilot · QA Report${date ? ` · ${esc(date)}` : ''}</p>
-    <h1>웹 사이트 검사 결과 보고서</h1>
-    <p class="subtitle">${r.title ? `${esc(r.title)} — ` : ''}${esc(r.startUrl)}</p>
-    <h2><span class="no">01</span>검사 범위</h2>
-    <table class="kv">
-      ${row('총 검사 범위', `도메인 ${domains.length}개 (${domains.map(esc).join(', ')}) · 발견한 페이지 종류 ${rep.coverage.templates.length}개 · 시나리오 실행 페이지 ${pagesRun}곳${r.endReason === 'completed' ? '' : ' · 일부 페이지 종류는 계획 못 함(부록 D)'}`)}
-      ${row('실행 경로', execPages.length ? pageList(execPages, 12) : '<span class="muted">실행된 페이지 없음</span>')}
-      ${row('시나리오·행동', `시나리오 ${r.scenarios ? `${r.scenarios.planned}개 계획 · ${r.scenarios.started}개 시작` : '—'}<br>행동 ${actionText(rep.actions)}`)}
-      ${row('검사 항목', `${judgedTotal}개 — 버그 판정 ${rep.bugs.length} · 화면 판정 ${rep.visual.length} · 통과 ${rep.passed.checks} · 판단 보류 ${rep.hold.length} · 미완료 ${rep.incomplete.total} (판정 못 한 비율 ${incompleteRate}%)`)}
-      ${row('시간·비용', `${r.durationMs !== undefined ? `${Math.round(r.durationMs / 60000)}분` : '기록 없음'} · ${r.spentUsd !== undefined ? `추정 사용액 $${r.spentUsd.toFixed(2)}${r.budgetUsd ? ` / 예산 $${r.budgetUsd}` : ''} (토큰 사용량 기준 추정)` : '비용 기록 없음'}`)}
-      ${row('검사 조건', `${esc(r.scope.login.split(/ — |\(/)[0])} · 쓰기 요청 ${esc(r.scope.writes.split(' — ')[0])} · 화면 크기 ${viewportText} · 요구사항 ${rep.coverage.requirements.length ? `${rep.coverage.requirements.length}개` : '없음(사이트를 탐색해 기대 동작을 정함)'}`)}
-    </table>
-    <h2><span class="no">02</span>버그 개수</h2>
-    <div class="tiles">
-      ${tile(bc.total, '총 버그', `시나리오 발견 ${bc.total - new Set(rep.uiDefects.map(a => `${originOf(a.page)}|${a.kind}|${a.viewport}|${a.target}`)).size} · 화면 점검 ${new Set(rep.uiDefects.map(a => `${originOf(a.page)}|${a.kind}|${a.viewport}|${a.target}`)).size}`, 'high')}
-      ${(Object.keys(BUG_TYPE_TEXT) as BugType[]).map(t => tile(bc[t], `${BUG_TYPE_TEXT[t]} 버그`, '', t)).join('')}
-    </div>
-    <table class="list"><tr><th>도메인</th><th class="nw">총</th>${(Object.keys(BUG_TYPE_TEXT) as BugType[]).map(t => `<th class="nw">${BUG_TYPE_TEXT[t]}</th>`).join('')}</tr>
-      ${bc.byOrigin.map(o => `<tr><td>${esc(o.origin)}</td><td class="nw">${n(o.total, 'hi')}</td>${(Object.keys(BUG_TYPE_TEXT) as BugType[]).map(t => `<td class="nw">${n(o[t])}</td>`).join('')}</tr>`).join('')}</table>
-    <p class="note">버그는 발견 단위로 센다: 같은 시나리오를 여러 페이지에서 실행했거나 검사 여러 개가 실패해도 하나, 화면 점검 결함은 같은 종류·화면·대상을 하나로 센다. 개선 제안(${rep.visual.filter(x => x.level === 'improvement').length + rep.improvements.length}건)과 판단 보류(${rep.hold.length}건)는 넣지 않는다.
-      유형은 검사 기록으로 나눈다: 입력 규칙이나 값을 넣은 뒤의 결과 확인은 입력 검증, 이동·없는 페이지·깨진 링크·주소 확인은 라우팅, 시각 판정과 화면 점검은 UI, 나머지는 기능.</p>
-    <p class="note">판정은 시스템 판정이다. 통과한 검사는 사이트 전체가 정상이라는 뜻이 아니며, 최종 결함 여부는 사람이 확인한다.</p>
+  <section class="cover">
+    <div class="brand"><span class="logo"><i></i><i></i><i></i></span><b>WebTestPilot</b><span class="q">QA 보고서</span>${dateM ? `<span class="date">${dateM[1]}년 ${Number(dateM[2])}월 ${Number(dateM[3])}일</span>` : ''}</div>
+    <h1 class="site">${esc(r.title ?? host(r.startUrl))}</h1>
+    <p class="url">${esc(r.startUrl)}</p>
+    ${sh('1', '검사 범위', `${r.spentUsd !== undefined ? `<b>$${r.spentUsd.toFixed(2)}</b> ` : ''}${r.durationMs !== undefined ? `${Math.round(r.durationMs / 60000)}분 소요` : ''}`)}
+    <p class="lead"><b>${pagesRun}곳 검사</b> <span class="muted">(페이지 종류 ${rep.coverage.templates.length}개, 도메인 ${domains.length}개)</span><span class="gap"></span><b>${esc(loginShort)}, 쓰기 ${policyWord(r.scope.writes)}</b> 상태로 ${viewportText}에서 검사</p>
+    <p class="small">${rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고 사이트를 탐색해 다른 기능도 검사했다.` : '요구사항 없이 사이트를 탐색해 기대 동작을 정했다.'} 검사 항목 중 <b class="ink">${incompleteRate}%</b>는 판정하지 못했다.${r.endReason === 'completed' ? '' : ' 일부 페이지 종류는 계획하지 못했다(부록 D).'}</p>
+
+    ${sh('2', '버그 개수')}
+    <div class="counts">${TYPES.map(t => `<div class="cnt${bc[t] ? '' : ' zero'}"><p class="big">${bc[t]}</p><p>${dot(t)}<b>${BUG_TYPE_TEXT[t]}</b></p></div>`).join('')}
+      <div class="cnt total"><p class="big">${bc.total}</p><p><b>합계</b></p><p class="small">시나리오 검사에서<br>판정한 발견</p></div></div>
+    ${rep.uiDefects.length ? `<p class="small" style="margin-top:8px">AI 판정 없이 브라우저가 계산한 화면 점검 결함 ${mergeAudit(rep.uiDefects).length}건(링크 가림, 글자 대비 등)은 버그 수에 넣지 않고 5장(버그 목록 다음 쪽)에 따로 적었다.</p>` : ''}
+    ${bc.byOrigin.length > 1 ? `<table class="lst"><tr><th>도메인</th><th class="c">총</th>${TYPES.map(t => `<th class="c">${BUG_TYPE_TEXT[t]}</th>`).join('')}</tr>${bc.byOrigin.map(o => `<tr><td>${esc(o.origin)}</td><td class="c"><b>${o.total}</b></td>${TYPES.map(t => `<td class="c">${nz(o[t])}</td>`).join('')}</tr>`).join('')}</table>` : ''}
+
+    ${sh('3', '페이지별 버그 수')}
+    ${bc.byPage.length ? `<table class="lst pages"><tr><th>페이지</th><th class="tot">합계</th>${TYPES.map(t => `<th class="c">${dot(t)}${BUG_TYPE_TEXT[t]}</th>`).join('')}</tr>
+      ${bc.byPage.map(p => `<tr><td>${esc(domains.length > 1 ? p.page : host(p.page))}</td><td class="tot"><b>${p.total}</b></td>${TYPES.map(t => `<td class="n${p[t] ? '' : ' z'}">${p[t] ? `<b>${p[t]}</b>` : 0}</td>`).join('')}</tr>`).join('')}
+      <tr class="sum"><td>합계</td><td class="tot">${pageSum}</td>${TYPES.map(t => `<td class="n${bc.byPage.some(p => p[t]) ? '' : ' z'}">${bc.byPage.reduce((n, p) => n + p[t], 0)}</td>`).join('')}</tr></table>
+      ${pageSum > bc.total ? `<p class="small">한 버그가 여러 페이지에 나오면 페이지마다 셌다. 그래서 합계(${pageSum})가 버그 수(${bc.total})보다 많다.</p>` : ''}` : '<p class="empty">버그가 나온 페이지가 없다.</p>'}
+    ${noBug.length ? `<p class="lead" style="margin-top:10px"><b>버그 없음 ${noBug.length}곳</b><span class="gap"></span><span class="muted">${pageList(noBug, 12)}</span></p>` : ''}
   </section>
 
   ${shown.map(domainBlock).join('')}
 
-  <section class="appendix">
-  <p class="kicker">부록 · 원자료와 내부 기록</p>
-  <h2>A. 판정하지 못한 항목</h2>${rep.incomplete.items.length ? incompleteByReason() : '<p class="empty">없음</p>'}
-  ${rep.actions.repeated.length ? `<p class="gtitle">같은 요소에서 반복된 행동 실패</p><table class="list"><tr><th>요소</th><th>실패</th></tr>${rep.actions.repeated.map(x => `<tr><td>${esc(x.target)}</td><td>${x.failures}번</td></tr>`).join('')}</table>` : ''}
-  <h2>B. 품질 점검 발견 (페이지별)</h2>${auditByPage([...rep.uiDefects, ...rep.improvements])}
-  ${rep.auditUnconfirmed.length ? `<p class="gtitle">확인하지 못한 점검 발견 (${rep.auditUnconfirmed.length})</p><p class="note">다시 열어 점검했을 때 나오지 않았거나 화면이 안정되지 않았다. 결함 건수에 넣지 않는다.</p>${auditByPage(rep.auditUnconfirmed)}` : ''}
-  <h2>C. 탐색 중 관찰한 이상 (${rep.observations.length})</h2>${rep.observations.length ? obsByPage() : '<p class="empty">없음</p>'}
-  <h2>D. 실행 정보</h2>
-  <table class="kv">
-    ${row('실행', esc(r.name))}${row('허용 origin', r.origins.map(esc).join(', '))}
-    ${row('검사 방식', rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고, 사이트를 탐색해 찾은 다른 기능도 기대 동작을 정해 실제 브라우저로 실행했다.` : '요구사항 없이 사이트를 탐색해 기능을 찾고, 찾은 기능마다 기대 동작을 정해 실제 브라우저로 실행했다.')}
-    ${row('페이지 종류', `${rep.coverage.templates.length}개 (${r.endReason === 'completed' ? '발견한 종류를 모두 계획함' : `일부 계획 못 함 — ${r.incompleteReasons.map(esc).join('; ') || '사유 없음'}`})`)}
-    ${row('쓰기 요청', esc(r.scope.writes))}${row('로그인', esc(r.scope.login))}${row('초기화', esc(r.scope.reset))}
-    ${row('검사하지 않은 것', '터치 전용 동작, iframe·shadow DOM 안, 앱 설정에 없는 로그인 이후 기능')}
-    ${row('증거 수집 실패', `${rep.evidenceGaps.total}건`)}
-    ${r.models ? row('모델', `계획 ${esc(r.models.plan)}, 분류 ${esc(r.models.triage)}`) : ''}
-    ${r.spentUsd !== undefined ? row('비용(추정)', `$${r.spentUsd.toFixed(2)}${r.budgetUsd ? ` / 한도 $${r.budgetUsd}` : ''} — 토큰 사용량 기준 추정`) : ''}
-    ${row('판정 파일', `${esc(r.verdicts.file)} (${r.verdicts.stage === 'done' ? '판정 완료' : `판정 미완료: ${esc(r.verdicts.stage)} 단계 — 임시 결과`})${r.verdicts.later.length ? `. 이후 재판정: ${r.verdicts.later.map(l => `${esc(l.file)} ${esc(l.stage)}`).join(', ')}` : ''}`)}
-    ${row('판정 집계', `요구사항 ${count(rep.system.requirement)} · 자율 ${count(rep.system.autonomous)} · 다른 페이지 실행 ${count(rep.system.variant)} · 준비 확인 ${count(rep.system.preparation)}`)}
-    ${rep.headlines ? row('AI 발견 제목', `${Object.keys(rep.headlines).length}개 사용${rep.headlinesRejected ? `, ${rep.headlinesRejected}개 버림(판정 데이터가 바뀌었거나 지문 형식이 다르거나 사실 대조 실패)` : ''}`) : ''}
-    ${row('통과 내역', `${rep.passed.checks}개 (${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}`).join(', ')})`)}
-    ${rep.newTabs.length ? row('새로 열린 탭', `${rep.newTabs.map(t => `${esc(t.scenario)} ${esc(t.after)} → ${esc(t.url)}`).join('<br>')}`) : ''}
-    ${rep.coverage.failedUrls.length ? row('열지 못한 URL', rep.coverage.failedUrls.map(esc).join(', ')) : ''}
-    ${rep.coverage.unvisitedLinks.length ? row('방문하지 않은 링크', rep.coverage.unvisitedLinks.map(u => esc(host(u))).join(', ')) : ''}
-  </table>
-  ${rep.coverage.requirements.length ? `<p class="gtitle">요구사항</p><table><tr><th>ID</th><th>계획</th><th>결과</th></tr>${rep.coverage.requirements.map(q => `<tr><td>${esc(q.id)}</td><td>${esc(q.plan)}</td><td>${Object.entries(q.classes).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}`).join(', ')}</td></tr>`).join('')}</table>` : ''}
-  <h2>E. 영역별 결과</h2>${areaTable()}
-  ${findings.length ? `<h2>F. 발견 기록</h2><p class="note">본문 발견마다 내부 기록 번호, 원래 실행 결과, 실패 원인 분류의 근거, 증거 파일 위치다. 같은 결과를 다시 확인할 때 쓴다.</p>
-  ${findings.map((g, i) => g.map(x => `<div class="rec"><b>발견 ${i + 1}</b> · ${esc(x.id)} (${esc(host(x.page))}) · ${esc(LEVEL_TEXT[x.level])} · 원래 결과 ${esc(x.observed)}${x.check && x.check.read !== 'visual' ? ` · 기대 ${esc(x.check.expected ?? '')} / 실제 ${esc(x.check.actual ?? '(읽지 못함)')}` : ''} · 분류 ${esc(CLASS_TEXT[x.classification.class] ?? x.classification.class)} · 판정 ${esc(x.reason)}${x.check?.expectedFrom ? ` · 기대값 출처 ${esc(x.check.expectedFrom)}` : ''}${x.reproduction?.reason ? `<br>다시 실행: ${esc(x.reproduction.reason)}` : ''}${x.classification.reason ? `<br>분류 근거: ${esc(x.classification.reason)}` : ''}${x.captureErrors ? `<br>증거 수집 실패: ${x.captureErrors.map(esc).join('; ')}` : ''}<br>증거: ${x.evidence.map(esc).join(', ') || '없음'}${x.reproduction?.evidence ? ` · 재실행: ${x.reproduction.evidence.map(esc).join(', ')}` : ''}</div>`).join('')).join('')}` : ''}
-  </section>
+  <section class="ap"><p class="kicker">부록</p><h2>A 판정하지 못한 항목</h2>
+    <p class="small">8장의 ${rep.incomplete.total}개 항목 전체. 사유별로 묶었다.</p>
+    ${rep.incomplete.items.length ? incompleteByReason() : '<p class="empty">없음</p>'}</section>
+  <section class="ap"><h2>B 화면 점검 전체 (페이지별)</h2>
+    <p class="small">5장 화면 점검의 한 줄씩 기록이다. UI 결함 ${rep.uiDefects.length}건, 개선 제안 ${rep.improvements.length}건.</p>
+    ${auditByPage([...rep.uiDefects, ...rep.improvements])}
+    ${rep.auditUnconfirmed.length ? `<h3 class="sub">확인하지 못한 점검 발견 <b>${rep.auditUnconfirmed.length}건</b></h3><p class="small">다시 열어 점검했을 때 나오지 않았거나 화면이 안정되지 않았다. 결함 건수에 넣지 않는다.</p>${auditByPage(rep.auditUnconfirmed)}` : ''}
+    ${rep.auditErrors.length ? `<p class="small">점검하지 못한 페이지: ${rep.auditErrors.map(esc).join('; ')}</p>` : ''}</section>
+  <section class="ap"><h2>C 탐색 중 관찰한 이상 <span class="light">${rep.observations.length}건</span></h2>
+    <p class="small">검사를 만들기 위해 사이트를 탐색하면서 적어 둔 관찰이다. 판정을 거치지 않았으므로 확인이 필요하다.</p>
+    ${rep.observations.length ? obsByPage() : '<p class="empty">없음</p>'}</section>
+  <section class="ap"><h2>D 실행 정보</h2>
+    ${kv([['실행 ID', esc(r.name)], ['허용 origin', r.origins.map(esc).join(', ')],
+      ['모델', r.models ? `계획 ${esc(r.models.plan)}, 분류 ${esc(r.models.triage)}` : ''],
+      ['비용(추정)', r.spentUsd !== undefined ? `$${r.spentUsd.toFixed(2)} <span class="small">${r.budgetUsd ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정</span>` : ''],
+      ['판정 파일', `${esc(r.verdicts.file)} <span class="small">${r.verdicts.stage === 'done' ? '판정 완료' : `판정 미완료: ${esc(r.verdicts.stage)} 단계 — 임시 결과`}${r.verdicts.later.length ? `. 이후 재판정: ${r.verdicts.later.map(l => `${esc(l.file)} ${esc(l.stage)}`).join(', ')}` : ''}</span>`],
+      ['AI 발견 제목', rep.headlines ? `${Object.keys(rep.headlines).length}개 사용${rep.headlinesRejected ? `, ${rep.headlinesRejected}개 버림(판정 데이터가 바뀌었거나 지문 형식이 다르거나 사실 대조 실패)` : ''}` : '']])}
+    <h3 class="sub">검사 방식과 범위</h3>
+    ${kv([['검사 방식', rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고, 사이트를 탐색해 찾은 다른 기능도 기대 동작을 정해 실제 브라우저로 실행했다.` : '요구사항 없이 사이트를 탐색해 기능을 찾고, 찾은 기능마다 기대 동작을 정해 실제 브라우저로 실행했다.'],
+      ['범위', `도메인 ${domains.length}개, 페이지 종류 ${rep.coverage.templates.length}개(${r.endReason === 'completed' ? '발견한 종류를 모두 계획함' : `일부 계획 못 함 — ${r.incompleteReasons.map(esc).join('; ') || '사유 없음'}`}), 시나리오 실행 페이지 ${pagesRun}곳`],
+      ['실행 경로', execPages.length ? pageList(execPages, 12) : '실행된 페이지 없음'],
+      ['쓰기 요청', `${esc(r.scope.writes.split(' — ')[0])}${tail(r.scope.writes) ? ` <span class="small">${esc(tail(r.scope.writes))}</span>` : ''}`],
+      ['로그인', `${esc(loginShort)} <span class="small">${esc(tail(r.scope.login) || r.scope.login)}</span>`],
+      ['화면 크기', viewportText], ['초기화', esc(r.scope.reset)], ['검사하지 않은 것', '터치 전용 동작, iframe과 shadow DOM 안, 앱 설정에 없는 로그인 이후 기능']])}
+    <h3 class="sub">실행 수치</h3>
+    ${kv([['시나리오', r.scenarios ? `${r.scenarios.planned}개 계획, ${r.scenarios.started}개 시작` : ''], ['행동', actionText(rep.actions)],
+      ['검사 항목', `${judgedTotal}개 <span class="small">버그 판정 ${rep.bugs.length}, 화면 판정 ${rep.visual.length}, 판단 보류 ${rep.hold.length}, 미완료 ${rep.incomplete.total}, 통과 ${rep.passed.checks}</span>`],
+      ['통과 내역', `${rep.passed.checks}개 <span class="small">${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}`).join(', ')}</span>`],
+      ['판정 집계', `요구사항 ${count(rep.system.requirement)}<br>자율 ${count(rep.system.autonomous)}<br>다른 페이지 실행 ${count(rep.system.variant)}<br>준비 확인 ${count(rep.system.preparation)}`],
+      ['증거 수집 실패', `${rep.evidenceGaps.total}건`],
+      ['새로 열린 탭', rep.newTabs.map(t => `${esc(t.scenario)} ${esc(t.after)} → ${esc(t.url)}`).join('<br>')],
+      ['열지 못한 URL', rep.coverage.failedUrls.map(esc).join(', ')]])}
+    <h3 class="sub">버그를 세고 나누는 기준</h3>
+    ${kv([['세는 단위', `시나리오 발견 단위로 센다. 같은 시나리오를 여러 페이지에서 실행했거나 검사 여러 개가 실패해도 하나. 화면 점검 결함(${mergeAudit(rep.uiDefects).length}건, 5장), 개선 제안(${rep.visual.filter(x => x.level === 'improvement').length + rep.improvements.length}건)과 판단 보류(${rep.hold.length}건)는 넣지 않는다.`],
+      ['분류', '검사 기록으로 나눈다. 입력 규칙이나 값을 넣은 뒤의 결과 확인은 입력 검증, 이동, 없는 페이지, 주소 확인은 라우팅, 시각 판정은 UI, 나머지는 기능.']])}
+    ${rep.coverage.requirements.length ? `<h3 class="sub">요구사항</h3><table class="lst"><tr><th>ID</th><th>계획</th><th>결과</th></tr>${rep.coverage.requirements.map(q => `<tr><td>${esc(q.id)}</td><td>${esc(q.plan)}</td><td>${Object.entries(q.classes).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}`).join(', ')}</td></tr>`).join('')}</table>` : ''}
+    ${rep.coverage.unvisitedLinks.length ? `<h3 class="sub">방문하지 않은 링크 <b>${rep.coverage.unvisitedLinks.length}개</b></h3><p class="links">${rep.coverage.unvisitedLinks.map(u => `<span>${esc(host(u))}</span>`).join('')}</p>` : ''}</section>
+  <section class="ap"><h2>E 영역별 결과</h2>
+    <p class="small">영역은 본문 링크로 이어진 페이지 묶음이다(헤더, 메뉴, 푸터 링크는 빼고 셈). 개수는 같은 시나리오를 하나로 묶은 발견 수이고, 화면 점검은 공통 영역(5장)을 뺀 수다.</p>
+    ${areaTable()}</section>
+  ${findings.length ? `<section class="ap"><h2>F 발견 기록</h2><p class="small">발견마다 내부 기록 번호, 원래 실행 결과, 실패 원인 분류의 근거, 증거 파일 위치다. 같은 결과를 다시 확인할 때 쓴다.</p>
+  ${findings.map(g => `<p class="fh">${fbadge(numOf(g), g[0].level)}<b>${esc(headlineOf(g) ?? plainTitle(g[0].title))}</b></p>${g.map(x => `<div class="rec"><p><b>${esc(x.id)}</b><span class="gap"></span><span class="small">${esc(host(x.page))}<span class="gap"></span>${esc(LEVEL_TEXT[x.level])}</span></p>
+    ${kv([['원래 결과', esc(x.observed)], ['기대와 실제', x.check && x.check.read !== 'visual' ? `기대 ${esc(x.check.expected ?? '')} / 실제 ${esc(x.check.actual ?? '(읽지 못함)')}` : ''],
+      ['분류', esc(CLASS_TEXT[x.classification.class] ?? x.classification.class)], ['판정', esc(x.reason)], ['기대값 출처', x.check?.expectedFrom ? esc(x.check.expectedFrom) : ''],
+      ['다시 실행', x.reproduction?.reason ? esc(x.reproduction.reason) : ''], ['분류 근거', x.classification.reason ? esc(x.classification.reason) : ''],
+      ['증거 수집 실패', x.captureErrors ? x.captureErrors.map(esc).join('; ') : ''], ['증거', x.evidence.map(esc).join('<br>') || '없음'], ['재실행 증거', x.reproduction?.evidence ? x.reproduction.evidence.map(esc).join('<br>') : '']])}</div>`).join('')}`).join('')}</section>` : ''}
   </body></html>`;
 }
+/** 쓰기 범위 한 단어(허용·차단) */
+const policyWord = (writes: string) => writes.split(' — ')[0];
+
+const PRETENDARD = fileURLToPath(new URL('../assets/fonts/PretendardVariable.woff2', import.meta.url));
 
 /**
  * report.json·report.html을 쓰고 PDF를 만든다. PDF가 실패해도 JSON·HTML은 남기고 실패 사유를 돌려준다(설계 OUT-4).
@@ -954,9 +1053,14 @@ export async function writeReport(dir: string, browser: Browser): Promise<{ repo
   const page = await browser.newPage();
   try {
     await page.setContent(html, { waitUntil: 'load' });
-    await page.pdf({ path: join(dir, 'report.pdf'), format: 'A4', printBackground: true, margin: { top: '16mm', bottom: '18mm', left: '16mm', right: '16mm' },
+    // PDF에만 디자인 글꼴(Pretendard, OFL, qa/assets/fonts)을 넣는다. report.html은 가볍게 두고 설치된 글꼴로 보인다. 파일이 없으면 다음 글꼴로 만든다.
+    if (existsSync(PRETENDARD)) {
+      await page.addStyleTag({ content: `@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url(data:font/woff2;base64,${readFileSync(PRETENDARD).toString('base64')}) format("woff2"); }` });
+      await page.evaluate(() => document.fonts.ready);
+    }
+    await page.pdf({ path: join(dir, 'report.pdf'), format: 'A4', printBackground: true, margin: { top: '18mm', bottom: '20mm', left: '19mm', right: '19mm' },
       displayHeaderFooter: true, headerTemplate: '<span></span>',
-      footerTemplate: `<div style="width:100%;font-size:8px;color:#66757d;padding:0 16mm;display:flex;justify-content:space-between;font-family:'Malgun Gothic',sans-serif"><span>WebTestPilot | ${esc(report.run.name)}</span><span class="pageNumber"></span></div>` });
+      footerTemplate: `<div style="width:100%;font-size:7px;color:#8c9198;padding:0 19mm;display:flex;justify-content:space-between;font-family:'Pretendard','Noto Sans KR','Malgun Gothic',sans-serif"><span>WebTestPilot | ${esc(report.run.name)}</span><span class="pageNumber"></span></div>` });
     return { report, pdf: join(dir, 'report.pdf') };
   } catch (e) {
     // 새 JSON·HTML과 예전 PDF가 같은 결과처럼 보이지 않게 예전 PDF를 지운다.
