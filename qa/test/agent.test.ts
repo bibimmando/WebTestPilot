@@ -20,6 +20,14 @@ test('제출이 통과하면 같은 응답의 뒤 도구는 실행하지 않는�
   assert.deepEqual(ran, ['submit']);
 });
 
+test('cacheTail: false면 대화 끝 캐시 지점을 두지 않고 시스템 프롬프트 지점만 둔다', async () => {
+  const reqs: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const tool: Tool = { def: { name: 'submit', input_schema: { type: 'object' } }, run: async () => ({ text: 'ok', done: 1 }) };
+  for (const cacheTail of [undefined, false]) await runAgent({ send: async req => { reqs.push(req); return reply([use('submit')]); }, model: 'claude-sonnet-5-5', system: 's',
+    tools: [tool], user: 'u', budget: new Budget(1), maxTurns: 3, ...(cacheTail === undefined ? {} : { cacheTail }) });
+  assert.deepEqual(reqs.map(r => [!!(r as { cache_control?: unknown }).cache_control, !!(r.system as Anthropic.TextBlockParam[])[0].cache_control]), [[true, true], [false, true]]);
+});
+
 test('호출 실패·다른 모델 응답은 기록을 남기고 error로 끝난다', async () => {
   const base = { model: 'claude-sonnet-5-5', system: 's', tools: [], user: 'u', maxTurns: 3 };
   let tries = 0;

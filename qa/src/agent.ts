@@ -110,6 +110,8 @@ export type AgentResult = {
   detail?: string;
   messages: Anthropic.MessageParam[];
   turns: { request: Anthropic.MessageCreateParamsNonStreaming; response?: Anthropic.Message; reserved: number; cost?: number }[];
+  /** 구독 CLI 대화(claude-cli.ts)의 대화 합계 사용량. CLI가 스스로 끝낸 대화에만 있다 */
+  usage?: { tokens: Anthropic.Usage; apiEquivalentUsd?: number };
 };
 
 export async function runAgent(o: {
@@ -121,6 +123,13 @@ export async function runAgent(o: {
   status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined;
   /** 일시적 실패 뒤 다시 보낼 때까지 기다리는 시간(테스트용으로 줄인다) */
   retryDelaysMs?: number[];
+  /** 마감 안내 직전에 한 번 묻는다: 더 줄 턴 수와 그 이유(0이면 늘리지 않음). 할 일이 남은 대화만 늘리려고 쓴다 */
+  extend?: () => { turns: number; why: string } | undefined;
+  /**
+   * false면 대화 끝 캐시 지점을 두지 않는다(시스템 프롬프트 지점은 그대로). 대부분 한 번 부르고 끝나는 대화(분류)는 끝에 쓴 캐시를 다시 읽지 않아
+   * 캐시 쓰기 할증만 냈다(집터 11/29 분류 93건 중 86건이 1턴, Sonnet 캐시 쓰기 1.14M·읽기 0.36M).
+   */
+  cacheTail?: boolean;
 }): Promise<AgentResult> {
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: o.user }];
   const turns: AgentResult['turns'] = [];
@@ -129,15 +138,16 @@ export async function runAgent(o: {
   /** 앞 응답까지의 실제 토큰(입력+출력)과 그때의 메시지 수. 다음 예약의 입력 상한을 좁히는 데 쓴다 */
   let known: { tokens: number; messages: number } | undefined;
   const end = (stop: AgentResult['stop'], extra: Partial<AgentResult> = {}): AgentResult => ({ stop, messages, turns, ...extra });
+  const state = { maxTurns: o.maxTurns, extended: false };
 
-  for (let i = 0; i < o.maxTurns; i++) {
+  for (let i = 0; i < state.maxTurns; i++) {
     const request: Anthropic.MessageCreateParamsNonStreaming = {
       // 도구 정의·시스템 프롬프트는 대화마다 같다. 그 끝에 캐시 지점을 따로 두어 다음 대화(페이지 종류별 탐색, 분류)가 읽기 가격으로 다시 쓴다.
       // 대화 끝 지점(cache_control)만 있으면 새 대화의 첫 호출은 이 공통 앞부분을 매번 새로 쓴다(toolshop 11/10: 대화 7개 모두 첫 호출 캐시 읽기 0, 약 1.2만 토큰 쓰기).
       model: o.model, max_tokens: o.maxTokens ?? 16000, system: [{ type: 'text', text: o.system, cache_control: { type: 'ephemeral' } }],
       tools: o.tools.map(t => t.def), messages: [...messages],
       output_config: { effort: o.effort ?? 'medium' },
-      cache_control: { type: 'ephemeral' },
+      ...(o.cacheTail === false ? {} : { cache_control: { type: 'ephemeral' as const } }),
     };
     // 둘째 호출부터 입력 상한 = 앞 응답의 실제 입력+출력 토큰 + 그 뒤에 더한 메시지의 바이트. 전체를 바이트로 세면 토큰의 2~3배라
     // 실제 $0.02~0.05인 호출에 $0.8~1.1을 예약해 예산 $6 중 $3.6만 쓰고 남은 페이지 종류를 시작하지 못했다(Maison 11/13 A·A2·B2).
@@ -171,7 +181,7 @@ export async function runAgent(o: {
     // max_tokens는 잘린 thinking·도구 블록을 다시 보내지 않도록 글만 있는 응답일 때만 다시 요청한다.
     const retryable = response.stop_reason === 'end_turn' ? response.content.every(b => b.type !== 'tool_use')
       : response.stop_reason === 'max_tokens' && response.content.every(b => b.type === 'text');
-    if (o.nudge && !nudged && i + 1 < o.maxTurns && retryable) {
+    if (o.nudge && !nudged && i + 1 < state.maxTurns && retryable) {
       nudged = true;
       // 잘린 글은 실측에서 모두 도구 호출 형식을 글로 흉내 내며 같은 줄을 수백 번 되풀이한 것이었다. 다시 보내면 비용이 들고 같은 패턴을 이어 가므로 앞부분만 남긴다.
       if (response.stop_reason === 'max_tokens') {
@@ -189,7 +199,7 @@ export async function runAgent(o: {
     for (const block of response.content) {
       if (block.type !== 'tool_use') continue;
       // 브라우저 상태를 공유하므로 병렬 호출도 순서대로 실행한다.
-      const outcome = await runTool(byName.get(block.name), block.input, { turnsLeft: o.maxTurns - i - 1, maxTurns: o.maxTurns });
+      const outcome = await runTool(byName.get(block.name), block.input, { turnsLeft: state.maxTurns - i - 1, maxTurns: state.maxTurns });
       results.push({ type: 'tool_result', tool_use_id: block.id, ...(outcome.isError ? { is_error: true } : {}),
         content: outcome.image ? [{ type: 'text', text: outcome.text }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: outcome.image } }] : outcome.text });
       // 제출이 통과하면 같은 응답의 나머지 도구는 실행하지 않는다 (제출 뒤 행동이 계획 상태를 바꾸지 않도록).
@@ -202,16 +212,37 @@ export async function runAgent(o: {
         return end('stalled', { detail: outcome.stall });
       }
     }
-    // 남은 턴을 알려 준다. 모르면 마지막에야 제출해 거부된 계획을 고칠 턴이 남지 않는다(Maison 실측 2026-10-16).
-    const left = o.maxTurns - i - 1;
-    // 거부된 제출을 고치는 데는 보통 1~3턴이면 된다(집터·Maison 11/16: 첫 제출 뒤 0~3턴). 상한의 20%를 3~5턴으로 묶어,
-    // 짧은 대화(10턴)가 절반부터 마감 안내를 받거나 긴 대화가 너무 일찍 받지 않게 한다.
-    const notice: Anthropic.TextBlockParam[] = left <= Math.min(5, Math.max(3, Math.floor(o.maxTurns * 0.2)))
-      ? [{ type: 'text', text: `남은 턴: ${left}번. 제출이 거부되면 고칠 턴도 필요하니 지금 작업을 마무리해 제출하세요.` }] : [];
-    const line = o.status?.({ turnsLeft: left, maxTurns: o.maxTurns });
-    messages.push({ role: 'user', content: [...results, ...(line ? [{ type: 'text' as const, text: line }] : []), ...notice] });
+    const notes = turnNotes(o, i, state);
+    messages.push({ role: 'user', content: [...results, ...notes.map(text => ({ type: 'text' as const, text }))] });
   }
   return end('max_turns');
+}
+
+/**
+ * i번째 응답의 도구 결과 뒤에 붙일 글: 진행 현황, 턴 연장, 마감 안내. 연장하면 state.maxTurns가 늘어난다.
+ * API 루프(runAgent)와 구독 CLI 대화(claude-cli.ts)가 같은 안내를 쓰도록 한곳에 둔다.
+ */
+export function turnNotes(o: { status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined; extend?: () => { turns: number; why: string } | undefined },
+  i: number, state: { maxTurns: number; extended: boolean }): string[] {
+  // 남은 턴을 알려 준다. 모르면 마지막에야 제출해 거부된 계획을 고칠 턴이 남지 않는다(Maison 실측 2026-10-16).
+  // 거부된 제출을 고치는 데는 보통 1~3턴이면 된다(집터·Maison 11/16: 첫 제출 뒤 0~3턴). 상한의 20%를 3~5턴으로 묶어,
+  // 짧은 대화(10턴)가 절반부터 마감 안내를 받거나 긴 대화가 너무 일찍 받지 않게 한다.
+  const closing = (max: number) => max - i - 1 <= Math.min(5, Math.max(3, Math.floor(max * 0.2)));
+  // 마감 안내를 하기 전에 한 번만, 할 일이 남았으면 턴을 늘린다. 마감 안내를 받은 모델은 정리에 들어가므로 그 전에 정해야 한다
+  // (집터 11/28: "행동이 모자라 확인하지 못함"이 관찰·미계획 사유에 반복).
+  const more: string[] = [];
+  if (!state.extended && o.extend && closing(state.maxTurns)) {
+    state.extended = true;
+    const x = o.extend();
+    if (x && x.turns > 0) {
+      state.maxTurns += x.turns;
+      more.push(`행동 ${x.turns}번을 더 씁니다(${x.why}). 남은 할 일을 확인해 add_scenarios로 추가한 뒤 submit_plan으로 마치세요.`);
+    }
+  }
+  const left = state.maxTurns - i - 1;
+  const line = o.status?.({ turnsLeft: left, maxTurns: state.maxTurns });
+  return [...(line ? [line] : []), ...more,
+    ...(closing(state.maxTurns) ? [`남은 턴: ${left}번. 제출이 거부되면 고칠 턴도 필요하니 지금 작업을 마무리해 제출하세요.`] : [])];
 }
 
 /** 잠깐 끊긴 네트워크·과부하처럼 다시 보내면 될 수 있는 실패. 요청 내용 문제(400 등)는 다시 보내지 않는다. */

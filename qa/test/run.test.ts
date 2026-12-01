@@ -604,3 +604,39 @@ test('로그인 없이 실행: auth anon 시나리오는 실행 설정의 로그
     storageState: { cookies: [{ name: 'session', value: '1', domain: host, path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }], origins: [] } as any });
   assert.deepEqual(r.scenarios.map(s => s.checks[0].status), ['passed', 'passed'], JSON.stringify(r.scenarios.map(s => s.checks[0])));
 });
+
+test('pick: 카드 안 숫자가 여럿이어도 기준 값만 뽑아 정렬·범위를 판정한다(정상·결함 쌍), 뽑지 못하면 못 읽음', async () => {
+  const run = async (hash: string) => {
+    const url = `${origin}/cards.html${hash}`;
+    const rule = (id: string) => ({ kind: 'inferred' as const, rule: id, quote: '목록 카드의 기준 값이 규칙대로 놓여야 한다' });
+    const p: Plan = {
+      version: 1, textRead: 'name+content', observations: [], features: [{ id: 'F1', name: '목록', page: url }], questions: [], requirements: [], unplanned: [],
+      targets: { T1: { target: { role: 'listitem' }, group: true, url }, T2: { target: { text: '상세 면적' }, group: false, url }, T3: { target: { text: '요약' }, group: false, url } },
+      scenarios: [{ id: 'S1', title: '가격 높은순·60㎡ 이하', covers: ['F1'], start: { url }, steps: [],
+        checks: [
+          { id: 'S1.C1', after: 'start', target: 'T1', read: 'items', op: 'sorted_desc', expected: 'number', pick: '(\\d[\\d,]*억(?: [\\d,]+)?) 평당', source: rule('sort-order') },
+          { id: 'S1.C2', after: 'start', target: 'T1', read: 'items', op: 'all_in_range', expected: '~60', pick: '([\\d.]+)㎡', source: rule('filter-matches') },
+          { id: 'S1.C3', after: 'start', target: 'T1', read: 'items', op: 'all_in_range', expected: '~60', pick: '([\\d.]+)평형', source: rule('filter-matches') },
+          // unit: 평당가는 "평당" 금액(다른 단위)이라 본 가격 하나를 고른다. ㎡는 항목마다 하나
+          { id: 'S1.C4', after: 'start', target: 'T1', read: 'items', op: 'sorted_desc', expected: 'number', unit: 'amount', source: rule('sort-order') },
+          { id: 'S1.C5', after: 'start', target: 'T1', read: 'items', op: 'all_in_range', expected: '~60', unit: '㎡', source: rule('filter-matches') },
+          // 관측 참조 ①: C6은 규칙 없이 원문 "상세 면적 84㎡ (25.4평)"을 읽고, C7은 그 원문에 자기 unit(평)을 적용해 기대값을 만든다. 요약 칸의 단위가 뒤바뀌면 불일치
+          { id: 'S1.C6', after: 'start', target: 'T2', read: 'text', op: 'contains', expected: '84㎡', source: { kind: 'observed' } },
+          { id: 'S1.C7', after: 'start', target: 'T3', read: 'text', op: 'same_number', expected_from: 'S1.C6', unit: '평', source: rule('values-agree') },
+          // 관측 참조 ②: C8이 요약 칸 표기에 맞춘 pick으로 이미 꺼낸 값(84)을 C9가 그대로 쓰고, 상세의 ㎡ 값과 비교한다
+          { id: 'S1.C8', after: 'start', target: 'T3', read: 'text', op: 'contains', expected: '전용', pick: '(전용 [\\d.]+)㎡', source: { kind: 'observed' } },
+          { id: 'S1.C9', after: 'start', target: 'T2', read: 'text', op: 'same_number', expected_from: 'S1.C8', unit: '㎡', source: rule('values-agree') },
+        ] }],
+    };
+    assert.deepEqual(validate({ features: p.features, scenarios: p.scenarios, unplanned: [] }, [], new Map(Object.entries(p.targets)), [origin]), []);
+    const r = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: runDir(`cards${hash ? '-bug' : ''}`), timeoutMs: 1500 });
+    assert.deepEqual(r.problems, [], readFileSync(`${r.runDir}/playwright.log`, 'utf8'));
+    const val = (a?: string) => { try { return a && JSON.parse(a); } catch { return a; } };
+    return r.scenarios[0].checks.map(c => [c.status, val(c.actual)]);
+  };
+  const detail = '상세 면적 84㎡ (25.4평)';
+  assert.deepEqual(await run(''), [['passed', ['38억', '34억 3,000', '12억 5,000']], ['passed', ['59', '55', '49']], ['unresolved', undefined],
+    ['passed', ['3800000000', '3430000000', '1250000000']], ['passed', ['59', '55', '49']], ['passed', detail], ['passed', 25.4], ['passed', '전용 84'], ['passed', 84]]);
+  assert.deepEqual(await run('#bug'), [['mismatch', ['34억 3,000', '38억', '12억 5,000']], ['mismatch', ['59', '84', '49']], ['unresolved', undefined],
+    ['mismatch', ['3430000000', '3800000000', '1250000000']], ['mismatch', ['59', '84', '49']], ['passed', detail], ['mismatch', 84], ['passed', '전용 25.4'], ['mismatch', 84]]);
+});

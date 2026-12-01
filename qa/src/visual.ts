@@ -120,7 +120,7 @@ export async function judgeVisual(o: { plan: Plan; run: RunResult; verdicts: Ver
       // 정책이 막은 다른 서버 요청(스크립트 등)이 있으면 알린다. 그 때문에 비거나 깨진 부분은 앱 결함의 근거가 아니다.
       ...(blockedNote ? [`테스트 정책이 이 시나리오에서 다른 서버 요청을 막았습니다(${blockedNote}). 그 때문일 수 있는 빈 영역·깨진 요소는 위반 근거로 삼지 말고 unknown으로 두세요.`] : []),
     ].join('\n') }, image(join(o.run.runDir, shot.image))];
-    const result = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools: [tool], user, budget: o.budget, maxTurns: 3, maxTokens: 4000, nudge: true });
+    const result = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools: [tool], user, budget: o.budget, maxTurns: 3, maxTokens: 4000, nudge: true, cacheTail: false });
     v.triageLog = log(o.run.runDir, o.logDir, v.id, result);
     if (!accepted) {
       v.class = 'uncertain';
@@ -167,7 +167,7 @@ export async function replayVisual(o: { plan: Plan; first: RunResult; again: Run
       ...unmet.map(c => `${c.n}. ${v.visual!.criteria[c.n - 1]} — ${c.evidence}`),
       '위반 조건마다 재현 화면에도 같은 위반이 보이는지 답하세요. 표시된 내용(이름·숫자)이 달라도 같은 위반이면 yes입니다.',
     ].join('\n') }, image(join(o.first.runDir, first.image)), image(join(o.again.runDir, second.visual.image))];
-    const result = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools: [tool], user, budget: o.budget, maxTurns: 3, maxTokens: 2000, nudge: true });
+    const result = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools: [tool], user, budget: o.budget, maxTurns: 3, maxTokens: 2000, nudge: true, cacheTail: false });
     v.visual.replay.log = log(o.first.runDir, o.logDir, `${v.id}.replay`, result);
     if (!answer) { inconclusive(`재현 비교 미완료: ${result.stop}`); continue; }
     v.visual.replay.criteria = answer.criteria;

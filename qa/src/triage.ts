@@ -1,9 +1,11 @@
 // ④ 실패 분류와 ⑤ 후보 재실행. 먼저 실행 기록만으로 분류하고, 애매한 항목만 AI가 증거를 인용해 분류한다.
 // 분류는 판정이 아니라 후보 상태다. 결함 후보는 최초 실행에 고정된 입력으로 한 번 재실행해 재현 여부를 별도로 남긴다.
+import { emit } from './live.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { blockedSummary, hashRoute, type Policy, type Signal } from './browser.ts';
-import type { Plan } from './plan.ts';
+import type { Check, Plan } from './plan.ts';
+import { quantities } from './values.ts';
 import { ruleOf } from './rules.ts';
 import { sequence } from './generate.ts';
 import { runPlan, type RunResult } from './run.ts';
@@ -241,7 +243,7 @@ export async function triage(o: { plan: Plan; run: RunResult; verdicts: Verdict[
       user: image ? [{ type: 'text', text: `${triageMessage(o.plan, s, v, files, r, allowWrites)}
 첨부 이미지: ${image} (실패 시점 화면. 이미지에서 본 것은 reason에 적고, 인용은 텍스트 증거 파일에서만 한다)` },
         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: readFileSync(join(o.run.runDir, image)).toString('base64') } }]
-        : triageMessage(o.plan, s, v, files, r, allowWrites), budget: o.budget, maxTurns: 3, maxTokens: 8000, nudge: true });
+        : triageMessage(o.plan, s, v, files, r, allowWrites), budget: o.budget, maxTurns: 3, maxTokens: 8000, nudge: true, cacheTail: false });
     mkdirSync(join(o.run.runDir, logDir), { recursive: true });
     v.triageLog = `${logDir}/${v.id}.json`;
     writeFileSync(join(o.run.runDir, v.triageLog), JSON.stringify({ stop: result.stop, detail: result.detail, turns: result.turns }, null, 2));
@@ -319,6 +321,18 @@ export function groupSignals(scenarios: ScenarioResult[]): Judgment['errorSignal
   return [...out.values()];
 }
 
+/**
+ * unit·pick 검사의 값 꺼내기 기록: 원문, 꺼낸 값, 원문에서 찾은 값 조각(values.ts). 관측 참조면 참조 쪽 원문도.
+ * "자동화가 값을 잘못 읽었을 것"을 추측하지 않고 원문과 규칙으로 확인하게 한다.
+ */
+function extraction(c: Check, res: ScenarioResult['checks'][number], r: ScenarioResult) {
+  if (!c.pick && !c.unit) return {};
+  const ref = c.expected_from ? r.checks.find(x => x.id === c.expected_from) : undefined;
+  const side = (raw?: string) => raw === undefined ? undefined : { text: raw.slice(0, 600), found: quantities(raw).slice(0, 12).map(q => q.raw) };
+  return { extraction: { rule: c.unit ? { unit: c.unit } : { pick: c.pick }, actualFrom: side(res.raw) ?? null,
+    ...(ref ? { expectedFrom: side(ref.raw ?? ref.actual) ?? null } : {}) } };
+}
+
 function triageMessage(plan: Plan, s: Plan['scenarios'][number], v: Verdict, files: Map<string, string>, r: ScenarioResult, allowWrites = false): string {
   const item = v.kind === 'start' ? { start: s.start }
     : v.kind === 'act' ? s.steps.find(x => x.id === v.id)
@@ -331,7 +345,7 @@ function triageMessage(plan: Plan, s: Plan['scenarios'][number], v: Verdict, fil
   const comparison = c && res ? { read: c.read, op: c.op, expected: res.expected ?? null, ...(c.expected_from ? { expectedFrom: c.expected_from } : {}),
     actual: res.actual ?? null, matchedElements: res.count ?? null, after: c.after, expectationBasis: c.source.kind,
     reads: res.reads ?? null, waitedMs: res.waitedMs ?? null, ...(res.first ? { firstRead: res.first } : {}),
-    ...(res.reason ? { reason: res.reason } : {}), evidenceFiles: res.evidence ?? [] } : undefined;
+    ...(res.reason ? { reason: res.reason } : {}), evidenceFiles: res.evidence ?? [], ...extraction(c, res, r) } : undefined;
   return [
     '요구사항:', ...plan.requirements.filter(q => s.covers.includes(q.id)).map(q => `- ${q.id}: ${q.text}`),
     `시나리오 ${s.id}: ${s.title}`,
@@ -362,8 +376,35 @@ function triageMessage(plan: Plan, s: Plan['scenarios'][number], v: Verdict, fil
     // 기대값 없이 잡힌 신호. 행동 직후의 스크립트 예외·서버 오류는 "앱이 반응하지 않았다"를 뒷받침할 수 있다.
     ...(r.signals?.length ? [`이 시나리오의 콘솔·요청 오류 (after = 그 신호가 난 단계${r.signals.length > 20 || r.signalsDropped ? `, 일부만 보임: 전체 ${r.signals.length + (r.signalsDropped ?? 0)}개 중 앞 20개` : ''}): ${JSON.stringify(r.signals.slice(0, 20))}`] : []),
     '증거 파일 (*.start는 시작 직후, *.before·*.after는 그 행동의 직전·직후, 나머지는 실패 시점):',
-    ...[...files].map(([name, text]) => `--- ${name}\n${text.length > EVIDENCE_CHARS ? `${text.slice(0, EVIDENCE_CHARS)}\n(이후 생략: 생략된 부분 없이 판단할 수 없으면 uncertain)` : text}`),
+    ...[...compactEvidence(files)].map(([name, text]) => `--- ${name}\n${text.length > EVIDENCE_CHARS ? `${text.slice(0, EVIDENCE_CHARS)}\n(이후 생략: 생략된 부분 없이 판단할 수 없으면 uncertain)` : text}`),
   ].join('\n');
+}
+
+/**
+ * 보여 줄 증거 글자. 첫 파일(실패 시점 증거가 먼저 온다)은 그대로, 뒤 파일은 앞 파일들에 없던 줄과 그 상위 줄(들여쓰기 기준)만 보인다.
+ * 같은 화면의 시작·직전·실패 시점 snapshot은 대부분 같아, 분류 입력 증거 줄의 67%가 앞 파일과 같은 줄이었다(집터 11/29, 93건).
+ * 인용 검사(checkQuotes)는 원래 파일 전체로 하므로 생략된 줄도 그 줄이 보이는 앞 파일에서 인용하면 된다.
+ */
+export function compactEvidence(files: Map<string, string>): Map<string, string> {
+  const seen = new Set<string>(), out = new Map<string, string>();
+  const indent = (l: string) => l.length - l.trimStart().length;
+  for (const [name, text] of files) {
+    const lines = text.split('\n');
+    const keep = lines.map(l => !!l.trim() && !seen.has(l));
+    // 바뀐 줄이 어느 영역에 속하는지 보이도록 상위 줄(들여쓰기가 더 얕은 앞줄)을 함께 남긴다.
+    const changed = keep.slice();
+    for (let i = 0; i < lines.length; i++) if (changed[i]) {
+      for (let j = i - 1, d = indent(lines[i]); j >= 0 && d > 0; j--) if (lines[j].trim() && indent(lines[j]) < d) { keep[j] = true; d = indent(lines[j]); }
+    }
+    const dropped = keep.filter(k => !k).length;
+    lines.forEach(l => seen.add(l));
+    // 줄이 별로 겹치지 않으면(30% 미만) 그대로 보인다. 줄여도 남는 게 적고 구조만 흐려진다.
+    if (out.size === 0 || dropped < lines.length * 0.3) { out.set(name, text); continue; }
+    const body: string[] = [];
+    lines.forEach((l, i) => { if (keep[i]) body.push(l); else if (body.at(-1) !== '…') body.push('…'); });
+    out.set(name, `(앞 파일과 같은 줄 ${dropped}개는 …로 줄임. 보이는 줄은 앞 파일에 없던 줄과 그 상위 줄)\n${body.join('\n')}`);
+  }
+  return out;
 }
 
 /**
@@ -567,11 +608,14 @@ export async function judge(o: { plan: Plan; run: RunResult; send: Send; model: 
   pendingQuestions: o.plan.questions ?? [], errorSignals: groupSignals(o.run.scenarios), reproduceDir: basename(reproduceDir) });
   const save = (stage: string) => writeFileSync(file, JSON.stringify(judgment(stage), null, 2));
   save('preclassified');
+  emit({ type: 'phase', phase: 'triage', state: 'start', items: verdicts.length });
   await triage({ plan: o.plan, run: o.run, verdicts, send: o.send, model: o.model, budget: o.budget, maxItems: o.maxTriageItems,
     onUpdate: () => save('triage'), logDir: n === 1 ? 'triage' : `triage-${n}`, concurrency: o.concurrency });
   await judgeVisual({ plan: o.plan, run: o.run, verdicts, send: o.send, model: o.model, budget: o.budget,
     logDir: n === 1 ? 'triage' : `triage-${n}`, concurrency: o.concurrency, onUpdate: () => save('triage') });
   save('triaged');
+  emit({ type: 'phase', phase: 'triage', state: 'end' });
+  emit({ type: 'phase', phase: 'repro', state: 'start', candidates: verdicts.filter(v => isCandidate(v)).map(v => v.id) });
   try {
     const again = await reproduce({ run: o.run, verdicts, runDir: reproduceDir, timeoutMs: o.timeoutMs, storageState: o.storageState, hideEnv: o.hideEnv, reset: o.reset, startReset: o.startReset });
     await replayVisual({ plan: o.plan, first: o.run, again, verdicts, send: o.send, model: o.model, budget: o.budget, logDir: n === 1 ? 'triage' : `triage-${n}` });
@@ -584,5 +628,6 @@ export async function judge(o: { plan: Plan; run: RunResult; send: Send; model: 
   }
   for (const v of verdicts) v.system = systemVerdict(o.plan, v);
   save('done');
+  emit({ type: 'phase', phase: 'repro', state: 'end', verdicts: verdicts.map(v => ({ id: v.id, scenario: v.scenario, level: v.system?.level, reproduction: v.reproduction })) });
   return judgment('done');
 }

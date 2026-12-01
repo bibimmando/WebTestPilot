@@ -21,6 +21,8 @@ import { ruleOf } from './rules.ts';
 export type ReportItem = {
   /** 판정 항목 ID(검사·행동·시작). 다른 페이지에서 실행한 복제는 별도 항목이다 */
   id: string; scenario: string; variantOf?: string; page: string; title: string;
+  /** 하네스 기본 화면 판정과 그 화면 크기(같은 머리말 위반을 페이지를 넘어 묶는다) */
+  auto?: { kind: 'visual'; viewport: 'desktop' | 'mobile' };
   /** 요구사항 검사와 자율 검사를 나눠 센다 */
   basis: 'requirement' | 'autonomous';
   level: SystemLevel; reason: string;
@@ -266,7 +268,7 @@ export function buildReport(dir: string): Report {
   const explore = existsSync(join(dir, 'explore.json'))
     ? read<{ sitemap?: SiteMap; conversations?: { template: string; templates?: string[]; stop: string; planned: boolean; turns: number; detail?: string }[]; complete?: boolean }>(join(dir, 'explore.json')) : {};
   const summary = existsSync(join(dir, 'summary.json'))
-    ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
+    ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'explore' | 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
 
   const scenarioOf = new Map(plan.scenarios.map(s => [s.id, s]));
   const resultOf = new Map(results.scenarios.map(s => [s.id, s]));
@@ -291,7 +293,7 @@ export function buildReport(dir: string): Report {
     const stepEvidence = v.kind === 'act' ? r?.steps.find(x => x.id === v.id)?.evidence : undefined;
     const rep = v.reproduction;
     return {
-      id: v.id, scenario: v.scenario, ...(s.variantOf ? { variantOf: s.variantOf } : {}), page: s.start.url, title: s.title,
+      id: v.id, scenario: v.scenario, ...(s.variantOf ? { variantOf: s.variantOf } : {}), ...(s.auto ? { auto: { kind: s.auto, viewport: s.viewport ?? 'desktop' } } : {}), page: s.start.url, title: s.title,
       basis: (c ? c.source.kind === 'requirement' : s.covers.some(x => x.startsWith('R'))) ? 'requirement' : 'autonomous',
       level: v.system?.level ?? 'incomplete', reason: v.system?.reason ?? '판정 없음',
       ...(c ? { check: { read: c.read, op: c.op, target: describe(c.target), ...(res?.expected !== undefined ? { expected: res.expected } : c.expected !== undefined ? { expected: c.expected } : {}),
@@ -427,8 +429,8 @@ export function buildReport(dir: string): Report {
         reset: summary.reset?.registered && !policy.allowWrites ? '등록된 초기화가 있지만 부르지 않음 — 쓰기를 막아 서버 상태를 바꾸지 않으므로 초기화 없이 같은 시작 URL에서 재현'
           : !summary.reset?.registered
           ? (policy.allowWrites ? '등록된 초기화 없음 — 쓰기 허용 실행이라 재현은 판단 불가(초기화 불가)' : '등록된 초기화 없음 — 쓰기를 막아 서버 상태를 바꾸지 않으므로 초기화 없이 같은 시작 URL에서 재현')
-          : summary.reset.calls.every(c => c.ok) ? `등록된 초기화를 호출하고 확인함(${summary.reset.calls.map(c => c.at === 'run' ? '실행 전' : '재현 전').join('·') || '호출 없음'})`
-          : `초기화 실패 — ${summary.reset.calls.filter(c => !c.ok).map(c => `${c.at === 'run' ? '실행 전' : '재현 전'}: ${c.reason}`).join('; ')}`,
+          : summary.reset.calls.every(c => c.ok) ? `등록된 초기화를 호출하고 확인함(${summary.reset.calls.map(c => RESET_AT[c.at]).join('·') || '호출 없음'})`
+          : `초기화 실패 — ${summary.reset.calls.filter(c => !c.ok).map(c => `${RESET_AT[c.at]}: ${c.reason}`).join('; ')}`,
       },
       ...(summary.models ? { models: summary.models } : {}),
       ...(summary.spentUsd !== undefined ? { spentUsd: Number(summary.spentUsd.toFixed(4)) } : {}),
@@ -466,7 +468,8 @@ export function noticesIn(aria: string): string[] {
 }
 
 /** 발견 묶기: 원래 시나리오 하나가 한 발견이다(같은 종류 다른 페이지 복제 포함). 심각한 순서. 보고서 본문과 AI 제목이 같은 묶음을 쓴다 */
-export const findingKey = (x: ReportItem) => x.variantOf ?? x.scenario;
+/** 기본 화면 판정에서 첫 조건(머리말)을 어긴 것은 여러 페이지가 함께 쓰는 영역이라 화면 크기마다 한 발견이다(공통 영역 점검과 같은 기준). */
+export const findingKey = (x: ReportItem) => x.auto && x.visual?.criteria[0]?.status === 'unmet' ? `auto-visual:${x.auto.viewport}:header` : x.variantOf ?? x.scenario;
 export function findingGroups(rep: Pick<Report, 'bugs' | 'visual'>): ReportItem[][] {
   const bySeverity = (a: ReportItem, b: ReportItem) => SEVERITY.indexOf(a.level) - SEVERITY.indexOf(b.level);
   const groups = new Map<string, ReportItem[]>();
@@ -604,6 +607,7 @@ const actionText = (a: Report['actions']) => {
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
 
 // 보고서에 보이는 말. 내부 코드(report.json 값)는 그대로 두고 읽는 사람의 말로만 바꾼다.
+const RESET_AT: Record<string, string> = { explore: '탐색 전', run: '실행 전', retry: '시작 실패 다시 실행 전', repro: '재현 전' };
 const READ_TEXT: Record<string, string> = { text: '글자', value: '값', checked: '선택 상태', visible: '보임 여부', count: '개수', url: '주소', items: '항목 목록', visual: '화면' };
 const OP_TEXT: Record<string, string> = { equals: '기대와 같은지', not_equals: '기대와 다른지', contains: '기대를 포함하는지', less: '기대보다 작은지', greater: '기대보다 큰지',
   same_number: '기대 문구의 숫자와 같은지', all_equal: '모든 항목이 기대와 같은지', all_contain: '모든 항목이 기대를 포함하는지', any_equal: '기대와 같은 항목이 있는지',
@@ -867,9 +871,10 @@ export function renderHtml(rep: Report, dir: string): string {
     return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b> <span class="small">${xs.filter(a => a.level === 'ui_defect').length ? `UI 결함 ${xs.filter(a => a.level === 'ui_defect').length} ` : ''}${xs.filter(a => a.level !== 'ui_defect').length ? `개선 제안 ${xs.filter(a => a.level !== 'ui_defect').length}` : ''}</span></td></tr>${xs.map(a => `<tr class="${a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${auditLevel(a)}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
   };
   const obsByPage = () => {
-    const g = new Map<string, string[]>();
-    for (const o of rep.observations) g.set(o.page, [...g.get(o.page) ?? [], o.note]);
-    return [...g].map(([page, notes]) => `<h3 class="sub line">${esc(host(page))}</h3><ul class="dots">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`).join('');
+    // 분류(탐색 뒤 분류 모델)에서 버그 후보로 간 관찰을 앞에 두고 표시한다. 판정을 거치지 않았으므로 버그 수에는 넣지 않는다.
+    const g = new Map<string, { note: string; bug: boolean }[]>();
+    for (const o of rep.observations) g.set(o.page, [...g.get(o.page) ?? [], { note: o.note, bug: o.kind === 'bug' }]);
+    return [...g].map(([page, notes]) => `<h3 class="sub line">${esc(host(page))}</h3><ul class="dots">${[...notes].sort((a, b) => Number(b.bug) - Number(a.bug)).map(n => `<li>${n.bug ? '<b class="red">버그 후보</b> ' : ''}${esc(n.note)}</li>`).join('')}</ul>`).join('');
   };
   // 부록 E 영역별 표: 영역(사이트 구조의 묶음)마다 페이지 종류, 검사한 페이지, 발견 수.
   const cov = new Map(rep.coverage.templates.map(t => [t.template, t]));
@@ -997,7 +1002,7 @@ export function renderHtml(rep: Report, dir: string): string {
     ${rep.auditUnconfirmed.length ? `<h3 class="sub">확인하지 못한 점검 발견 <b>${rep.auditUnconfirmed.length}건</b></h3><p class="small">다시 열어 점검했을 때 나오지 않았거나 화면이 안정되지 않았다. 결함 건수에 넣지 않는다.</p>${auditByPage(rep.auditUnconfirmed)}` : ''}
     ${rep.auditErrors.length ? `<p class="small">점검하지 못한 페이지: ${rep.auditErrors.map(esc).join('; ')}</p>` : ''}</section>
   <section class="ap"><h2>C 탐색 중 관찰한 이상 <span class="light">${rep.observations.length}건</span></h2>
-    <p class="small">검사를 만들기 위해 사이트를 탐색하면서 적어 둔 관찰이다. 판정을 거치지 않았으므로 확인이 필요하다.</p>
+    <p class="small">검사를 만들기 위해 사이트를 탐색하면서 적어 둔 관찰이다. 판정을 거치지 않았으므로 확인이 필요하다.${rep.observations.some(o => o.kind) ? ` "버그 후보"(${rep.observations.filter(o => o.kind === 'bug').length}건)는 분류 AI가 기준과 구체적으로 어긋난다는 주장으로 가른 메모이고, 확인 대화가 검사로 만들지 못한 것은 여기 남는다.` : ''}</p>
     ${rep.observations.length ? obsByPage() : '<p class="empty">없음</p>'}</section>
   <section class="ap"><h2>D 실행 정보</h2>
     ${kv([['실행 ID', esc(r.name)], ['허용 origin', r.origins.map(esc).join(', ')],

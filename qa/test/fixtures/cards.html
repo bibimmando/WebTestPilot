@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>단지 목록</title>
+<!-- 카드 한 장에 면적·평·가격·평당가처럼 숫자가 여럿. #bug면 가격 높은순인데 순서가 어긋나고, 60㎡ 이하 필터에 84㎡가 섞이고, 요약 칸의 면적 단위가 뒤바뀐다 -->
+<main><h1>단지 목록</h1><ul id="list"></ul><p id="detail">상세 면적 84㎡ (25.4평)</p><p id="summary"></p></main>
+<script>
+const bug = location.hash === '#bug';
+const rows = bug ? [['래미안', 59, 17.8, '34억 3,000', '1억 3,406'], ['은마', 84, 25.5, '38억', '1억 1,652'], ['자이', 49, 14.8, '12억 5,000', '8,446']]
+                 : [['은마', 59, 17.8, '38억', '1억 1,652'], ['래미안', 55, 16.6, '34억 3,000', '1억 3,406'], ['자이', 49, 14.8, '12억 5,000', '8,446']];
+// 요약 칸: #bug면 면적과 평의 단위가 뒤바뀌어 표시된다
+document.getElementById('summary').textContent = bug ? '요약 전용 25.4㎡ 84평' : '요약 전용 84㎡ 25.4평';
+document.getElementById('list').innerHTML = rows.map(r => `<li>${r[0]} 전용 ${r[1]}㎡ ${r[2]}평 ${r[3]} 평당 ${r[4]}</li>`).join('');
+</script>

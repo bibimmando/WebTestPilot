@@ -17,7 +17,8 @@ import type { Op } from './plan.ts';
 /** form visual: 계산할 수 없어 스크린샷을 보고 조건별로 판정하는 규칙(read visual, op satisfies). */
 /** form hidden: 기대값이 규칙에서 정해진다(read visible, op equals, expected "false"). 관찰값을 정답으로 쓸 여지가 없다. 앞선 시점의 visible true 검사가 필요하다. */
 /** read: 형태와 별도로 요구하는 읽기(relation이면서 목록을 비교하는 규칙). 안내(ruleForm)와 검사(checkSource)가 같은 필드를 쓴다 */
-export type Rule = { id: string; group: 1 | 2 | 3; rule: string; applies: string; exceptions?: string; form: 'relation' | 'bound' | 'items' | 'any' | 'visual' | 'hidden'; offset?: true; deterministic?: true;
+/** form shown: hidden의 짝. 행동 뒤 read visible, op equals, expected "true". 행동 전에 같은 대상이 보이지 않았다는 검사가 필요하다(없으면 autoFix가 시작 시점 선행조건을 넣는다). */
+export type Rule = { id: string; group: 1 | 2 | 3; rule: string; applies: string; exceptions?: string; form: 'relation' | 'bound' | 'items' | 'any' | 'visual' | 'hidden' | 'shown'; offset?: true; deterministic?: true;
   read?: 'items';
   ops?: Op[];
   /** 결과가 목록이 아니라 칸 하나(계정 화면의 이메일 등)에 나올 때 read text|value로 쓸 연산. 그 칸은 자기 글자가 아닌 라벨·영역으로 고정해야 한다(식별과 기대값 분리). */
@@ -33,11 +34,14 @@ export const RULES: Rule[] = [
   // 모델이 action-has-effect에 고정값("닫힌 뒤 안 보임")을 쓰다 거부되던 경우(이메일 사이트 11/3 A·B). 닫기는 앱과 무관한 대화상자·메뉴 패턴이다(WAI-ARIA).
   { id: 'close-dismisses', group: 1, rule: '닫기·취소 버튼이나 Escape를 누르면 열려 있던 메뉴·대화상자·패널이 닫혀 보이지 않는다',
     applies: '열린 메뉴·대화상자·패널과 그 닫기 컨트롤(행동 전에 열려 있음을 visible true로 확인해 두면 좋다)', exceptions: '닫기 전에 저장 여부를 묻는 확인 창이 뜨는 경우', form: 'hidden', ops: ['equals'] },
+  // 닫기의 짝. "누르면 대화상자가 열린다"를 action-has-effect + visible true로 써서 거부되던 경우(집터 11/29 11줄, 12/1 9줄). 메뉴 버튼·공개 버튼 패턴(WAI-ARIA).
+  { id: 'open-shows', group: 1, rule: '메뉴·대화상자·패널을 여는 컨트롤을 누르면 그 메뉴·대화상자·패널이 보인다',
+    applies: '이름·아이콘·aria-haspopup·aria-expanded로 무언가를 연다고 알리는 컨트롤과, 누르기 전에는 보이지 않던 그 메뉴·대화상자·패널', exceptions: '로그인·권한이 필요해 다른 화면으로 보내는 경우', form: 'shown', ops: ['equals'] },
   { id: 'disabled-inert', group: 1, rule: '비활성 컨트롤은 눌러도 동작하지 않는다', applies: 'disabled 상태로 표시된 컨트롤 (누르기 전 값과 equals로 비교)', form: 'relation', ops: ['equals'] },
   { id: 'count-matches-list', group: 1, rule: '화면의 개수 문구와 실제로 보이는 항목 수가 같다',
     applies: '문구가 지금 보이는 목록의 개수를 나타낼 때 (op same_number로 숫자끼리 비교)', exceptions: '문구가 전체 개수이고 목록은 일부 페이지만 보일 때', form: 'relation', ops: ['same_number', 'equals'], deterministic: true },
-  { id: 'filter-matches', group: 2, rule: '필터·카테고리를 고르면 그 조건에 맞는 항목만 보인다', applies: '목록 필터·카테고리 선택',
-    exceptions: '추천 항목을 섞어 보여 주는 화면', form: 'items', ops: ['all_equal', 'all_contain'] },
+  { id: 'filter-matches', group: 2, rule: '필터·카테고리를 고르면 그 조건에 맞는 항목만 보인다', applies: '목록 필터·카테고리 선택. 숫자 범위 필터(가격·면적·기간)는 항목마다 그 값을 unit(안 되면 pick)으로 꺼내 all_in_range(expected "최소~최대")로 비교',
+    exceptions: '추천 항목을 섞어 보여 주는 화면', form: 'items', ops: ['all_equal', 'all_contain', 'all_in_range'] },
   { id: 'reset-restores', group: 2, rule: '초기화·전체 보기를 누르면 처음 상태로 돌아간다', applies: '필터·입력 초기화 컨트롤',
     exceptions: '정렬 등 일부 설정을 유지하도록 설계된 경우', form: 'relation', ops: ['equals', 'same_number'] },
   { id: 'quantity-bounds', group: 2, rule: '상품 수량처럼 0이 의미 없는 개수는 1보다 작아질 수 없다', applies: '최소값 1이 화면에 보이거나(감소 버튼 비활성 등) 0개가 의미 없는 개수 선택 (greater 0 또는 less로 비교). 0을 허용할 수 있는 인원·수치는 묻기', exceptions: '0을 삭제로 쓰는 장바구니', form: 'bound' },
@@ -46,7 +50,7 @@ export const RULES: Rule[] = [
     applies: '형식·값 검사가 있는 입력', exceptions: '서버에서만 검사하는 앱', form: 'any' },
   { id: 'same-action-same-result', group: 2, rule: '같은 상태에서 같은 동작을 하면 같은 결과가 나온다', applies: '결정적인 기능',
     exceptions: '추천·무작위 기능', form: 'relation', ops: ['equals'] },
-  { id: 'sort-order', group: 2, rule: '정렬 기준을 고르면 목록이 그 기준의 순서로 놓인다', applies: '정렬 선택 후 정렬 기준 값이 든 항목들(group)을 items로 읽어 sorted_asc·sorted_desc로 비교 (expected는 정렬 기준: 숫자 기준이면 number, 글자 기준이면 text)',
+  { id: 'sort-order', group: 2, rule: '정렬 기준을 고르면 목록이 그 기준의 순서로 놓인다', applies: '정렬 선택 후 정렬 기준 값이 든 항목들(group)을 items로 읽어 sorted_asc·sorted_desc로 비교 (expected는 정렬 기준: 숫자 기준이면 number, 글자 기준이면 text). 항목(카드·행) 안에 숫자가 여럿이면 기준 값만 unit(안 되면 pick)으로 꺼낸다',
     exceptions: '고정 공지처럼 정렬과 상관없이 위에 두는 항목', form: 'items', ops: ['sorted_asc', 'sorted_desc'] },
   { id: 'page-changes', group: 2, rule: '다음·이전 페이지로 넘기면 보이는 항목이 바뀐다', applies: '페이지 넘김 컨트롤 (넘기기 전 목록 항목들(group)을 items로 읽어 두고, 넘긴 뒤 items를 expected_from으로 not_equals 비교)',
     exceptions: '마지막 페이지에서 다음 누름', form: 'relation', read: 'items', ops: ['not_equals'] },
@@ -57,7 +61,7 @@ export const RULES: Rule[] = [
     exceptions: '검토·승인 뒤에 보이도록 설계된 경우', form: 'relation', read: 'items', ops: ['any_equal', 'any_contain'], single: ['equals', 'contains'] },
   // 같은 값이 두 곳에 다르게 나오는 결함(요약과 설명의 비율, 목록과 상세의 이름·주소)이 쓸 규칙이 없어 관찰로만 남았다(집터·Maison 11/16 관찰의 버그 후보 중 다수).
   { id: 'values-agree', group: 2, rule: '같은 대상의 같은 값을 화면 두 곳(요약과 설명, 목록과 상세, 제목과 본문, 표와 문구)에 보여 주면 서로 같다',
-    applies: '같은 대상(항목·사용자·계산 결과)의 같은 값(이름·가격·비율·주소·개수)이 두 곳에 나올 때. 한 곳을 read text로 읽고 다른 곳을 expected_from으로 equals(같은 표기)·same_number(숫자만 비교)로 비교한다. 서로 다른 요소여야 하며, 단위가 다르면(㎡·평 등) 비교하지 않는다',
+    applies: '같은 대상(항목·사용자·계산 결과)의 같은 값(이름·가격·비율·주소·개수)이 두 곳에 나올 때. 한 곳을 read text로 읽고 다른 곳을 expected_from으로 equals(같은 표기)·same_number(숫자만 비교)로 비교한다. 서로 다른 요소여야 하며, 글자에 다른 값이 섞여 있으면 unit으로 같은 단위의 값만 꺼낸다(㎡끼리, 평끼리, 기대 쪽에도 같은 규칙이 적용된다). 단위가 다른 값끼리는 비교하지 않는다',
     exceptions: '반올림·축약 표기가 다른 경우, 기준 시점·범위가 다르다고 화면에 적혀 있는 경우', form: 'relation', ops: ['equals', 'same_number'] },
   { id: 'state-persists', group: 2, rule: '새로고침하거나 뒤로 갔다 와도 사용자가 바꾼 상태가 유지된다', applies: '앱이 반영한 상태(저장한 설정, 추가한 항목, 고른 필터·탭). 저장하지 않은 입력칸은 제외',
     exceptions: '의도적으로 세션 단위로 두는 상태', form: 'relation', ops: ['equals', 'same_number'] },
@@ -87,6 +91,7 @@ export const ruleForm = (r: Rule): string => [
   r.single ? `결과가 목록이 아니라 칸 하나에 나오면 그 칸을 라벨·영역(anchor)으로 고정해 read text|value, op ${r.single.join('|')}도 가능` : '',
   r.form === 'visual' ? 'read visual' : '',
   r.form === 'hidden' ? '행동 뒤 read visible, expected "false"(앞선 시점에 같은 대상이 열려 있었다는 visible 검사 필요: expected "true" 또는 not_equals + expected_from)' : '',
+  r.form === 'shown' ? '행동 뒤 read visible, expected "true"(행동 전에 같은 대상이 보이지 않았다는 visible "false" 검사 필요. 없으면 하네스가 시작 시점 선행조건으로 넣는다)' : '',
   r.ops && r.form !== 'bound' ? `op ${r.ops.join('|')}` : '',
 ].filter(Boolean).join(', ');
 

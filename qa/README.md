@@ -9,7 +9,10 @@ URL만 주면 사이트를 스스로 탐색해 기능을 찾고, 검사 계획�
 
 ```
 사이트 지도(같은 origin 링크 수집, 페이지 종류로 묶기)
- → 페이지 종류마다 AI 탐색·계획(Opus) → plan.json 고정
+ → (쓰기 허용 + 초기화 등록이면 탐색 전 초기화)
+ → 페이지 종류마다 AI 탐색·계획(Opus, 할 일이 남으면 턴 한 번 연장)
+ → 관찰 분류(Sonnet 1회) → 버그 후보 관찰이 있는 종류마다 짧은 확인 대화(Opus)
+ → 모든 페이지 종류에 기본 화면 판정(데스크톱·모바일 첫 화면) 추가 → plan.json 고정
  → 결정적 실행(Playwright Test, AI 없음) → 기록(ledger) 대조
  → 1차 분류(코드) → 애매한 실패만 AI 분류(Sonnet) → 결함 후보 1회 재실행
  → 시스템 판정(버그 확신 높음·중간 / 판단 보류 / 미완료 / 버그 아님)
@@ -71,11 +74,14 @@ node src/cli.ts --url http://localhost:8080/ --requirements req.json --name shop
 | `--app` | 없음 | 앱 설정 JSON: 로그인 절차와 요청하지 않을 주소(아래) |
 | `--max-pages` | 30 | 사이트 지도에서 방문할 페이지 수 |
 | `--max-templates` | 8 | 탐색할 페이지 종류 수 |
-| `--turns-per-template` | 25 | 페이지 종류마다 대화 턴 수 |
+| `--turns-per-template` | 20 | 페이지 종류마다 대화 턴 수(단순 화면 10, 복잡 화면 1.2배). 11/30에 25→20: 낭비 턴(거부 뒤 재제출·같은 계획 재제출·pin만 한 턴)을 줄인 만큼 낮춤 |
 | `--pages-per-template` | 3 | 같은 종류에서 계획을 실행할 페이지 수(대표 포함) |
 | `--concurrency` | 1 | 동시에 여는 탐색·분류 대화 수 |
 | `--workers` | 1 | 동시에 실행할 시나리오 수 |
 | `--plan-model` / `--triage-model` | Opus 5.5 / Sonnet 5.5 | 계획·분류 모델 |
+| `--no-extend-turns` | (켬) | 턴 상한에 닿은 대화에 할 일(시나리오 없는 기능·적어 둔 다음 할 일)이 남았을 때 한 번 40% 더 주는 연장을 끈다 |
+| `--no-auto-visual` | (켬) | 페이지 종류마다 데스크톱·모바일 첫 화면 시각 판정(머리말 겹침·본문 잘림·가로 넘침)을 넣지 않는다. 머리말 위반은 화면 크기마다 한 발견으로 센다 |
+| `--no-confirm-observations` | (켬) | 탐색 관찰을 분류하고 버그 후보를 다시 확인하는 대화를 열지 않는다 |
 
 ### 로그인이 필요한 앱 (`--app`)
 
@@ -140,6 +146,7 @@ npm run typecheck
 | `src/explore.ts`, `prompts/explore.md` | 탐색 도구·프롬프트, 페이지 종류별 대화(큐·동시 실행·재시도), 계획 합치기·다른 페이지 복제 |
 | `src/rules.ts` | 일반 규칙 목록(근거로 인용하는 규칙 ID) |
 | `src/plan.ts` | 계획 계약 검증·고정, 비교 연산 |
+| `src/values.ts` | 화면 글자에서 비교할 값(숫자+단위·금액·날짜) 꺼내기. 검사의 `unit`·`pick`은 실제값·기대값(관측 참조 포함)에 같은 규칙으로 적용되고, 시작 시점 검사는 pin할 때 본 글자로 계획 중에 미리 대 본다 |
 | `src/browser.ts` | snapshot, 대상 고정, 화면 안정 대기, 정책(쓰기·origin 차단) |
 | `src/generate.ts` · `src/fixture.ts` · `src/run.ts` | plan → spec, 실행 헬퍼(전후 증거·오류 신호), Playwright Test 실행 |
 | `src/reconcile.ts` | 기록 ↔ 계획 대조(상태 재계산, 무효 시나리오) |
@@ -147,7 +154,23 @@ npm run typecheck
 | `src/report.ts` | report.json·HTML·PDF |
 | `src/agent.ts` | 비용 예약·정산이 있는 모델 호출 루프 |
 | `src/mcp.ts` | 같은 탐색 도구를 MCP 서버로 노출(개발용) |
+| `src/claude-cli.ts` | 탐색 대화를 로그인한 Claude Code CLI(구독)로 돌리는 개발용 경로(`--provider claude-cli`) |
 | `test/fixtures/` | 개발 fixture(쇼핑 목록·상세, 사내 게시판). 결함 변형·정답표는 `../eval/variants/` |
+
+### 구독 CLI로 탐색 대화 돌리기: `--provider claude-cli` (개발용)
+
+탐색·관찰 확인 대화를 로그인한 Claude Code CLI(Pro/Max 구독)로 돌린다(`src/claude-cli.ts`). 사이트 지도, 페이지 종류별 대화, 턴 상한·연장·마감 안내, 계획 검사, 실행·대조는 API 실행과 같다. 분류·시각 판정·제목·관찰 분류는 그대로 Anthropic API를 쓴다(`ANTHROPIC_API_KEY`, 집터 기준 실행당 약 $1~2).
+
+```powershell
+claude   # 처음 한 번: 터미널에서 실행해 /login으로 구독 계정에 로그인한 뒤 종료
+node src/cli.ts --url http://localhost:8080/ --provider claude-cli --budget 5 --name dev-sub
+```
+
+- 도구는 실행 프로세스 안의 로컬 HTTP MCP 서버(127.0.0.1, 대화마다 새 토큰)로 연다. CLI는 빈 임시 폴더에서 `--setting-sources project`로 띄워 프로젝트 CLAUDE.md·사용자 훅·플러그인을 싣지 않는다.
+- 자식 CLI에는 `ANTHROPIC_*`·`CLAUDE_CODE_*` 변수를 넘기지 않는다. API 키가 남아 있으면 CLI가 그 키로 과금하기 때문이다.
+- CLI가 자체 지침·도구 이름(`mcp__qa__…`)·생각 설정을 더하므로 API 실행과 같은 조건이 아니다. 이 경로의 결과는 이 경로끼리만 비교하고, 제품 성능 수치로 쓰지 않는다.
+- 구독 사용 한도에 주의한다. 집터 전체는 Opus 약 380턴이라 Pro로는 모자라고, Max에서도 5시간 한도에 걸릴 수 있다. 한도·로그인 만료로 CLI가 실패하면 그 대화는 `error`로 끝나고 받아 둔 시나리오만 쓴다. 작은 범위(`--max-templates`)부터 쓴다.
+- 데스크톱 앱(제품)에는 넣지 않는다. Anthropic은 제3자 제품이 claude.ai 로그인·구독 한도를 쓰는 것을 허용하지 않는다(Agent SDK 문서).
 
 ### 구독 CLI로 탐색만 돌려 보기 (개발용, 성능 수치로 쓰지 않음)
 

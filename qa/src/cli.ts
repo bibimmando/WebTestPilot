@@ -18,6 +18,7 @@ import { login, loginReturn, readAppConfig, type StorageState } from './login.ts
 import { resetApp, type ResetResult } from './reset.ts';
 import { Budget, type Send } from './agent.ts';
 import { openaiSend } from './openai.ts';
+import { cliConversation } from './claude-cli.ts';
 import type { Requirement } from './plan.ts';
 import { emit } from './live.ts';
 
@@ -28,7 +29,7 @@ const { values: a } = parseArgs({ options: {
   name: { type: 'string', default: 'live' }, origins: { type: 'string' },
   // 앱 설정: 로그인 절차(비밀값은 환경 변수 이름만)와 요청하지 않을 주소
   app: { type: 'string' },
-  // 모델 제공자: anthropic(기본, Opus·Sonnet) 또는 openai(GPT-6.2 Astra·Sol, OPENAI_API_KEY). 모델을 따로 주면 그 모델을 쓴다
+  // 모델 제공자: anthropic(기본, Opus·Sonnet), openai(GPT-6.2 Astra·Sol, OPENAI_API_KEY), claude-cli(개발용: 탐색 대화만 로그인한 Claude Code CLI 구독으로, 분류 등은 Anthropic API). 모델을 따로 주면 그 모델을 쓴다
   provider: { type: 'string', default: 'anthropic' },
   'plan-model': { type: 'string' }, 'triage-model': { type: 'string' },
   'max-turns': { type: 'string', default: '40' }, 'allow-writes': { type: 'boolean', default: false },
@@ -37,7 +38,7 @@ const { values: a } = parseArgs({ options: {
   // 탐색·계획 effort(low·medium·high). 생략하면 medium
   'plan-effort': { type: 'string' },
   // 여러 페이지 종류가 있는 사이트: 사이트 지도 방문 한도, 탐색할 페이지 종류 수, 종류마다 대화 턴 수
-  'max-pages': { type: 'string', default: '30' }, 'max-templates': { type: 'string', default: '8' }, 'turns-per-template': { type: 'string', default: '25' },
+  'max-pages': { type: 'string', default: '30' }, 'max-templates': { type: 'string', default: '8' }, 'turns-per-template': { type: 'string', default: '20' },
   // 같은 템플릿에서 계획을 실행할 페이지 수(대표 포함, C4)
   'pages-per-template': { type: 'string', default: '3' },
   // 동시에 여는 탐색·분류 대화 수와 동시에 실행할 시나리오 수. 순차와 판정이 같은지 확인하기 전까지 기본 1
@@ -46,10 +47,12 @@ const { values: a } = parseArgs({ options: {
   sessions: { type: 'string', default: 'template' },
   // 사이트 구조 AI 검토(--triage-model로): 애매한 페이지 종류 묶기·중심 노드를 AI가 한 번 판정. A/B 확인 전까지 기본 끔
   'ai-structure': { type: 'boolean', default: false },
-  // 페이지 종류마다 같은 턴 상한(--turns-per-template). 기본은 화면 규모로 나눈다(단순 10, 보통 기본값, 복잡 1.2배(기본 30)). 비교 실행용
+  // 페이지 종류마다 같은 턴 상한(--turns-per-template). 기본은 화면 규모로 나눈다(단순 10, 보통 기본값, 복잡 1.2배(기본 24)). 비교 실행용
   'fixed-turns': { type: 'boolean', default: false },
   // 저장된 결과 폴더의 계획으로 실행·판정·보고서만 다시 한다(탐색·계획 모델 호출 없음). 실행 단계가 하네스 문제로 깨졌을 때 쓴다
   resume: { type: 'string' },
+  // 할 일이 남은 탐색 대화의 턴 연장, 페이지 종류마다 기본 화면 판정, 버그 후보 관찰 확인 대화. 비교 실행에서 끄려면 --no-…
+  'extend-turns': { type: 'boolean', default: true }, 'auto-visual': { type: 'boolean', default: true }, 'confirm-observations': { type: 'boolean', default: true },
 }, allowNegative: true });
 if (!['template', 'cluster'].includes(a.sessions!)) { console.error(`--sessions는 template·cluster 중 하나: ${a.sessions}`); process.exit(2); }
 if (a['plan-effort'] !== undefined && !['low', 'medium', 'high'].includes(a['plan-effort'])) {
@@ -64,7 +67,7 @@ if (!a.url || !(Number(a.budget) > 0)) {
   process.exit(2);
 }
 
-if (!['anthropic', 'openai'].includes(a.provider!)) { console.error(`--provider는 anthropic·openai 중 하나: ${a.provider}`); process.exit(2); }
+if (!['anthropic', 'openai', 'claude-cli'].includes(a.provider!)) { console.error(`--provider는 anthropic·openai·claude-cli 중 하나: ${a.provider}`); process.exit(2); }
 const openai = a.provider === 'openai';
 // 같은 역할의 모델로 바꾼다: 탐색·계획(Opus ↔ GPT-6.2 Astra), 분류·재현·제목(Sonnet ↔ GPT-6.2 Sol).
 a['plan-model'] ??= openai ? 'gpt-6.2-astra' : 'claude-opus-5-5';
@@ -77,12 +80,16 @@ const create: Send = openai ? openaiSend(apiKey) : (client => req => client.mess
 const calls: { at: string; model: string; ms: number; usage?: Anthropic.Usage; error?: string }[] = resumed ? JSON.parse(readFileSync(join(resumed, 'calls.json'), 'utf8')) : [];
 const send: Send = async req => {
   const started = Date.now();
+  // 진행 표시용: 모델 응답을 기다리는 중인지와 지금까지 쓴 비용을 알린다(요청·응답 내용은 보내지 않는다).
+  emit({ type: 'model', state: 'start', model: req.model, spent: budget.spent, limit: budget.limitUsd });
   try {
     const res = await create(req);
     calls.push({ at: new Date().toISOString(), model: req.model, ms: Date.now() - started, usage: res.usage });
+    emit({ type: 'model', state: 'end', model: req.model, ms: Date.now() - started });
     return res;
   } catch (e) {
     calls.push({ at: new Date().toISOString(), model: req.model, ms: Date.now() - started, error: String((e as Error).message).slice(0, 300) });
+    emit({ type: 'model', state: 'error', model: req.model, error: String((e as Error).message).slice(0, 200) });
     throw e;
   }
 };
@@ -110,7 +117,9 @@ const save = (name: string, data: unknown) => writeFileSync(join(out, name), JSO
 const t0 = Date.now();
 const timing: Record<string, number> = {};
 
-const browser = await chromium.launch();
+emit({ type: 'run', out, url: a.url, budget: budget.limitUsd, allowWrites: policy.allowWrites, models: { plan: a['plan-model'], triage: a['triage-model'] }, requirements: requirements.length, login: !!app.login, resumed: !!resumed });
+// QA_CHROMIUM: 브라우저 실행 파일을 직접 지정한다(데스크톱 앱에 함께 넣은 Chromium). 없으면 Playwright가 설치한 것을 쓴다.
+const browser = await chromium.launch(process.env.QA_CHROMIUM ? { executablePath: process.env.QA_CHROMIUM } : {});
 let summary: Record<string, unknown> = {};
 // 로그인: 실패해도 멈추지 않고 로그인 없이 검사하며, 보고서에 "로그인 이후 기능 미검사"로 남긴다. 사유에 비밀값은 없다.
 let storageState: StorageState | undefined;
@@ -119,8 +128,8 @@ const hideEnv = app.login ? [app.login.env.username, app.login.env.password] : [
 let loginStatus: { status: 'none' | 'ok' | 'failed'; reason?: string } = { status: 'none' };
 // 등록된 초기화: 쓰기 허용 실행에서만 실행 전에 한 번, 재현 전에 한 번. 결과는 보고서 범위에 남긴다.
 // 초기화가 서버 세션을 지울 수 있어, 로그인하는 앱이면 초기화 뒤 다시 로그인한 상태로 실행·재현한다.
-const resetLog: { at: 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] = [];
-let resetPhase: 'run' | 'retry' | 'repro' = 'run';
+const resetLog: { at: 'explore' | 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] = [];
+let resetPhase: 'explore' | 'run' | 'retry' | 'repro' = 'explore';
 const reset = app.reset && policy.allowWrites ? async (): Promise<ResetResult> => {
   let r: ResetResult = await resetApp(policy, app.reset!, storageState);
   if (r.ok && app.login) {
@@ -132,13 +141,28 @@ const reset = app.reset && policy.allowWrites ? async (): Promise<ResetResult> =
   return r;
 } : undefined;
 if (app.login) {
+  emit({ type: 'phase', phase: 'login', state: 'start' });
   const r = await login(browser, policy, app.login);
+  emit({ type: 'phase', phase: 'login', state: 'end', ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) });
   if (r.ok) { storageState = r.state; loginStatus = { status: 'ok' }; } else loginStatus = { status: 'failed', reason: r.reason };
   console.log(`로그인: ${r.ok ? '성공' : `실패 — ${r.reason}`}`);
 }
+// 요약과 호출 기록 저장. 끝날 때와, 계획이 저장된 직후에 한 번 쓴다.
+const persist = () => {
+  save('calls.json', calls);
+  save('summary.json', { startUrl: a.url, login: loginStatus, reset: { registered: !!app.reset, used: !!reset, calls: resetLog }, ...summary, timingMs: { ...timing, total: Date.now() - t0 }, ...(prior ? { resumedFrom: { timingMs: prior.timingMs, spentUsd: prior.spentUsd } } : {}), spentUsd: budget.spent, budgetUsd: budget.limitUsd,
+    models: { plan: a['plan-model'], triage: a['triage-model'] }, provider: a.provider, calls: calls.length });
+};
 try {
+  // 탐색도 실행과 같은 서버 상태(초기화 직후)에서 시작한다. 탐색이 앞선 실행·탐색이 남긴 데이터를 보고 계획하면
+  // 실행 전 초기화로 그 데이터가 사라져 시작 조건이 깨진다(집터 11/28: 계정에 저장된 예산을 전제로 한 시나리오 20개 검사 실행 안 됨).
+  if (reset && !resumed) {
+    const r = await reset();
+    console.log(`탐색 전 초기화: ${r.ok ? '확인됨' : `실패 — ${r.reason}`}`);
+  }
+  resetPhase = 'run';
   emit({ type: 'phase', phase: 'sitemap', out });
-  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']),
+  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']), serverReset: !!reset, observationModel: a['triage-model'], extendTurns: a['extend-turns'], autoVisual: a['auto-visual'], confirmObservations: a['confirm-observations'], ...(a.provider === 'claude-cli' ? { agent: cliConversation } : {}),
     maxPages: Number(a['max-pages']), maxTemplates: Number(a['max-templates']), turnsPerTemplate: Number(a['turns-per-template']), pagesPerTemplate: Number(a['pages-per-template']), concurrency: Number(a.concurrency), sessions: a.sessions as 'template' | 'cluster', fixedTurns: a['fixed-turns'], ...(a['ai-structure'] ? { structureModel: a['triage-model'] } : {}),
     // 분류·재현·제목 몫. 30%를 남겼더니 실제 분류는 $0.09~0.35만 써(Maison·Adminator·Agora 11/14, 예산 $6) 약 $1.5가 매번 남고 탐색은 7~8종에서 멈췄다.
     // 15%(최소 $0.5)로 줄인다. 분류가 모자라면 남은 항목은 판정 못 함으로 남는다(오류가 아니다).
@@ -149,9 +173,16 @@ try {
   if (e.sitemap) save('site-structure.json', siteStructure(e.sitemap, new URL(a.url).href));
   summary = { explore: { stop: e.stop, detail: e.detail, turns: e.turns.length, spentUsd: budget.spent, conversations: e.conversations,
     templates: e.sitemap?.templates.map(t => ({ key: t.key, pages: t.pages.length })), unvisited: e.sitemap?.unvisited.length } };
-  if (!e.plan) throw new Error(`계획 없음: ${e.stop} ${e.detail ?? ''}`);
+  if (!e.plan) { emit({ type: 'stop', stop: e.stop, detail: e.detail, spentUsd: budget.spent }); throw new Error(`계획 없음: ${e.stop} ${e.detail ?? ''}`); }
   save('plan.json', e.plan);
+  // 계획까지 끝났으면 요약을 한 번 저장해 둔다. 이 뒤에 프로세스가 끊겨도(사용자 중지·전원) --resume으로 실행부터 다시 할 수 있다.
+  // 다시 실행(--resume) 중에는 쓰지 않는다: 앞 실행의 요약을 그대로 두고 끝에서 한 번에 바꾼다.
+  if (!resumed) persist();
   emit({ type: 'phase', phase: 'plan', scenarios: e.plan.scenarios.map(s => `${s.id} ${s.title}`), spentUsd: budget.spent });
+  // 진행 표시용 계획 요약: 시나리오 제목과 단계(대상 이름·입력값). 원본은 plan.json이다.
+  { const plan = e.plan; const name = (id?: string) => { const t = id ? plan.targets[id]?.target : undefined; return t ? t.name ?? t.text ?? t.role ?? id : undefined; };
+    emit({ type: 'plan', features: plan.features.length, scenarios: plan.scenarios.map(s => ({ id: s.id, title: s.title, url: s.start.url, viewport: s.viewport ?? 'desktop',
+      steps: s.steps.map(st => ({ id: st.id, op: st.op, target: name(st.target), value: st.value })), checks: s.checks.map(c => c.id) })) }); }
 
   // 실행 전 초기화가 실패하면 시작 상태를 모른다. 실행은 하되 보고서 범위에 남기고, 재현은 판단하지 않는다(reset_failed).
   const startReset = reset ? await reset() : undefined;
@@ -184,11 +215,6 @@ try {
     verdicts: j.verdicts.map(v => ({ id: v.id, observed: v.observed, class: v.class, reproduction: v.reproduction, system: v.system })), requirements: j.requirements,
     system: j.system, features: j.features, questions: j.pendingQuestions, observations: e.plan.observations };
 } finally {
-  const persist = () => {
-    save('calls.json', calls);
-    save('summary.json', { startUrl: a.url, login: loginStatus, reset: { registered: !!app.reset, used: !!reset, calls: resetLog }, ...summary, timingMs: { ...timing, total: Date.now() - t0 }, ...(prior ? { resumedFrom: { timingMs: prior.timingMs, spentUsd: prior.spentUsd } } : {}), spentUsd: budget.spent, budgetUsd: budget.limitUsd,
-      models: { plan: a['plan-model'], triage: a['triage-model'] }, calls: calls.length });
-  };
   persist();
   // 판정까지 끝났으면 저장된 결과로 report.json·PDF를 만든다. 실패해도 실행 결과는 그대로 남고, node src/report.ts <폴더>로 다시 만들 수 있다.
   if (existsSync(join(out, 'run', 'verdicts.json'))) {
@@ -196,6 +222,7 @@ try {
     try { await writeHeadlines({ dir: out, send, model: a['triage-model']!, budget }); } catch (e) { console.error(`발견 제목을 만들지 못함: ${(e as Error).message}`); }
     // 제목 호출까지 비용·호출 기록에 넣는다(보고서의 비용이 콘솔 비용과 같게).
     persist();
+    emit({ type: 'phase', phase: 'report', state: 'start' });
     try {
       const r = await writeReport(out, browser);
       emit({ type: 'report', html: join(out, 'report.html'), ...(r.pdf ? { pdf: r.pdf } : { error: r.pdfError }) });

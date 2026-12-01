@@ -1,6 +1,7 @@
 // 계획 계약. 모델은 submit_plan으로 Draft를 내고, 하네스가 검증한 뒤 대상(T#)을 실제 Target으로 바꿔 Plan으로 고정한다.
 import { hashRoute, type Target, type Viewport } from './browser.ts';
 import { RULES, RULE_IDS, ruleOf } from './rules.ts';
+import { byUnit } from './values.ts';
 
 export type Requirement = { id: string; text: string };
 
@@ -9,7 +10,8 @@ export type Step = { id: string; op: 'click' | 'fill' | 'select' | 'press'; targ
 export type Read = 'text' | 'value' | 'checked' | 'visible' | 'count' | 'url' | 'items' | 'visual';
 /** record: 복제 실행(C4) 전용 "기록만" — 항상 통과하고 관측 참조용 값만 남긴다. 모델 계획에는 쓸 수 없다. */
 /** satisfies: visual 전용. expected는 번호 붙인 조건 목록이고, 코드가 아니라 시각 판정이 조건마다 확인한다 */
-export type Op = 'satisfies' | 'record' | 'equals' | 'not_equals' | 'contains' | 'less' | 'greater' | 'same_number' | 'all_equal' | 'all_contain' | 'any_equal' | 'any_contain' | 'sorted_asc' | 'sorted_desc';
+/** all_in_range: 항목마다 숫자 하나(pick으로 뽑은 값, 큰 수 단위 환산)가 expected "최소~최대" 안에 있다(양 끝 포함, 한쪽은 비워도 됨) */
+export type Op = 'satisfies' | 'record' | 'equals' | 'not_equals' | 'contains' | 'less' | 'greater' | 'same_number' | 'all_equal' | 'all_contain' | 'any_equal' | 'any_contain' | 'sorted_asc' | 'sorted_desc' | 'all_in_range';
 /**
  * 비교 규칙의 근거. requirement = 요구사항 인용, constraint = 화면 안내·HTML 제약 인용(탐색 중 본 텍스트),
  * observed = 탐색 때 본 값(시작 시점의 기준·선행조건에만), inferred = 일반 규칙 목록(rules.ts)의 규칙 ID 인용(quote는 적용 조건 설명).
@@ -29,23 +31,34 @@ export type Check = {
   source: Source;
   /** 선행조건: 실패하면 뒤 행동을 멈추고 "준비 실패"로 남긴다 (결함 아님) */
   precondition?: boolean;
+  /** 읽은 글자(items면 항목마다)에서 비교할 부분만 뽑는 정규식. 괄호 묶음이 있으면 첫 묶음, 없으면 맞은 부분 전체.
+   * 카드 한 장에 숫자가 여럿일 때(가격·면적·날짜) 그중 하나로 비교한다. 맞지 않는 글자가 있으면 값을 못 읽음이다. */
+  pick?: string;
+  /** 읽은 글자(items면 항목마다)에서 이 단위의 값 하나를 꺼내 비교한다(values.ts). '㎡'·'평'·'%'·'건' 같은 단위 글자, 금액은 'amount', 날짜는 'date'.
+   * 같은 단위 값이 여럿이면 값을 못 읽음이다. pick과 함께 쓰지 않는다. */
+  unit?: string;
 };
 /** covers: 요구사항(R#) 또는 탐색으로 찾은 기능(F#). variantOf: 같은 템플릿의 다른 페이지에서 실행하려고 복제한 원래 시나리오(C4) */
 /** viewport: 실행 화면 크기. 없으면 desktop */
 export type Scenario = { id: string; title: string; covers: string[]; start: { url: string }; viewport?: Viewport; steps: Step[]; checks: Check[]; variantOf?: string;
   /** 하네스만 붙인다: anon이면 로그인 없이 실행한다(로그인하지 않았을 때만 열리는 페이지 종류의 대화에서 나온 시나리오) */
-  auth?: 'anon' };
+  auth?: 'anon';
+  /** 하네스만 붙인다: visual = 페이지 종류마다 넣는 기본 화면 판정(explore.ts autoVisual). 보고서가 공통 머리말 위반을 한 발견으로 묶는다 */
+  auto?: 'visual' };
 /** 탐색으로 찾은 기능. 요구사항에 없는 기능도 남긴다(자율 탐색). requirements는 관련 요구사항 ID */
 export type Feature = { id: string; name: string; page: string; requirements?: string[] };
 /** 탐색 중 ask_user로 남긴 업무 규칙 질문. 답을 기다리지 않는다. 답 받기는 M5·M7 */
 export type Question = { id: string; page: string; question: string; options: string[]; feature?: string; overLimit?: boolean };
 /** 탐색 중 관찰한 이상. 계획에 담지 못해도 보고서에 검토 대상으로 남긴다 */
-export type Observation = { page: string; note: string };
+/** kind: 탐색 뒤 분류(explore.ts classifyObservations). bug = 기준과 구체적으로 어긋난다는 주장(확인 대화 대상), 나머지는 참고 */
+export type Observation = { page: string; note: string; kind?: ObservationKind };
+export type ObservationKind = 'bug' | 'suspect' | 'env' | 'tool' | 'note';
 export type Draft = { features?: Feature[]; scenarios: Scenario[]; unplanned: { requirement: string; reason: string }[]; observations?: Observation[] };
 
 /** 탐색 중 pin 도구로 확정한 대상. group은 count·items 검사용으로 여러 요소를 허용한다. */
 /** viewport: pin한 화면 크기. 없으면 desktop. 같은 요소도 화면 크기에 따라 숨거나(메뉴 접힘) 바뀌므로 시나리오와 같은 크기에서 pin해야 한다 */
-export type Pinned = { target: Target; group: boolean; url: string; viewport?: Viewport };
+/** sample: pin할 때 읽은 글자(group이면 항목 JSON 배열). 계획 검사가 추출 규칙을 미리 대 본다. 계획에는 저장하지 않는다 */
+export type Pinned = { target: Target; group: boolean; url: string; viewport?: Viewport; sample?: string };
 
 export type Plan = {
   version: 1;
@@ -67,7 +80,7 @@ export type Plan = {
 const NEEDS_VALUE = new Set(['fill', 'select', 'press']);
 const OPS = ['click', 'fill', 'select', 'press'];
 export const READS: Read[] = ['text', 'value', 'checked', 'visible', 'count', 'url', 'items', 'visual'];
-export const COMPARES: Op[] = ['satisfies', 'record', 'equals', 'not_equals', 'contains', 'less', 'greater', 'same_number', 'all_equal', 'all_contain', 'any_equal', 'any_contain', 'sorted_asc', 'sorted_desc'];
+export const COMPARES: Op[] = ['satisfies', 'record', 'equals', 'not_equals', 'contains', 'less', 'greater', 'same_number', 'all_equal', 'all_contain', 'any_equal', 'any_contain', 'sorted_asc', 'sorted_desc', 'all_in_range'];
 const KINDS = ['requirement', 'constraint', 'observed', 'inferred'];
 // 입력칸의 이름은 라벨이라 그 칸에 든 값과 따로 정해진다.
 const FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
@@ -79,7 +92,7 @@ const ALLOWED: Record<Read, Op[]> = {
   checked: ['equals', 'not_equals'],
   visible: ['equals', 'not_equals'],
   count: ['equals', 'not_equals', 'less', 'greater', 'same_number'],
-  items: ['all_equal', 'all_contain', 'any_equal', 'any_contain', 'sorted_asc', 'sorted_desc', 'not_equals'],
+  items: ['all_equal', 'all_contain', 'any_equal', 'any_contain', 'sorted_asc', 'sorted_desc', 'all_in_range', 'not_equals'],
   visual: ['satisfies'],
 };
 
@@ -163,6 +176,92 @@ export function sortKeys(actual: string, by: string): number[] | string[] | unde
   return keys && new Set<number | string>(keys).size > 1 ? keys : undefined;
 }
 
+/** pick 정규식으로 글자에서 비교할 부분을 뽑는다. 맞지 않으면 undefined. 잘못된 정규식은 계획 검사(validate)가 막는다. */
+export function pickFrom(pick: string, text: string): string | undefined {
+  const m = text.match(new RegExp(pick));
+  return m ? (m[1] ?? m[0]).trim() : undefined;
+}
+/** 읽은 실제 값에 pick을 적용한다. items(JSON 배열)는 항목마다. 하나라도 맞지 않으면 undefined(값을 못 읽음). */
+export function applyPick(pick: string | undefined, actual: string, items: boolean): string | undefined {
+  if (!pick) return actual;
+  if (!items) return pickFrom(pick, actual);
+  let xs: unknown;
+  try { xs = JSON.parse(actual); } catch { return undefined; }
+  if (!Array.isArray(xs)) return undefined;
+  const out = xs.map(x => pickFrom(pick, String(x)));
+  return out.every(x => x !== undefined) ? JSON.stringify(out) : undefined;
+}
+/** 값 하나의 숫자: 큰 수 단위(억·만) 금액이면 환산값, 아니면 서로 다른 숫자가 하나뿐일 때 그 숫자. 특정할 수 없으면 undefined. */
+export function amountOf(text: string): number | undefined {
+  if (/\d\s*(조|억|만)/.test(text)) return unitAmount(text);
+  const v = new Set((text.match(NUM) ?? []).map(x => Number(x.replace(/,/g, ''))));
+  return v.size === 1 ? [...v][0] : undefined;
+}
+/**
+ * 검사의 추출 규칙(unit 또는 pick)을 글자 하나(items면 JSON 배열의 항목마다)에 적용한다. 규칙이 없으면 그대로.
+ * 실제 값과 관측 참조 기대값이 모두 이 함수를 거쳐야 같은 형태로 비교된다. 꺼내지 못하면 why(값을 못 읽음, 결함 아님).
+ */
+export function extract(c: Pick<Check, 'pick' | 'unit'>, text: string, items: boolean): { value?: string; why?: string } {
+  if (!c.pick && !c.unit) return { value: text };
+  const one = (t: string): { value?: string; why?: string } => {
+    if (c.unit) { const r = byUnit(t, c.unit); return r.value === undefined ? { why: r.why } : { value: String(r.value) }; }
+    const v = pickFrom(c.pick!, t);
+    return v === undefined ? { why: `pick ${JSON.stringify(c.pick)}이 읽은 글자에 맞지 않음: ${JSON.stringify(t.slice(0, 120))}` } : { value: v };
+  };
+  if (!items) return one(text);
+  let xs: unknown;
+  try { xs = JSON.parse(text); } catch { return { why: '항목 목록을 읽지 못함' }; }
+  if (!Array.isArray(xs)) return { why: '항목 목록을 읽지 못함' };
+  const out = xs.map(x => one(String(x)));
+  const bad = out.findIndex(x => x.why);
+  return bad >= 0 ? { why: `${bad + 1}번째 항목: ${out[bad].why}` } : { value: JSON.stringify(out.map(x => x.value)) };
+}
+/** unit이 있으면 고정 기대값도 같은 단위 값으로 바꿔 비교한다(정렬 기준·범위 표기는 그대로). */
+const LITERAL_EXPECTED: Op[] = ['equals', 'not_equals', 'less', 'greater', 'same_number', 'all_equal', 'any_equal'];
+/**
+ * 비교할 기대값. 관측 참조는 양쪽을 같은 형태로 맞춘 뒤 offset을 더한다:
+ * - 참조 검사가 규칙 없이 원문을 읽었으면(raw 없음) 그 원문에 이 검사의 unit·pick을 적용한다("최대 대출 2억 4,000" → "2억 4,000").
+ * - 참조 검사가 자기 규칙으로 이미 꺼냈으면(raw 있음) 그 값을 쓴다. 두 곳의 표기가 달라 규칙도 다른 경우다(카드 "전용 85 평"과 상세 "85㎡").
+ *   이 검사가 unit이면 그 값을 같은 단위 숫자로만 맞춘다.
+ * 이 검사에 추출 규칙이 없으면 참조 검사의 실제 값을 그대로 쓴다(예전 동작). 풀 수 없으면 undefined.
+ */
+export function expectedOf(c: Check, ref?: { actual?: string; raw?: string; items: boolean }): string | undefined {
+  if (c.expected_from === undefined) {
+    if (c.expected === undefined || !c.unit || !LITERAL_EXPECTED.includes(c.op)) return c.expected;
+    const v = byUnit(c.expected, c.unit).value;
+    return v === undefined ? c.expected : String(v);
+  }
+  if (ref?.actual === undefined) return undefined;
+  if ((!c.pick && !c.unit) || (ref.raw !== undefined && !c.unit)) return expectedFrom(c, ref.actual);
+  // 참조가 이미 비교할 값만 읽은 짧은 글자("구미시", "10년")라 이 검사의 pick이 맞지 않으면 그 글자 그대로다(예전 동작).
+  // unit은 단위 없는 숫자 하나도 받으므로 맞지 않으면 정말 그 단위 값이 없다.
+  const v = extract(c, ref.actual, ref.items).value ?? (c.unit ? undefined : ref.actual);
+  return v === undefined ? undefined : expectedFrom(c, v);
+}
+/** all_in_range의 expected "최소~최대"(한쪽은 비워도 됨). 형식이 틀리면 undefined. */
+export function rangeOf(expected: string): { min?: number; max?: number } | undefined {
+  const m = expected.trim().match(/^(.*?)~(.*)$/);
+  if (!m) return undefined;
+  const side = (x: string) => x.trim() ? amountOf(x) ?? NaN : undefined;
+  const min = side(m[1]), max = side(m[2]);
+  if (Number.isNaN(min) || Number.isNaN(max) || (min === undefined && max === undefined)) return undefined;
+  return { ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) };
+}
+/** 범위 비교할 항목 숫자들. 항목이 없거나 숫자를 특정할 수 없는 항목이 있으면 undefined(값을 못 읽음). */
+export function rangeKeys(actual: string): number[] | undefined {
+  let items: unknown;
+  try { items = JSON.parse(actual); } catch { return undefined; }
+  if (!Array.isArray(items) || !items.length) return undefined;
+  const keys = items.map(x => amountOf(String(x)));
+  return keys.every(k => k !== undefined) ? keys as number[] : undefined;
+}
+/** 결함이 아니라 값을 못 읽은 비교인지(실행과 대조가 같은 기준). 사유를 돌려준다. */
+export function unreadable(op: Op, actual: string, expected: string): string | undefined {
+  if ((op === 'sorted_asc' || op === 'sorted_desc') && !sortKeys(actual, expected)) return '정렬 기준 값을 특정할 수 없음(항목 2개 미만, 기준 숫자가 없거나 여러 개, 모르는 기준)';
+  if (op === 'all_in_range' && !rangeKeys(actual)) return '범위를 비교할 숫자를 항목마다 하나로 특정할 수 없음(항목 없음, 숫자가 없거나 여러 개)';
+  return undefined;
+}
+
 /** 실행(fixture)과 대조(reconcile)가 같은 규칙으로 비교하도록 한 곳에 둔다. items의 실제 값은 JSON 배열 문자열이다. */
 export function compareValues(op: Op, actual: string, expected: string): boolean {
   // 빈 기대값의 포함 비교는 항상 참이다. 관측 참조가 빈 값으로 풀려도 통과시키지 않는다.
@@ -172,6 +271,10 @@ export function compareValues(op: Op, actual: string, expected: string): boolean
     if (!keys) return false;
     const cmp = (a: number | string, b: number | string) => typeof a === 'number' ? a - (b as number) : a.localeCompare(b as string);
     return keys.every((k, i) => i === 0 || (op === 'sorted_asc' ? cmp(keys[i - 1], k) <= 0 : cmp(keys[i - 1], k) >= 0));
+  }
+  if (op === 'all_in_range') {
+    const keys = rangeKeys(actual), r = rangeOf(expected);
+    return !!keys && !!r && keys.every(k => (r.min === undefined || k >= r.min) && (r.max === undefined || k <= r.max));
   }
   if (op.startsWith('all_') || op.startsWith('any_')) {
     let items: unknown;
@@ -217,7 +320,7 @@ export function shapeErrors(d: any): string[] {
     s.checks.forEach((c: any, j: number) => {
       const cw = `${w}.checks[${j}]`;
       str(c?.id, `${cw}.id`); str(c?.after, `${cw}.after`);
-      for (const k of ['target', 'expected', 'expected_from']) optStr(c?.[k], `${cw}.${k}`);
+      for (const k of ['target', 'expected', 'expected_from', 'pick', 'unit']) optStr(c?.[k], `${cw}.${k}`);
       oneOf(c?.read, READS, `${cw}.read`); oneOf(c?.op, COMPARES, `${cw}.op`); oneOf(c?.source?.kind, KINDS, `${cw}.source.kind`);
       for (const k of ['id', 'rule', 'quote']) optStr(c?.source?.[k], `${cw}.source.${k}`);
       if (c?.precondition !== undefined && typeof c.precondition !== 'boolean') e.push(`${cw}.precondition must be a boolean`);
@@ -346,7 +449,7 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
   function checkRead(c: Check, s: Scenario) {
     if (c.op === 'record') {
       // 원본 시나리오에서는 뒤 검사가 비교 기준으로 쓰는 읽기(autoFix가 바꾼 것)만 기록으로 둔다.
-      if (!s.variantOf && !s.checks.some(x => x.expected_from === c.id)) errors.push(`${c.id}: op record is internal to copied scenarios`);
+      if (!s.variantOf && !s.checks.some(x => x.expected_from === c.id)) errors.push(`${c.id}: op record only reads a value that a later check of this scenario uses as expected_from; no check references it`);
     } else if (!ALLOWED[c.read].includes(c.op)) errors.push(`${c.id}: read ${c.read} allows op ${ALLOWED[c.read].join('|')}`);
     if (c.read === 'url') {
       if (c.target !== undefined) errors.push(`${c.id}: read url takes no target`);
@@ -355,9 +458,45 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
     } else if (!c.target) errors.push(`${c.id}: read ${c.read} needs a target`);
     else requireTarget(c.id, c.target, c.read === 'count' || c.read === 'items', c.after === 'start' && !s.variantOf ? s.start.url : undefined);
     if (c.op.startsWith('sorted_') && !(SORT_BY as readonly unknown[]).includes(c.expected)) errors.push(`${c.id}: ${c.op} needs expected ${SORT_BY.join('|')} (the sort key)`);
+    if (c.op === 'all_in_range' && (c.expected === undefined || !rangeOf(c.expected))) errors.push(`${c.id}: all_in_range needs expected "min~max" (numbers, one side may be empty, e.g. "~60" or "10억~")`);
+    if (c.pick !== undefined) {
+      if (!['text', 'value', 'items'].includes(c.read)) errors.push(`${c.id}: pick is only for read text|value|items`);
+      let ok = c.pick.length > 0 && c.pick.length <= 200;
+      try { new RegExp(c.pick); } catch { ok = false; }
+      if (!ok) errors.push(`${c.id}: pick must be a valid regular expression (1-200 chars); the first capture group (or the whole match) is compared`);
+    }
+    if (c.unit !== undefined) {
+      if (!['text', 'value', 'items'].includes(c.read)) errors.push(`${c.id}: unit is only for read text|value|items`);
+      if (c.pick !== undefined) errors.push(`${c.id}: give unit or pick, not both`);
+      if (!c.unit.trim() || c.unit.length > 12) errors.push(`${c.id}: unit must be a unit text like "㎡", "%", "건", or "amount" / "date"`);
+      // 꺼낸 값은 숫자다. 글자 포함 비교는 단위 글자를 다시 찾게 돼 항상 실패하거나 의미가 없다.
+      if (c.op.includes('contain')) errors.push(`${c.id}: unit extracts a number; use equals|not_equals|less|greater|same_number|all_equal|any_equal|sorted_*|all_in_range, not ${c.op}`);
+      else if (c.expected !== undefined && LITERAL_EXPECTED.includes(c.op) && byUnit(c.expected, c.unit).value === undefined) errors.push(`${c.id}: expected ${JSON.stringify(c.expected)} has no single ${c.unit} value to compare`);
+    }
+    dryRun(c);
+  }
+
+  /**
+   * 계획할 때 미리 읽어 보기: 시작 시점 검사의 대상을 pin할 때 본 글자에 추출 규칙을 적용해 본다.
+   * 표기와 맞지 않는 규칙(pick 형식 불일치, 단위 없음·여럿)과, 꺼낸 값에는 들어갈 수 없는 포함 기대값(숫자만 뽑고 "㎡ 포함")을 탐색 중에 되돌려 준다.
+   */
+  function dryRun(c: Check) {
+    if (c.after !== 'start' || !c.target || (!c.pick && !c.unit)) return;
+    const sample = pinned.get(c.target)?.sample;
+    if (sample === undefined) return;
+    const r = extract(c, sample, c.read === 'items');
+    if (r.why) return errors.push(`${c.id}: on the text seen when ${c.target} was pinned, ${r.why}. Fix pick/unit to match that text`);
+    if (c.expected !== undefined && c.op.includes('contain') && sample.includes(c.expected) && !r.value!.includes(c.expected))
+      errors.push(`${c.id}: expected ${JSON.stringify(c.expected)} is in the read text but outside what ${c.pick ? 'pick' : 'unit'} extracts (${JSON.stringify(r.value!.slice(0, 80))}), so it can never match`);
   }
 
   function checkExpectation(c: Check, s: Scenario, order: string[]) {
+    // record는 뒤 검사의 비교 기준으로 값만 읽고 판정하지 않는다. 기대값 형식 검사를 하지 않는다(autoFix가 expected를 ""로 맞춘다).
+    // 기대값을 요구해 모델이 쓴 record가 "give exactly one"·"visible expects true/false"로 거부되던 것(집터 11/29 약 20줄, 12/1 9줄).
+    if (c.op === 'record') {
+      if (c.expected_from !== undefined || c.offset !== undefined) errors.push(`${c.id}: op record only reads a value for a later check's expected_from; give no expected_from or offset`);
+      return;
+    }
     if ((c.expected === undefined) === (c.expected_from === undefined)) return errors.push(`${c.id}: give exactly one of expected or expected_from`);
     if (c.offset !== undefined && c.expected_from === undefined) errors.push(`${c.id}: offset is only for expected_from`);
     if (c.read === 'visual' && c.expected_from !== undefined) return errors.push(`${c.id}: visual compares with written criteria, not expected_from`);
@@ -373,6 +512,8 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
       // 주소는 주소끼리, 보임·선택 여부는 같은 종류끼리. 글자·값·개수·목록은 서로 비교할 수 있다(same_number, any_contain 등).
       const kind = (r: Read) => r === 'url' || r === 'checked' || r === 'visible' ? r : 'value';
       if (ref && kind(ref.read) !== kind(c.read)) errors.push(`${c.id}: expected_from reads ${ref.read} but this check reads ${c.read}; compare the same kind of value (a URL with a URL; a link or card name with the opened page's title or name text)`);
+      // 단위가 다른 값을 숫자로만 비교하면(㎡와 평) 앱과 무관하게 어긋난다.
+      if (ref?.unit && c.unit && ref.unit.replace(/\s/g, '').toLowerCase() !== c.unit.replace(/\s/g, '').toLowerCase()) errors.push(`${c.id}: expected_from extracts unit ${ref.unit} but this check extracts ${c.unit}; compare values of the same unit`);
       // 관측 참조는 비교할 값의 출처일 뿐이다. 비교 규칙의 근거는 따로 있어야 한다.
       if (c.source.kind === 'observed') errors.push(`${c.id}: expected_from needs a rule basis (requirement, constraint or inferred), not observed`);
       return;
@@ -391,7 +532,7 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
     if ((c.op === 'less' || c.op === 'greater' || c.op === 'same_number') && Number.isNaN(numberIn(e))) errors.push(`${c.id}: ${c.op} needs a number in expected`);
     if (c.op.includes('contain') && !e.trim()) errors.push(`${c.id}: contains with an empty expected always passes`);
     // 탐색은 결함이 있을 수 있는 앱을 보고 하므로, 행동 뒤 결과를 지금 본 값으로 기대하면 결함을 정답으로 고정한다.
-    if (c.source.kind === 'observed' && c.after !== 'start' && c.op !== 'record') {
+    if (c.source.kind === 'observed' && c.after !== 'start') {
       errors.push(`${c.id}: a check after an action cannot use an observed value as its expectation; cite a requirement or constraint, use inferred (general web behavior), or compare with expected_from`);
     }
   }
@@ -424,6 +565,15 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
         const opened = (x: Check) => x.read === 'visible' && (x.expected === 'true' || (x.op === 'not_equals' && x.expected_from !== undefined));
         if (c.after === 'start' || !s.checks.some(x => same(x) && opened(x) && at(x) < at(c))) {
           errors.push(`${c.id}: rule ${rule.id} needs an earlier check of the same target showing it was open (read visible with expected "true", or not_equals with expected_from), and must run after an action`);
+        }
+      }
+      if (rule.form === 'shown') {
+        if (!(c.read === 'visible' && c.expected === 'true')) errors.push(`${c.id}: rule ${rule.id} checks that the opened element is visible; use read visible, op equals, expected "true"`);
+        // 처음부터 보이던 요소를 "열림"으로 세지 않도록, 행동 전에 같은 대상이 보이지 않았다는 검사가 있어야 한다(autoFix가 시작 시점 선행조건을 넣는다).
+        const at = (x: Check) => ['start', ...s.steps.map(st => st.id)].indexOf(x.after);
+        const same = (x: Check) => x.target === c.target || (!!x.target && !!c.target && JSON.stringify(pinned.get(x.target)?.target) === JSON.stringify(pinned.get(c.target)?.target));
+        if (c.after === 'start' || !s.checks.some(x => same(x) && x.read === 'visible' && x.expected === 'false' && at(x) < at(c))) {
+          errors.push(`${c.id}: rule ${rule.id} needs an earlier check of the same target showing it was not visible (read visible, expected "false", e.g. a start precondition), and must run after an action`);
         }
       }
       if ((rule.form === 'visual') !== (c.read === 'visual')) errors.push(`${c.id}: ${rule.form === 'visual' ? `rule ${rule.id} is judged from a screenshot; use read visual` : `read visual needs a visual rule (${RULES.filter(r => r.form === 'visual').map(r => r.id).join(', ')})`}`);
@@ -548,7 +698,7 @@ export function combineDraft(accepted: Draft, draft: Draft, withdraw: string[] =
 /** 검증된 Draft를 실행 가능한 Plan으로 고정한다. 대화 기록과 객체를 공유하지 않도록 복사하고, 쓰이지 않은 pin은 버린다. */
 export function freeze(draft: Draft, requirements: Requirement[], pinned: Map<string, Pinned>, questions: Question[] = [], startVerified: string[] = []): Plan {
   const used = new Set(draft.scenarios.flatMap(s => [...s.steps.map(st => st.target), ...s.checks.map(c => c.target)]));
-  const targets = Object.fromEntries([...pinned].filter(([id]) => used.has(id)));
+  const targets = Object.fromEntries([...pinned].filter(([id]) => used.has(id)).map(([id, { sample: _, ...p }]) => [id, p]));
   return structuredClone({ version: 1 as const, textRead: 'name+content' as const, requirements, features: draft.features ?? [], scenarios: draft.scenarios, unplanned: draft.unplanned,
     observations: draft.observations ?? [], questions, ...(startVerified.length ? { startVerified } : {}), targets });
 }
@@ -607,10 +757,24 @@ export function autoFix(draft: Draft, pinned: Map<string, Pinned>, startErrors: 
       delete c.precondition;
       notes.push(`${c.id}: 시작 시점 검사가 아니라 precondition 표시를 뺐습니다(일반 검사로 실행).`);
     }
+    // 모델이 직접 쓴 record는 판정하지 않는 읽기다. 기대값·근거·선행조건 표시는 쓰지 않으므로 내부 형태(expected "", observed)로 맞춘다.
+    for (const c of s.checks) if (c.op === 'record' && (c.expected !== '' || c.source?.kind !== 'observed' || c.precondition)) {
+      Object.assign(c, { expected: '', source: { kind: 'observed' } });
+      delete c.precondition;
+    }
     // 행동 뒤에 지금 본 값을 기대로 적은 읽기라도, 뒤 검사가 그 값을 비교 기준(expected_from)으로 쓰면 기준값 기록으로 바꾼다. 판정에는 뒤 검사만 쓴다.
     for (const c of s.checks) if (c.source.kind === 'observed' && c.after !== 'start' && c.op !== 'record' && c.expected !== undefined && s.checks.some(x => x.expected_from === c.id)) {
       notes.push(`${c.id}: 행동 뒤 관찰값은 기대가 될 수 없어, 뒤 검사의 비교 기준으로만 읽도록 op record로 바꿨습니다(기대 ${JSON.stringify(c.expected)}는 쓰지 않음).`);
       Object.assign(c, { op: 'record', expected: '' });
+    }
+    // open-shows에 "행동 전에 안 보였음" 검사가 없으면, 대상을 시작 페이지에서 고정했을 때 시작 시점 선행조건(visible false)을 넣는다.
+    // 열림 검사 하나만 쓰는 것이 자연스러운 형태라 거부 대신 채운다. 시작 때 이미 보이면 선행조건 실패(결함 아님)로 남는다.
+    for (const c of [...s.checks]) if (!s.variantOf && c.source.kind === 'inferred' && c.source.rule === 'open-shows' && c.read === 'visible' && c.expected === 'true' && c.after !== 'start' && c.target
+      && !s.checks.some(x => x.target === c.target && x.read === 'visible' && x.expected === 'false')
+      && page(pinned.get(c.target)?.url ?? '') === page(s.start.url)) {
+      const id = `${s.id}.C${Math.max(0, ...s.checks.map(x => Number(x.id.match(/\.C(\d+)$/)?.[1] ?? 0))) + 1}`;
+      s.checks.unshift({ id, after: 'start', target: c.target, read: 'visible', op: 'equals', expected: 'false', source: { kind: 'observed' }, precondition: true });
+      notes.push(`${c.id}: 열림 검사(open-shows)의 비교 기준으로, 시작 때 ${c.target}이 보이지 않는지 확인하는 선행조건 ${id}를 넣었습니다.`);
     }
     if (s.variantOf || !startErrors.some(e => e.startsWith(`${s.id}.`))) continue;
     const first = s.steps[0]?.target ? pinned.get(s.steps[0].target) : undefined;

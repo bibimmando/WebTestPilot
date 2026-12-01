@@ -4,8 +4,8 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { test as base, expect, type ElementHandle, type Page, type Locator } from '@playwright/test';
 import { absentEverywhere, auditPage, BROKEN, areaOf, ariaText, pressKey, whyNot, ariaTextV1, deniedLink, goneFromArea, guardContext, settle, shapeChanged, toLocator, VIEWPORTS, MOBILE, type AriaNode, type AuditFinding, type Policy, type Signal } from './browser.ts';
-import { compareValues, expectedFrom, sortKeys, type Plan, type Check } from './plan.ts';
-import { emit, watch } from './live.ts';
+import { compareValues, expectedOf, extract, unreadable, type Plan, type Check } from './plan.ts';
+import { emit, mark, point, quiet, watch } from './live.ts';
 
 const dir = process.env.QA_RUN_DIR;
 if (!dir) throw new Error('QA_RUN_DIR가 없다. spec은 run.ts로 실행한다.');
@@ -51,6 +51,8 @@ const areaFor = (page: Page, id: string) => areas.get(`${tabOf(page)} ${id}`);
 const tabOf = (page: Page) => { let t = tabs.get(page); if (!t) tabs.set(page, t = `${process.pid}-${++tabCount}`); return t; };
 /** 이 실행에서 검사가 읽은 실제 값. 관측 참조(expected_from)가 앞선 검사의 값을 기대값으로 쓴다. */
 const actuals = new Map<string, string>();
+/** 추출(unit·pick) 전에 읽은 원문. 관측 참조가 같은 추출을 원문에 다시 적용한다. */
+const raws = new Map<string, string>();
 
 /** 실패 시점의 접근성 snapshot과 스크린샷을 evidence/에 남기고 실행 폴더 기준 경로를 돌려준다. 수집 실패는 결과를 바꾸지 않고 따로 기록한다. */
 async function capture(page: Page, id: string): Promise<{ evidence: string[]; captureErrors?: string[] }> {
@@ -60,7 +62,7 @@ async function capture(page: Page, id: string): Promise<{ evidence: string[]; ca
   try { mkdirSync(join(dir!, 'evidence'), { recursive: true }); } catch (e) { return { evidence, captureErrors: [`aria: 증거 폴더 ${brief(e)}`, `screenshot: 증거 폴더 ${brief(e)}`] }; }
   try { writeFileSync(join(dir!, 'evidence', `${id}.aria.txt`), await page.locator('body').ariaSnapshot()); evidence.push(`evidence/${id}.aria.txt`); }
   catch (e) { captureErrors.push(`aria: ${brief(e)}`); }
-  try { await page.screenshot({ path: join(dir!, 'evidence', `${id}.png`), mask: [page.locator('input[type=password]')] }); evidence.push(`evidence/${id}.png`); }
+  try { await quiet(page, () => page.screenshot({ path: join(dir!, 'evidence', `${id}.png`), mask: [page.locator('input[type=password]')] })); evidence.push(`evidence/${id}.png`); }
   catch (e) { captureErrors.push(`screenshot: ${brief(e)}`); }
   return { evidence, ...(captureErrors.length ? { captureErrors } : {}) };
 }
@@ -68,6 +70,9 @@ async function capture(page: Page, id: string): Promise<{ evidence: string[]; ca
 /** ledger 한 줄. 예외가 나기 전에 먼저 쓴다. */
 function log(entry: Record<string, unknown>, page?: Page): void {
   appendFileSync(join(dir!, 'ledger.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...(page ? { tab: tabOf(page) } : {}), ...entry }) + '\n');
+  // 진행 표시에 필요한 요약만 알린다(증거·화면 내용 제외). 기록 원본은 위의 ledger다.
+  if (entry.kind !== 'policy') emit({ type: 'ledger', kind: entry.kind, id: entry.id, scenario: entry.scenario, status: entry.status, reason: entry.reason,
+    expected: entry.expected, actual: entry.actual, read: entry.read, url: entry.url });
 }
 
 export const test = base.extend<{ guard: void }>({
@@ -214,6 +219,8 @@ export async function act(page: Page, stepId: string): Promise<void> {
   // shortcut: 관측과 실제 행동은 locator를 따로 평가하므로, 그 사이 재렌더링으로 다른 요소가 눌릴 수 있다. 행동 시점 trace 연결이 필요해지면 바꾼다.
   const pressed = loc ? { aria: clip(await loc.ariaSnapshot().catch(e => `읽기 실패: ${brief(e)}`)), box: await loc.boundingBox().catch(() => null) }
     : { key: st.value };
+  // 실시간 표시: 대상 위치를 알리고 잠깐 기다린 뒤 행동한다(QA_LIVE_ACTIONS=1일 때만). 직전 증거는 이미 찍었으므로 기록은 그대로다.
+  await point(page, loc, st.op, st.op === 'click' ? undefined : st.value);
   // shortcut: 숫자 입력칸의 문자열·없는 옵션처럼 미전달이 확실한 실패도 uncertain으로 센다. 값별 사전 검증이 필요해지면 추가한다.
   try {
     // 비활성 요소는 활성 대기 없이 누른다(브라우저가 클릭 이벤트를 보내지 않으므로 앱 동작은 없어야 한다).
@@ -251,9 +258,10 @@ export async function check(page: Page, checkId: string): Promise<void> {
   let absentSince: number | undefined;
   if (c.read === 'visual') return visual(page, c);
   // 관측 참조: 참조한 검사가 값을 읽지 못했으면 비교할 기대값이 없다.
-  const expected = c.expected_from !== undefined ? expectedFrom(c, actuals.get(c.expected_from)) : c.expected;
+  const expected = expectedOf(c, c.expected_from === undefined ? undefined
+    : { actual: actuals.get(c.expected_from), raw: raws.get(c.expected_from), items: checks.get(c.expected_from)?.read === 'items' });
   try {
-    if (expected === undefined) r = { status: 'unresolved', reason: `expected_from ${c.expected_from}의 실제 값 없음` };
+    if (expected === undefined) r = { status: 'unresolved', reason: `expected_from ${c.expected_from}의 실제 값이 없거나, 그 값에서 같은 unit·pick으로 비교할 값을 꺼내지 못함` };
     else {
       const loc = c.target === undefined ? undefined : toLocator(page, plan.targets[c.target].target);
       const deadline = Date.now() + TIMEOUT;
@@ -282,10 +290,14 @@ export async function check(page: Page, checkId: string): Promise<void> {
     throw e;
   }
   if (r.actual !== undefined) actuals.set(checkId, r.actual);
+  if (r.raw !== undefined) raws.set(checkId, r.raw);
   // 몇 번, 얼마 동안 다시 읽었는지 남긴다. "너무 일찍 읽었다"와 "기다려도 그대로였다"를 분류에서 가른다.
   log({ kind: 'check', id: checkId, ...r, expected, op: c.op, read: c.read, reads, waitedMs: Date.now() - started,
     ...(reads > 1 ? { first: { status: first!.status, actual: first!.actual } } : {}), url: page.url(),
     ...(r.status === 'passed' && !r.reason ? {} : await capture(page, checkId)) }, page);
+  if (r.status === 'passed' || r.status === 'mismatch')
+    await mark(page, c.target === undefined ? undefined : toLocator(page, plan.targets[c.target].target), r.status === 'passed' ? 'pass' : 'fail',
+      r.status === 'passed' ? `${checkId} 통과` : `${checkId} 불일치 · 기대 ${JSON.stringify(expected ?? null)} · 실제 ${JSON.stringify(r.actual ?? null)}`);
   if (c.precondition && r.status !== 'passed') throw new Stopped(`${checkId} 선행조건 ${r.status}`);
   expect.soft(r.status, `${checkId}: ${c.read} ${c.op} ${JSON.stringify(expected ?? null)}, 실제 ${JSON.stringify(r.actual ?? null)}`).toBe('passed');
 }
@@ -311,7 +323,7 @@ async function visual(page: Page, c: Check): Promise<void> {
       }
       const image = `evidence/${c.id}.visual.png`;
       mkdirSync(join(dir!, 'evidence'), { recursive: true });
-      await page.screenshot({ path: join(dir!, image), mask: [page.locator('input[type=password]')] });
+      await quiet(page, () => page.screenshot({ path: join(dir!, image), mask: [page.locator('input[type=password]')] }));
       const scroll = await page.evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY) }));
       const box = loc ? await loc.boundingBox() : null;
       // ready=false: 기한 안에 화면이 멈추지 않았다(로딩·전환 중일 수 있음). 판정은 이 촬영으로 결함을 만들지 않는다.
@@ -328,11 +340,21 @@ async function visual(page: Page, c: Check): Promise<void> {
 /** ledger에 이미 기록하고 멈출 때 쓰는 예외. */
 class Stopped extends Error {}
 
-type Reading = { status: 'passed' | 'mismatch' | 'unresolved'; actual?: string; count?: number; reason?: string };
+/** raw: pick으로 뽑기 전에 읽은 글자(증거용) */
+type Reading = { status: 'passed' | 'mismatch' | 'unresolved'; actual?: string; count?: number; reason?: string; raw?: string };
 
 async function read(page: Page, loc: Locator | undefined, c: Check, expected: string): Promise<Reading> {
-  const done = (actual: string, count?: number): Reading =>
-    ({ status: compareValues(c.op, actual, expected) ? 'passed' : 'mismatch', actual, ...(count === undefined ? {} : { count }) });
+  const done = (read: string, count?: number): Reading => {
+    const n = count === undefined ? {} : { count };
+    // unit·pick: 읽은 글자에서 비교할 값만 꺼낸다(기대값도 같은 규칙, plan.ts expectedOf). 꺼내지 못하면 결함이 아니라 값을 못 읽은 것이다.
+    const x = extract(c, read, c.read === 'items');
+    const raw = c.pick || c.unit ? { raw: read } : {};
+    const actual = x.value;
+    if (actual === undefined) return { status: 'unresolved', ...n, ...raw, reason: x.why };
+    const why = unreadable(c.op, actual, expected);
+    if (why) return { status: 'unresolved', actual, ...n, ...raw, reason: why };
+    return { status: compareValues(c.op, actual, expected) ? 'passed' : 'mismatch', actual, ...n, ...raw };
+  };
   if (!loc) return done(page.url());
   const count = await loc.count();
   if (c.read === 'count') return done(String(count), count);
@@ -343,10 +365,8 @@ async function read(page: Page, loc: Locator | undefined, c: Check, expected: st
   if (c.read === 'items') {
     const items: string[] = [];
     for (const l of await loc.all()) items.push(await text(l));
-    const actual = JSON.stringify(items);
-    // 정렬 기준 값을 특정할 수 없으면 결함이 아니라 값을 못 읽은 것이다.
-    if ((c.op === 'sorted_asc' || c.op === 'sorted_desc') && !sortKeys(actual, expected)) return { status: 'unresolved', actual, count, reason: '정렬 기준 값을 특정할 수 없음(항목 2개 미만, 기준 숫자가 없거나 여러 개, 모르는 기준)' };
-    return done(actual, count);
+    // 정렬·범위 기준 값을 특정할 수 없으면 결함이 아니라 값을 못 읽은 것이다(done이 가른다).
+    return done(JSON.stringify(items), count);
   }
   if (c.read === 'visible' && count === 0) return done('false', count);
   if (count !== 1) return { status: 'unresolved', count };

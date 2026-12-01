@@ -243,6 +243,35 @@ test('새로고침하면 바뀌는 요소는 이름으로 고정할 수 없고, 
   assert.match(byPosition, /"anchor":"\^Related\$","nth":0,"of":2/);
 });
 
+test('같은 응답의 pin이 실패하면 뒤따르는 화면 바꾸는 행동은 하지 않고, 다음 응답의 행동은 막지 않는다. 도구 기록이 남는다', async () => {
+  let blocked = '', next = '';
+  const r = await run('/list.html', [], [
+    () => [{ name: 'snapshot', input: {} }],
+    snap => [{ name: 'pin', input: { ref: 'e99999', group: false } }, { name: 'click', input: { ref: ref(snap, 'button "담기"', 16) } }],
+    out => { blocked = out; return [{ name: 'snapshot', input: {} }]; },
+    (_, all) => [{ name: 'click', input: { ref: ref(recent(all), 'button "담기"', 16) } }],
+    out => { next = out; return null; },
+  ]);
+  assert.match(blocked, /앞선 pin이 실패해 이 행동은 하지 않았습니다/);
+  assert.doesNotMatch(next, /앞선 pin이 실패해/);
+  assert.deepEqual(r.conversations[0].tools, ['1:snapshot', '2:pin!', '2:click!', '3:snapshot', '4:click']);
+  assert.deepEqual(r.conversations[0].rejections, []);
+});
+
+test('같은 응답에서 pin하고 ID를 짐작해 쓴 제출이 거부되면, 그 응답에서 실제로 받은 ID를 알려 준다', async () => {
+  let out = '';
+  const r = await run('/list.html', [], [
+    () => [{ name: 'snapshot', input: {} }],
+    snap => [{ name: 'pin', input: { ref: ref(snap, 'button "담기"', 16), group: false } },
+      { name: 'add_scenarios', input: { features: [{ id: 'F1', name: '담기', page: origin + '/list.html' }], scenarios: [{ id: 'S1', title: '담기', covers: ['F1'], start: { url: origin + '/list.html' },
+        steps: [{ id: 'S1.A1', op: 'click', target: 'T7' }], checks: [] }] } }],
+    o => { out = o; return null; },
+  ]);
+  assert.match(out, /target "T7" was not pinned/);
+  assert.match(out, /이 응답에서 고정한 대상: T1 = .*대상 ID는 pin 결과를 본 뒤에 쓰세요/);
+  assert.equal(r.conversations[0].rejections?.length, 1);
+});
+
 test('요구사항 없이: 일반 규칙 목록을 받고, 기능(F#) 계획과 업무 규칙 질문이 계획에 남는다', async () => {
   let first = '';
   const r = await run('/list.html', [], [
@@ -265,7 +294,9 @@ test('요구사항 없이: 일반 규칙 목록을 받고, 기능(F#) 계획과 
     } satisfies Draft }],
   ]);
   assert.match(first, /요구사항: 없음/);
-  assert.match(first, /link-target/, '일반 규칙 목록이 과제에 들어간다');
+  // 규칙 목록은 대화마다 같아 시스템 프롬프트(대화 간 공통 캐시)에 들어가고, 대화마다 다른 첫 메시지에는 없다.
+  assert.match(JSON.stringify(r.send.seen[0].system), /link-target/, '일반 규칙 목록이 시스템 프롬프트에 들어간다');
+  assert.doesNotMatch(first, /link-target/);
   assert.equal(r.stop, 'done', r.detail ?? '');
   assert.deepEqual(r.plan!.features.map(f => f.id), ['F1']);
   assert.deepEqual(r.plan!.questions[0], { id: 'Q1', page: origin + '/list.html', question: '장바구니 수량에 상한이 있나요?', options: ['있다', '없다'], feature: 'F1' });

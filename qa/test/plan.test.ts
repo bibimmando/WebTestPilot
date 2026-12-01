@@ -433,6 +433,41 @@ test('close-dismisses: 행동 뒤 read visible, expected "false"로만 검사하
   }).filter(e => e.startsWith('S1.C')), []);
 });
 
+test('open-shows: 행동 뒤 visible "true"로만 검사하고, 행동 전 안 보임 검사가 없으면 autoFix가 시작 선행조건을 넣는다', () => {
+  const open = { id: 'S1.C2', after: 'S1.A1', target: 'T2', read: 'visible', op: 'equals', expected: 'true',
+    source: { kind: 'inferred', rule: 'open-shows', quote: '알아보기 버튼을 누르면 대화상자가 열린다' } };
+  const withOpen = (c: Record<string, unknown> = {}) => { const d = good(); d.scenarios[0].checks.push({ ...open, ...c } as never); return d; };
+  // 안 보임 검사가 없으면 거부하고, autoFix를 거치면 시작 선행조건이 들어가 통과한다.
+  assert.match(validate(withOpen(), reqs, pins, [origin]).join('\n'), /open-shows needs an earlier check of the same target showing it was not visible/);
+  const d = withOpen();
+  const notes = autoFix(d, pins);
+  assert.match(notes.join('\n'), /S1\.C2: 열림 검사\(open-shows\)의 비교 기준으로, 시작 때 T2이 보이지 않는지 확인하는 선행조건 S1\.C3/);
+  assert.deepEqual(d.scenarios[0].checks[0], { id: 'S1.C3', after: 'start', target: 'T2', read: 'visible', op: 'equals', expected: 'false', source: { kind: 'observed' }, precondition: true });
+  assert.deepEqual(validate(d, reqs, pins, [origin]), []);
+  // 다른 형태(보임 false, 다른 읽기)는 규칙 형식 오류다. 시작 페이지가 아닌 곳에서 고정한 대상은 채우지 않는다.
+  assert.match(validate(withOpen({ expected: 'false' }), reqs, pins, [origin]).join('\n'), /open-shows checks that the opened element is visible/);
+  const elsewhere = withOpen();
+  autoFix(elsewhere, new Map([...pins, ['T2', { ...pins.get('T2')!, url: origin + '/other' }]]));
+  assert.equal(elsewhere.scenarios[0].checks.length, 2);
+});
+
+test('record: 기대값 없이 읽기만 하고 뒤 검사의 expected_from 기준이 되면 받는다. 참조가 없거나 expected_from을 쓰면 거부한다', () => {
+  const rec = (c: Record<string, unknown> = {}, refer = true) => {
+    const d = good();
+    d.scenarios[0].checks.push({ id: 'S1.C2', after: 'S1.A1', target: 'T2', read: 'visible', op: 'record', source: { kind: 'observed' }, ...c } as never);
+    if (refer) d.scenarios[0].checks.push({ id: 'S1.C3', after: 'S1.A1', target: 'T3', read: 'count', op: 'equals', expected_from: 'S1.C2',
+      source: { kind: 'inferred', rule: 'count-matches-list', quote: '보이는 항목 수와 개수 문구가 같아야 한다' } } as never);
+    autoFix(d, pins);
+    return validate(d, reqs, pins, [origin]).filter(e => e.startsWith('S1.C2'));
+  };
+  // 기대값이 없거나 빈 값이어도(visible·count 형식 검사 없이) 받는다. 근거가 다르게 와도 내부 형태로 맞춘다.
+  assert.deepEqual(rec(), []);
+  assert.deepEqual(rec({ expected: '' }), []);
+  assert.deepEqual(rec({ source: { kind: 'inferred', rule: 'action-has-effect', quote: '값을 기준으로 읽어 둔다' } }), []);
+  assert.match(rec({}, false).join('\n'), /no check references it/);
+  assert.match(rec({ expected_from: 'S1.C1' }).join('\n'), /op record only reads a value/);
+});
+
 test('목록을 비교하는 관계 규칙(page-changes·effect-shown-elsewhere)은 read items를 요구한다', () => {
   const err = errorsOf(d => {
     d.scenarios[0].checks.push({ id: 'S1.C0', after: 'start', target: 'T2', read: 'text', op: 'equals', expected: '1', source: { kind: 'observed' }, precondition: true } as never,

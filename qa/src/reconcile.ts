@@ -1,12 +1,12 @@
 // ledger ↔ plan 대조. ledger가 판정의 기준이지만 ledger를 그대로 믿지 않는다.
 // 비교 결과는 고정된 plan의 기대값과 기록된 실제 값으로 다시 계산하고, 순서·중복·정책 위반이 있는 시나리오는 무효로 집계한다.
 // 코드에 있어도 실행되지 않은 검사는 not_run이다. 상태는 차원별로 나누고 분모에서 빼지 않는다.
-import { compareValues, sortKeys, expectedFrom, type Plan, type Check } from './plan.ts';
+import { compareValues, unreadable, expectedOf as expectedFor, type Plan, type Check } from './plan.ts';
 import { sequence } from './generate.ts';
 import type { AuditFinding, Signal } from './browser.ts';
 
 export type Entry = { kind: 'start' | 'act' | 'check' | 'policy'; at: string; scenario?: string; id?: string; status?: string;
-  actual?: string; expected?: string; count?: number; reason?: string; error?: string; blocked?: string[]; violations?: string[]; signals?: Signal[]; signalsDropped?: number;
+  actual?: string; raw?: string; expected?: string; count?: number; reason?: string; error?: string; blocked?: string[]; violations?: string[]; signals?: Signal[]; signalsDropped?: number;
   audits?: { after: string; findings: AuditFinding[] }[];
   ready?: boolean; evidence?: string[];
   /** 기록을 남긴 탭(페이지) 식별자, 증거 수집 실패, 시나리오 중에 새로 열린 탭(policy) */
@@ -31,7 +31,7 @@ export type StepResult = { id: string; status: 'ok' | 'not_executed' | 'uncertai
 /** visual_pending: 시각 검사를 촬영했고 판정은 시각 판정이 한다 */
 export type CheckStatus = 'passed' | 'mismatch' | 'unresolved' | 'error' | 'not_run' | 'visual_pending';
 /** expected는 관측 참조면 참조한 검사의 실제 값으로 푼 값이다 (없으면 비어 있다). */
-export type CheckResult = { id: string; status: CheckStatus; source: string; precondition?: boolean; expected?: string; actual?: string; count?: number;
+export type CheckResult = { id: string; status: CheckStatus; source: string; precondition?: boolean; expected?: string; actual?: string; raw?: string; count?: number;
   reason?: string; error?: string; evidence?: string[]; reads?: number; waitedMs?: number; first?: Entry['first']; visual?: VisualShot; captureErrors?: string[] };
 export type ScenarioResult = {
   id: string; valid: boolean; invalid: string[];
@@ -85,10 +85,11 @@ export function reconcile(plan: Plan, entries: Entry[]): Reconciled {
 
     // 관측 참조는 ledger에 기록된 기대값을 믿지 않고, 참조한 검사의 기록된 실제 값으로 다시 푼다.
     const expectedOf = (c: Check) => {
-      if (c.expected_from === undefined) return c.expected;
-      // 값을 정상적으로 읽은 기록(통과·불일치)만 참조값이 된다. 미해결·오류 기록의 actual은 쓰지 않는다.
+      if (c.expected_from === undefined) return expectedFor(c);
+      // 값을 정상적으로 읽은 기록(통과·불일치)만 참조값이 된다. 미해결·오류 기록의 actual은 쓰지 않는다. 추출 규칙은 실행기와 같이 원문에 다시 적용한다.
       const ref = get('check', c.expected_from);
-      return ref && (ref.status === 'passed' || ref.status === 'mismatch') && typeof ref.actual === 'string' ? expectedFrom(c, ref.actual) : undefined;
+      const ok = ref && (ref.status === 'passed' || ref.status === 'mismatch') && typeof ref.actual === 'string';
+      return ok ? expectedFor(c, { actual: ref.actual, raw: ref.raw, items: s.checks.find(x => x.id === c.expected_from)?.read === 'items' }) : undefined;
     };
     const startEntry = get('start', s.id);
     const start = startEntry?.status === 'ok' || startEntry?.status === 'failed' ? startEntry.status : 'not_run';
@@ -129,7 +130,7 @@ export function reconcile(plan: Plan, entries: Entry[]): Reconciled {
       }
       const expected = expectedOf(c);
       return { id: c.id, status, source: c.source.kind, ...(c.precondition ? { precondition: true } : {}), ...(expected === undefined ? {} : { expected }),
-        ...pick(e, 'actual', 'count', 'reason', 'error', 'evidence', 'reads', 'waitedMs', 'first', 'visual', 'captureErrors') };
+        ...pick(e, 'actual', 'raw', 'count', 'reason', 'error', 'evidence', 'reads', 'waitedMs', 'first', 'visual', 'captureErrors') };
     });
     // 선행조건이 통과하지 못하면 fixture가 멈춘다. 그 뒤 행동 기록이 있으면 헬퍼 계약이 깨진 것이다.
     const pre = s.checks.filter(c => c.precondition);
@@ -180,7 +181,7 @@ function pick<K extends keyof Entry>(e: Entry | undefined, ...keys: K[]): Partia
 /** 고정된 plan의 연산·기대값으로 비교를 다시 계산한다. 실제 값이나 기대값이 없으면 비교할 수 없다. */
 function compare(c: Check, actual: string | undefined, expected: string | undefined): CheckStatus {
   if (typeof actual !== 'string' || expected === undefined) return 'error';
-  // 실행기와 같이, 정렬 기준을 특정할 수 없으면 결함이 아니라 값을 못 읽은 것이다.
-  if (c.op.startsWith('sorted_') && !sortKeys(actual, expected)) return 'unresolved';
+  // 실행기와 같이, 정렬·범위 기준을 특정할 수 없으면 결함이 아니라 값을 못 읽은 것이다. actual은 이미 pick을 적용한 값이다.
+  if (unreadable(c.op, actual, expected)) return 'unresolved';
   return compareValues(c.op, actual, expected) ? 'passed' : 'mismatch';
 }

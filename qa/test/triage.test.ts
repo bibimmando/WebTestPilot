@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type Anthropic from '@anthropic-ai/sdk';
 import { runPlan, type RunResult } from '../src/run.ts';
-import { actionsUpTo, checkQuotes, judge, preclassify, systemVerdict, triage, type Verdict } from '../src/triage.ts';
+import { actionsUpTo, checkQuotes, compactEvidence, judge, preclassify, systemVerdict, triage, type Verdict } from '../src/triage.ts';
 import { Budget, type Send } from '../src/agent.ts';
 import { whyNot } from '../src/browser.ts';
 import type { Plan } from '../src/plan.ts';
@@ -418,4 +418,21 @@ test('머리말이 덮어 누르지 못한 행동은 AI 분류 없이 결함 후
   assert.equal(v.class, 'app_defect_candidate');
   assert.equal(systemVerdict(p, { ...v, reproduction: 'reproduced' }).level, 'ui_defect');
   assert.equal(systemVerdict(p, { ...v, error: 'locator.click: Timeout\n<div class=x>…</div> from <div role=dialog>…</div> subtree intercepts pointer events', reproduction: 'reproduced' }).level, 'hold', '팝업이 가로챈 것은 그대로 보류');
+});
+
+test('증거 줄이기: 첫 파일은 그대로, 뒤 파일은 앞에 없던 줄과 상위 줄만 보이고, 인용 검사는 원래 파일로 한다', () => {
+  const page = (total: string) => [
+    '- banner:', '  - link "홈"', '  - link "장바구니"',
+    '- main:', '  - heading "상품"', '  - list:', ...Array.from({ length: 10 }, (_, i) => `    - listitem: 상품 ${i}`),
+    '  - region "요약":', `    - text: ${total}`, '- contentinfo:', '  - text: 회사 정보'].join('\n');
+  const files = new Map([['evidence/S1.C2.aria.txt', page('합계 3개')], ['evidence/S1.start.aria.txt', page('합계 0개')], ['evidence/other.txt', 'console: 오류 하나\n요청 실패 둘']]);
+  const shown = compactEvidence(files);
+  assert.equal(shown.get('evidence/S1.C2.aria.txt'), files.get('evidence/S1.C2.aria.txt'), '실패 시점 증거(첫 파일)는 그대로');
+  const start = shown.get('evidence/S1.start.aria.txt')!;
+  assert.match(start, /^\(앞 파일과 같은 줄 \d+개는 …로 줄임/);
+  assert.deepEqual(start.split('\n').slice(1), ['…', '- main:', '…', '  - region "요약":', '    - text: 합계 0개', '…'], '바뀐 줄과 그 상위 줄만');
+  assert.equal(shown.get('evidence/other.txt'), files.get('evidence/other.txt'), '겹치는 줄이 적으면 그대로');
+  // 줄인 파일에서 보이는 줄을 인용해도, 생략된 줄을 앞 파일에서 인용해도 원래 파일 기준으로 통과한다.
+  const own = new Set(['evidence/S1.C2.aria.txt']);
+  assert.deepEqual(checkQuotes({ class: 'app_defect_candidate', quotes: [{ file: 'evidence/S1.C2.aria.txt', text: 'text: 합계 3개' }, { file: 'evidence/S1.start.aria.txt', text: 'text: 합계 0개' }] }, files, own), []);
 });

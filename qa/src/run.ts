@@ -118,7 +118,7 @@ export async function retryFailedStart(run: RunResult, o: { plan: Plan; policy: 
   return { retried: ids, recovered };
 }
 
-const RUNTIME_SOURCES = ['fixture.ts', 'browser.ts', 'plan.ts', 'rules.ts', 'live.ts'];
+const RUNTIME_SOURCES = ['fixture.ts', 'browser.ts', 'plan.ts', 'rules.ts', 'live.ts', 'values.ts'];
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** 실행 코드에 키·토큰을 넘기지 않는다. */
@@ -136,6 +136,8 @@ const config = (workers: number) => `export default {
   reporter: [['json', { outputFile: 'report.json' }]],
   // 로그인 상태는 실행마다 임시 파일로 받는다(설정 파일 자체는 같아 실행 코드 해시가 바뀌지 않는다).
   // 로그인 실행에서는 trace·자동 스크린샷을 끈다. 인증된 화면의 DOM·요청(쿠키 헤더)이 가리지 않은 채 남기 때문이다. 증거는 fixture가 가려서 찍는다.
-  use: { trace: process.env.QA_STORAGE_STATE ? 'off' : 'on', screenshot: process.env.QA_STORAGE_STATE ? 'off' : 'on', serviceWorkers: 'block', headless: true, storageState: process.env.QA_STORAGE_STATE || undefined },
+  use: { trace: process.env.QA_STORAGE_STATE ? 'off' : 'on', screenshot: process.env.QA_STORAGE_STATE ? 'off' : 'on', serviceWorkers: 'block', headless: true, storageState: process.env.QA_STORAGE_STATE || undefined,
+    // QA_CHROMIUM: 브라우저 실행 파일을 직접 지정한다(데스크톱 앱에 함께 넣은 Chromium). 없으면 Playwright가 설치한 것을 쓴다.
+    launchOptions: process.env.QA_CHROMIUM ? { executablePath: process.env.QA_CHROMIUM } : {} },
 };
 `;
