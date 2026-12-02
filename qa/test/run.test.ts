@@ -329,6 +329,8 @@ test('C4: 같은 템플릿 다른 페이지에서 계획을 실행하고, 대상
   assert.deepEqual(s6.checks.map(c => c.status), ['passed', 'passed'], JSON.stringify(s6));
   const v = Object.fromEntries(preclassify(p, r).map(x => [x.id, x]));
   assert.equal(v['S7.C1'].class, 'not_applicable', '이름으로 고정한 대상이 다른 페이지에 없으면 판단 보류');
+  // 기록(record)은 판정 항목이 아니라 판정 목록에 넣지 않는다(통과로 세거나 AI로 분류하지 않음).
+  assert.equal(v[p.scenarios[3].checks[0].id], undefined);
   assert.equal(v['S7.C2'].class, 'mismatch', '구조로 고정한 대상이 없으면 요소 누락일 수 있어 숨기지 않는다');
   assert.equal(systemVerdict(p, v['S7.C1']).level, 'hold');
   assert.deepEqual(validate({ ...p, scenarios: [{ ...p.scenarios[0], id: 'S9', variantOf: 'S99' }] }, [], new Map(Object.entries(p.targets)), [origin])

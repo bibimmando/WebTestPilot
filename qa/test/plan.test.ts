@@ -1,4 +1,4 @@
-import { groupTemplates, misdirectedLinks, pathOf, splitByShape, urlScheme, type PageInfo } from '../src/sitemap.ts';
+import { groupTemplates, lostReturnLinks, misdirectedLinks, pathOf, splitByShape, urlScheme, type PageInfo } from '../src/sitemap.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { autoFix, validate, freeze, mergePlans, compareValues, numberIn, expectedFrom, sortKeys, startTargetsElsewhere, combineDraft, scenariosWithErrors, type Draft, type Pinned, type Requirement } from '../src/plan.ts';
@@ -556,4 +556,22 @@ test('자동 보정: 행동 뒤 관찰값 읽기는 뒤 검사가 비교 기준�
   const after = validate(d, reqs, p, [origin]);
   assert.ok(!after.some(e => e.startsWith('S1.C0') || e.startsWith('S1.C2')), after.join('\n'));
   assert.match(after.join('\n'), /S1\.C3: a check after an action cannot use an observed/);
+});
+
+test('돌아갈 주소를 잃는 링크: 주소의 경로 쿼리(next=/x)를 본문 링크가 다른 값으로 넘기면 남기고, 같은 값·공통 영역·같은 경로·쿼리 없는 링크는 두지 않는다', () => {
+  const o = 'http://a.test';
+  const page = (links: { to: string; text: string; layout?: boolean }[]): PageInfo => ({ links: links.map(l => ({ layout: false, ...l })), search: false, shape: '', api: [], forms: [] });
+  const found = lostReturnLinks({
+    [`${o}/login?next=%2Finbox`]: page([
+      { to: `${o}/signup?next=%2F`, text: '회원가입' },
+      { to: `${o}/signup?next=%2Finbox`, text: '회원가입(같은 값)' },
+      { to: `${o}/signup?next=%2F`, text: '머리말 가입', layout: true },
+      { to: `${o}/login?next=%2F`, text: '같은 경로' },
+      { to: `${o}/`, text: '홈(쿼리 없음)' },
+    ]),
+    [`${o}/search?q=%2Fabc`]: page([{ to: `${o}/item?q=x`, text: '항목' }]),
+    [`${o}/list?sort=price`]: page([{ to: `${o}/item?sort=name`, text: '항목' }]),
+  });
+  // 돌아갈 주소 이름이 아닌 쿼리(q·sort)는 경로 모양이어도 보지 않는다.
+  assert.deepEqual(found.map(f => [f.text, f.key, f.kept, f.sent]), [['회원가입', 'next', '/inbox', '/']]);
 });

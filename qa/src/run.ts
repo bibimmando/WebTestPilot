@@ -73,7 +73,11 @@ export async function runPlan(o: { plan: Plan; policy: Policy; runDir: string; t
     child.stdout.on('end', () => { output += pending; });
     child.stderr.on('data', d => { output += d; });
     child.on('error', e => { output += `\n${e}`; });
-    child.on('close', code => { writeFileSync(join(o.runDir, 'playwright.log'), output); resolve(code); });
+    // 실행 전체 시간 한도: 시나리오마다 Playwright 한도(120초)보다 넉넉한 150초를 워커 수로 나눈 만큼 + 120초. 넘으면 멈추고 그때까지의 기록만 대조한다.
+    // 한도가 없으면 브라우저 종료·trace 저장 같은 테스트 밖 단계가 멈출 때 실행 전체가 끝나지 않았다(12/1 전체 테스트 중 한 실행이 50분 멈춤).
+    const limitMs = (Math.ceil(selected.scenarios.length / workers) * 150 + 120) * 1000;
+    const timer = setTimeout(() => { output += `\n실행 시간 한도 ${limitMs / 1000}초를 넘어 Playwright를 멈춤(그때까지의 기록만 대조)\n`; child.kill(); }, limitMs);
+    child.on('close', code => { clearTimeout(timer); writeFileSync(join(o.runDir, 'playwright.log'), output); resolve(code); });
   }).finally(() => { if (stateDir) rmSync(stateDir, { recursive: true, force: true }); });
 
   // 깨진 줄은 건너뛰고 문제로 남긴다. 그 앞뒤의 유효한 기록은 보존한다.

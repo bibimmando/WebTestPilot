@@ -460,7 +460,8 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
     if (c.op.startsWith('sorted_') && !(SORT_BY as readonly unknown[]).includes(c.expected)) errors.push(`${c.id}: ${c.op} needs expected ${SORT_BY.join('|')} (the sort key)`);
     if (c.op === 'all_in_range' && (c.expected === undefined || !rangeOf(c.expected))) errors.push(`${c.id}: all_in_range needs expected "min~max" (numbers, one side may be empty, e.g. "~60" or "10억~")`);
     if (c.pick !== undefined) {
-      if (!['text', 'value', 'items'].includes(c.read)) errors.push(`${c.id}: pick is only for read text|value|items`);
+      // read url에도 쓴다: 주소의 일부(쿼리 값 next=…)를 앞서 읽은 주소와 비교한다(집터 12/1: 돌아갈 주소(next)를 잃는 결함 관찰 5건이 형식이 없어 검사가 되지 못함).
+      if (!['text', 'value', 'items', 'url'].includes(c.read)) errors.push(`${c.id}: pick is only for read text|value|items|url`);
       let ok = c.pick.length > 0 && c.pick.length <= 200;
       try { new RegExp(c.pick); } catch { ok = false; }
       if (!ok) errors.push(`${c.id}: pick must be a valid regular expression (1-200 chars); the first capture group (or the whole match) is compared`);

@@ -15,10 +15,10 @@ URL만 주면 사이트를 스스로 탐색해 기능을 찾고, 검사 계획�
 ## 설치와 검증
 
 ```powershell
-npm install                       # 저장소 루트: Playwright
+npm ci                            # 저장소 루트: Playwright (Node.js 24 이상)
 npx playwright install chromium   # 처음 한 번
 cd qa
-npm install
+npm ci
 npm test                          # 무료 테스트(로컬 fixture 서버와 가짜 모델)
 ```
 

@@ -1091,7 +1091,7 @@ const DRAFT_SCHEMA: Anthropic.Tool.InputSchema = {
             expected: { type: 'string', description: '고정 기대값. expected_from과 둘 중 하나' },
             expected_from: { type: 'string', description: '같은 시나리오의 앞선 검사 ID. 그 검사가 읽은 실제 값을 기대값으로 쓴다' },
             offset: { type: 'integer', description: 'expected_from 값의 첫 숫자에 더할 수 (예: 증가 버튼 1번 = 1)' },
-            pick: { type: 'string', description: '읽은 글자(items면 항목마다)에서 비교할 부분만 뽑는 정규식. 첫 괄호 묶음, 없으면 맞은 부분 전체. unit으로 고를 수 없을 때만' },
+            pick: { type: 'string', description: '읽은 글자(items면 항목마다, url이면 주소)에서 비교할 부분만 뽑는 정규식. 첫 괄호 묶음, 없으면 맞은 부분 전체. unit으로 고를 수 없을 때만' },
             unit: { type: 'string', description: '읽은 글자에서 이 단위의 숫자 하나를 꺼내 비교(㎡·평·%·건 등 화면 단위 글자, 금액 amount, 날짜 date). 기대값·관측 참조에도 같은 규칙' },
             source,
             precondition: { type: 'boolean', description: 'true면 시작 조건 확인. 실패하면 뒤 행동을 하지 않고 준비 실패로 남긴다' } } } },

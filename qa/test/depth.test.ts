@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Budget, runAgent, type Tool } from '../src/agent.ts';
-import { applyPick, compareValues, rangeOf, unreadable, validate, type Draft, type Pinned, type Plan } from '../src/plan.ts';
+import { applyPick, compareValues, expectedOf, extract, rangeOf, unreadable, validate, type Draft, type Pinned, type Plan } from '../src/plan.ts';
 import { autoVisual, classifyObservations, taskMessage, AUTO_VISUAL_CRITERIA } from '../src/explore.ts';
 import { findingKey, type ReportItem } from '../src/report.ts';
 import type { SiteMap } from '../src/sitemap.ts';
@@ -47,6 +47,19 @@ test('pick·all_in_range 계획 검사: 잘못된 정규식·읽기·범위 형�
   assert.match(validate(draft({ pick: '(' }), [], pins, [origin]).join('\n'), /pick must be a valid regular expression/);
   assert.match(validate(draft({ expected: '60' }), [], pins, [origin]).join('\n'), /all_in_range needs expected "min~max"/);
   assert.match(validate(draft({ read: 'count', op: 'equals', expected: '3' }), [], pins, [origin]).join('\n'), /pick is only for read text\|value\|items/);
+});
+
+test('read url의 pick: 주소 일부(돌아갈 주소 next)를 앞서 읽은 주소의 같은 부분과 비교한다', () => {
+  const origin = 'http://app.test';
+  const pins = new Map<string, Pinned>([['T1', { target: { role: 'link', name: '^회원가입$' }, group: false, url: origin + '/login?next=%2Finbox' }]]);
+  const draft: Draft = { features: [{ id: 'F1', name: '가입 이동', page: origin + '/login' }], unplanned: [], scenarios: [{
+    id: 'S1', title: '로그인에서 가입으로 가도 돌아갈 주소가 남는다', covers: ['F1'], start: { url: origin + '/login?next=%2Finbox' }, steps: [{ id: 'S1.A1', op: 'click', target: 'T1' }],
+    checks: [{ id: 'S1.C0', after: 'start', read: 'url', op: 'record', pick: 'next=([^&]+)', source: { kind: 'observed' } },
+      { id: 'S1.C1', after: 'S1.A1', read: 'url', op: 'equals', expected_from: 'S1.C0', pick: 'next=([^&]+)', source: { kind: 'inferred', rule: 'state-persists', quote: '로그인 화면이 받은 돌아갈 주소는 가입 화면으로 옮겨도 유지돼야 한다' } }] }] };
+  assert.deepEqual(validate(draft, [], pins, [origin]), []);
+  // 실행·대조와 같은 추출: 두 주소에서 next 값만 꺼내 비교한다(%2F ≠ %2Finbox → 불일치).
+  assert.equal(expectedOf(draft.scenarios[0].checks[1], { actual: '%2Finbox', raw: origin + '/login?next=%2Finbox', items: false }), '%2Finbox');
+  assert.equal(extract(draft.scenarios[0].checks[1], origin + '/signup?next=%2F', false).value, '%2F');
 });
 
 test('턴 연장: 마감 안내 직전에 할 일이 남았으면 한 번만 늘리고 이유를 알린다', async () => {

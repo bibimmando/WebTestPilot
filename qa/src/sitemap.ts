@@ -303,6 +303,38 @@ const LIGHT_MAX = 60;
 const norm = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
+ * 돌아갈 주소를 잃는 링크: 페이지 주소의 쿼리 값이 같은 사이트의 경로(예: next=/inbox)인데, 본문 링크가 같은 이름의 쿼리를 다른 값(next=/)으로 넘긴다.
+ * 로그인 화면의 '회원가입' 링크가 원래 가려던 곳을 버리는 경우 등이다(집터 12/1: 관찰 5건이 검사로 이어지지 못함). 계정 없이, AI 없이 링크 주소만 본다.
+ * 같은 이름의 쿼리를 넘기지 않는 링크(로고·메뉴)는 보지 않는다. 같은 경로로 가는 링크(정렬 등)도 뺀다.
+ */
+export type ReturnLost = { from: string; text: string; to: string; key: string; kept: string; sent: string };
+const RETURN_KEYS = /next|redirect|return|continue|callback|back|from|goto|dest/i;
+export function lostReturnLinks(structure: Record<string, PageInfo>): ReturnLost[] {
+  const dec = (v: string) => { try { return decodeURIComponent(v); } catch { return v; } };
+  const out = new Map<string, ReturnLost>();
+  for (const [src, info] of Object.entries(structure)) {
+    let from: URL;
+    try { from = new URL(src); } catch { continue; }
+    // 돌아갈 주소로 흔히 쓰는 쿼리 이름만 본다(프레임워크 관례). 경로 값 쿼리 전부를 보면 ?path=/a/b처럼 일부러 다른 경로를 넘기는 링크까지 걸린다.
+    const kept = [...from.searchParams].filter(([k, v]) => RETURN_KEYS.test(k) && /^\/[^/]/.test(dec(v)));
+    if (!kept.length) continue;
+    for (const l of info.links) {
+      if (l.layout) continue;
+      let to: URL;
+      try { to = new URL(l.to); } catch { continue; }
+      if (to.origin !== from.origin || to.pathname === from.pathname) continue;
+      for (const [key, v] of kept) {
+        const sent = to.searchParams.get(key);
+        if (sent === null || dec(sent) === dec(v)) continue;
+        const k = `${from.pathname}|${key}|${l.text}|${to.pathname}`;
+        if (!out.has(k)) out.set(k, { from: src, text: l.text, to: l.to, key, kept: dec(v), sent: dec(sent) });
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+/**
  * 링크 이름이 정확히 한 페이지의 제목(첫 h1·h2)과 같은데 다른 경로로 가고, 도착 페이지의 제목·문서 제목에도 그 이름이 없는 링크.
  * "더보기"처럼 페이지 이름이 아닌 링크 글자는 어떤 페이지 제목과도 같지 않아 걸리지 않는다. 같은 이름의 링크 여러 개는 한 번만 남긴다.
  */

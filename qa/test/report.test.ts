@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { buildReport, noticesIn, renderHtml, writeReport } from '../src/report.ts';
+import { buildReport, mergeNotes, noticesIn, renderHtml, writeReport } from '../src/report.ts';
 import type { Plan } from '../src/plan.ts';
 
 const browser = await chromium.launch();
@@ -232,6 +232,15 @@ test('버그 유형: 규칙·읽기·앞선 입력으로 나누고, 애매하면
   assert.equal(t(chk('text', 'spelling')), 'ui', '품질 규칙(3묶음)');
   assert.equal(t(chk('text', 'required-input'), steps, true), 'ui', '시각 판정이 가장 먼저');
   assert.equal(bugTypeOf(undefined, steps, targets, false).type, 'function', '행동 실패');
+  // 고른 값(라디오)을 이동한 다른 화면의 값과 비교하면 라우팅, 링크 글자(고른 값 아님)를 상세와 비교하면 기능 그대로.
+  const pages = { R: { target: { role: 'radio', name: '^40년$' }, url: 'http://a.test/rates' }, L: { target: { role: 'link' }, url: 'http://a.test/rates' },
+    F: { target: { role: 'spinbutton', name: '^기간$' }, url: 'http://a.test/loan' }, G: { target: { role: 'tab' }, url: 'http://a.test/rates' } } as unknown as Plan['targets'];
+  const moves = (first: string) => [{ id: 'S.A1', op: 'click' as const, target: first }, { id: 'S.A2', op: 'click' as const, target: 'L' }];
+  const ref = (target: string) => ({ id: 'S.C0', after: 'start', target, read: 'text', op: 'record', source: { kind: 'observed' } }) as never;
+  const carry = (target = 'F') => ({ id: 'S.C1', after: 'S.A2', target, read: 'value', op: 'same_number', expected_from: 'S.C0', source: { kind: 'inferred', rule: 'values-agree' } }) as never;
+  assert.equal(bugTypeOf(carry(), moves('R'), pages, false, [ref('R'), carry()]).type, 'routing', '라디오로 고른 값이 다음 화면에 이어지는지');
+  assert.equal(bugTypeOf(carry(), moves('L'), pages, false, [ref('L'), carry()]).type, 'function', '누른 링크 글자와 상세의 값 비교는 기능');
+  assert.equal(bugTypeOf(carry('G'), moves('R'), pages, false, [ref('R'), carry('G')]).type, 'function', '같은 화면 안의 비교는 기능');
 });
 
 test('행동 실행 집계: 시도 기준 실패율, 시도하지 못한 행동의 원인, 같은 대상의 반복 실패', async () => {
@@ -285,4 +294,18 @@ test('공통 원인 의심: 실패 시점 화면 알림(status·alert)에 같은
   // 알림이 하나의 발견에만 있으면 칸이 없다.
   writeFileSync(join(dir, 'run', 'evidence', 'S2.C1.aria.txt'), '- main:\n  - status: 다른 알림\n');
   assert.equal(buildReport(dir).commonNotices, undefined);
+});
+
+test('관찰 메모 합치기: 같은 관찰을 다시 적은 메모는 하나로(긴 글, 버그 후보·검사 연결 모음), 다른 관찰은 그대로', () => {
+  const n = (note: string, bug = false, checkedBy: string[] = []) => ({ note, bug, checkedBy });
+  const out = mergeNotes([
+    n("안내 제목이 '메시지은(는) 로그인하면 볼 수 있어요'로 조사 템플릿이 그대로 노출됨('메시지는'이 맞음)."),
+    n('로그인 요청이 쓰기 차단되어 로그인 후 메시지 목록은 확인할 수 없음.'),
+    n("안내 제목이 '메시지은(는) 로그인하면 볼 수 있어요'로 조사 템플릿이 그대로 노출됨('메시지는'이 맞음). 템플릿 문제라 관찰로 남김.", true, ['S2301']),
+    n('Add All to Bag 안내가 moved인데 위시리스트에 그대로 남아 있음.'),
+  ]);
+  assert.equal(out.length, 3);
+  assert.deepEqual([out[0].merged, out[0].bug, out[0].checkedBy], [1, true, ['S2301']]);
+  assert.match(out[0].note, /템플릿 문제라 관찰로 남김/, '긴 글을 남긴다');
+  assert.deepEqual(out.slice(1).map(x => x.merged), [0, 0]);
 });

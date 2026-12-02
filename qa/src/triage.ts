@@ -117,6 +117,9 @@ export function preclassify(plan: Plan, run: RunResult): Verdict[] {
       } else {
         const c = s.checks.find(y => y.id === x.id)!;
         const res = r.checks.find(y => y.id === x.id)!;
+        // record(뒤 검사의 기준값 읽기)는 판정 항목이 아니다. 읽지 못하면 그 값을 쓰는 뒤 검사가 판정·분류되므로 같은 원인을 AI로 두 번 분류하지 않는다
+        // (집터 12/1: record 실패 6건이 따로 AI 분류됨). 통과도 검사 통과로 세지 않는다. 뒤 not_run의 원인으로는 남긴다.
+        if (c.op === 'record') { if (res.status !== 'passed') cause ??= c.id; continue; }
         const base = { id: c.id, scenario: s.id, kind: 'check' as const, ...origin(c), ...(res.error ? { error: res.error } : {}), ...(res.captureErrors ? { captureErrors: res.captureErrors } : {}) };
         // 근거가 약한 통과는 따로 센다. 관찰값 근거의 통과는 시작 상태 확인이지 기능 검사 통과가 아니다.
         if (res.status === 'visual_pending') out.push({ ...base, observed: 'visual_pending', class: 'needs_visual' });

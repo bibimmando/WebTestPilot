@@ -592,7 +592,7 @@ function tree(page: Page): Promise<AriaNode[]> {
  * - broken-link: 사이트 지도가 따라간 같은 origin 링크가 404·410·5xx(sitemap.ts가 만든다, 이동 결함)
  * - unrendered-value: 화면 글자·같은 사이트 링크 주소에 undefined·NaN·[object Object]·{{이름}}이 그대로 나옴(UI 결함, 데스크톱에서만 센다)
  */
-export type AuditFinding = { kind: 'unnamed-control' | 'covered-control' | 'horizontal-overflow' | 'low-contrast-text' | 'invisible-control' | 'clipped-content' | 'broken-link' | 'misdirected-link' | 'unrendered-value' | 'clipped-text' | 'focus-invisible' | 'invalid-input-sent' | 'login-return' | 'back-state'; viewport: 'desktop' | 'mobile';
+export type AuditFinding = { kind: 'unnamed-control' | 'covered-control' | 'horizontal-overflow' | 'low-contrast-text' | 'invisible-control' | 'clipped-content' | 'broken-link' | 'misdirected-link' | 'unrendered-value' | 'clipped-text' | 'focus-invisible' | 'invalid-input-sent' | 'login-return' | 'back-state' | 'return-lost'; viewport: 'desktop' | 'mobile';
   level: 'ui_defect' | 'improvement';
   /** 재점검 때 같은 문제인지 가르는 대상 식별(역할·요소). 개수·폭 같은 측정값은 넣지 않는다 */
   target: string;

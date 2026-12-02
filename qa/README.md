@@ -25,14 +25,16 @@ URL만 주면 사이트를 스스로 탐색해 기능을 찾고, 검사 계획�
 
 ## 설치
 
-Playwright는 저장소 루트에, 나머지 의존성은 `qa/`에 설치한다.
+Node.js 24 이상이 필요하다(`.ts`를 빌드 없이 바로 실행한다). Playwright는 저장소 루트에, 나머지 의존성은 `qa/`에 설치한다. 같은 버전으로 맞추려면 `npm ci`(잠금 파일 그대로)를 쓴다.
 
 ```powershell
-npm install                       # 저장소 루트: @playwright/test
+npm ci                            # 저장소 루트: @playwright/test 1.64.0
 npx playwright install chromium   # 처음 한 번
 cd qa
-npm install
+npm ci
 ```
+
+같은 조건(코드·모델·옵션·대상 사이트 상태)이어도 모델 응답이 매번 달라 탐색 경로와 발견이 실행마다 달라진다. 성능은 여러 번 실행한 범위로 본다.
 
 Anthropic API 키는 환경변수 `ANTHROPIC_API_KEY`, 또는 저장소 루트 `.env`에 둔다(커밋하지 않는다).
 
@@ -156,6 +158,20 @@ npm run typecheck
 | `src/mcp.ts` | 같은 탐색 도구를 MCP 서버로 노출(개발용) |
 | `src/claude-cli.ts` | 탐색 대화를 로그인한 Claude Code CLI(구독)로 돌리는 개발용 경로(`--provider claude-cli`) |
 | `test/fixtures/` | 개발 fixture(쇼핑 목록·상세, 사내 게시판). 결함 변형·정답표는 `../eval/variants/` |
+
+### 실행 결과 분석 스크립트 (`scripts/`, 무료·모델 호출 없음)
+
+저장된 실행 폴더(`runs/<이름>`)를 읽기만 한다. `node scripts/<이름>.mts <실행 폴더>...`
+
+| 스크립트 | 보는 것 |
+|---|---|
+| `cost-by-stage` · `cost-detail` · `cost-parts` · `cost-split` | 모델·토큰 종류(캐시 쓰기·읽기·출력)별 비용 |
+| `compare-runs` | 두 실행의 탐색 지표 비교(턴·도구 오류·시나리오·발견) |
+| `turn-kinds` | 탐색 턴 종류(pin만·계획 제출·행동)와 출력 비중, 거부된 제출 |
+| `rejections` · `replay-rejections` | 계획 제출 거부 이유 집계, 지금 검증기로 다시 검사 |
+| `evidence-compact` | 분류 증거 줄이기 효과와 인용 보존 |
+| `funnel` | 탐색→실행→판정→보고 단계별 누수 |
+| `prompt-size` | 탐색 대화 시작 문맥 크기(실행 폴더 없이) |
 
 ### 구독 CLI로 탐색 대화 돌리기: `--provider claude-cli` (개발용)
 
