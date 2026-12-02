@@ -1,0 +1,30 @@
+{
+  "name": "webtestpilot-desktop",
+  "productName": "WebTestPilot",
+  "version": "0.3.2",
+  "private": true,
+  "description": "WebTestPilot 데스크톱 앱: qa/ 엔진을 실행하고 브라우저 화면·커서·단계를 실시간으로 보여 준다.",
+  "author": "WebTestPilot team",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "engine": "node scripts/pack-engine.cjs",
+    "dist:win": "node scripts/pack-engine.cjs && electron-builder --win zip"
+  },
+  "dependencies": {
+    "tar": "^7.5.24"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "kr.webtestpilot.desktop",
+    "productName": "WebTestPilot",
+    "artifactName": "WebTestPilot-${version}-win.${ext}",
+    "directories": { "output": "release" },
+    "files": ["main.js", "preload.js", "renderer/**", "build/icon.png", "package.json"],
+    "extraResources": [{ "from": "build-res", "to": ".", "filter": ["**/*"] }],
+    "win": { "icon": "build/icon.png" }
+  }
+}

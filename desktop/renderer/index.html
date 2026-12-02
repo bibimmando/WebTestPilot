@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: wtp:; frame-src wtp:; media-src wtp:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<title>WebTestPilot</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 20 20"><rect x="2" y="11" width="4" height="7" rx="1"/><rect x="8" y="6" width="4" height="12" rx="1"/><rect x="14" y="2" width="4" height="16" rx="1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 20 20"><path d="M10 16V5M5 9.5 10 4.5l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="m5.5 10.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#c62828"/><path d="M14 2v5h5" fill="#ef9a9a"/><text x="12" y="17" text-anchor="middle" font-size="6" font-weight="700" fill="#fff" font-family="Arial">PDF</text></symbol>
+  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 2.5v16.2l4.3-3.9 2.9 6.6 2.9-1.3-2.9-6.5h6.1z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand"><svg class="logo"><use href="#i-logo"/></svg><span>WebTestPilot</span></div>
+    <button id="new" class="new"><span class="dot"><svg><use href="#i-plus"/></svg></span>새로 만들기</button>
+    <nav>
+      <button id="nav-records">검사 기록</button>
+      <button id="nav-reports">보고서</button>
+    </nav>
+    <div class="label">최근 항목</div>
+    <div id="recent" class="recent"></div>
+    <button id="team" class="team" title="API 키와 기본 설정">
+      <span class="avatar">QA</span><span class="who">QA 팀</span><span id="key-dot" class="key-dot" aria-hidden="true"></span>
+    </button>
+  </aside>
+
+  <main id="main">
+    <section id="home" class="view">
+      <div class="home-inner">
+        <div class="home-brand"><svg class="logo"><use href="#i-logo"/></svg><span>WebTestPilot</span></div>
+        <h1>오늘 어떤 도움을 드릴까요?</h1>
+        <div id="home-composer"></div>
+        <div id="chips" class="chips"></div>
+        <div class="flow" aria-label="검사 진행 방식">
+          <div class="flow-step"><b>탐색</b><span>사이트를 돌아보며 페이지 구조를 파악</span></div><i></i>
+          <div class="flow-step"><b>계획</b><span>AI가 화면을 써 보고 시나리오와 기대값을 고정</span></div><i></i>
+          <div class="flow-step"><b>실행</b><span>고정된 계획대로 브라우저를 조작 (AI 없음)</span></div><i></i>
+          <div class="flow-step"><b>판정</b><span>실패 항목을 분류하고 다시 실행해 확인</span></div><i></i>
+          <div class="flow-step"><b>보고서</b><span>근거·재현 절차를 PDF로 정리</span></div>
+        </div>
+        <div id="home-recent"></div>
+        <div id="status" class="status"></div>
+      </div>
+    </section>
+
+    <section id="chat" class="view" hidden>
+      <header id="chat-title" class="chat-title"></header>
+      <div id="thread" class="thread"></div>
+      <div id="chat-composer" class="chat-composer"></div>
+    </section>
+
+    <section id="records" class="view" hidden>
+      <header class="chat-title" id="records-title">검사 기록</header>
+      <div id="records-body" class="records-body"></div>
+    </section>
+  </main>
+</div>
+
+<section id="run" hidden>
+  <header class="run-head">
+    <div class="run-brand"><svg class="logo"><use href="#i-logo"/></svg><span>WebTestPilot</span><span id="run-badge" class="badge live"><i></i>테스트 진행 중</span></div>
+    <div class="run-meta">
+      <span>에이전트가 실제 브라우저를 조작하는 화면</span>
+      <span id="run-cost" class="pill" title="토큰 사용량 기준 추정">$0.00</span>
+      <span id="run-time" class="pill">00:00</span>
+      <button id="run-stop" class="ghost">중지</button>
+    </div>
+  </header>
+  <div id="run-main" class="run-main">
+  <div id="run-body" class="run-body">
+    <div id="browser-col" class="browser-col">
+    <div class="browser">
+      <div class="browser-bar"><span class="dots"><i></i><i></i><i></i></span><div id="run-url" class="url"></div></div>
+      <div id="stage" class="stage">
+        <div id="screen-wrap" class="screen-wrap">
+          <img id="screen" alt="검사 중인 브라우저 화면">
+          <div id="overlay" class="overlay">
+            <div id="hl" class="hl" hidden></div>
+            <div id="chip" class="chip" hidden></div>
+            <div id="cursor" class="cursor" hidden><svg><use href="#i-cursor"/></svg></div>
+          </div>
+        </div>
+        <div id="stage-wait" class="stage-wait">브라우저를 여는 중…</div>
+      </div>
+    </div>
+    </div>
+    <aside id="panel" class="panel">
+      <div class="panel-label">진행 단계</div>
+      <ol id="steps" class="steps"></ol>
+      <div class="panel-sep"></div>
+      <div id="log-title" class="panel-label">행동 기록</div>
+      <div id="log" class="log"></div>
+      <div id="finding" class="finding" hidden></div>
+    </aside>
+  </div>
+  <div class="caption-row"><span id="thinking" class="thinking" hidden><i></i><span></span></span><div id="caption" class="caption"></div></div>
+  </div>
+</section>
+
+<div id="pdf" class="pdf" hidden>
+  <div class="pdf-box">
+    <header><svg class="pdf-ico"><use href="#i-pdf"/></svg><b id="pdf-name">report.pdf</b><span class="grow"></span>
+      <button id="pdf-html" class="ghost">브라우저로 열기</button><button id="pdf-folder" class="ghost">결과 폴더</button>
+      <button id="pdf-close" class="icon" aria-label="닫기"><svg><use href="#i-x"/></svg></button></header>
+    <iframe id="pdf-frame" title="보고서"></iframe>
+  </div>
+</div>
+
+<div id="vid" class="pdf" hidden>
+  <div class="pdf-box vid-box">
+    <header><b id="vid-name">실행 영상</b><span id="vid-info" class="vid-info"></span><span class="grow"></span>
+      <span class="switch" id="vid-speed"><button data-rate="0.5">0.5배</button><button data-rate="1" class="on">1배</button><button data-rate="2">2배</button></span>
+      <button id="vid-prev" class="ghost" title="한 장 뒤로 (←)">◀ 한 장</button><button id="vid-next" class="ghost" title="한 장 앞으로 (→)">한 장 ▶</button>
+      <button id="vid-folder" class="ghost">결과 폴더</button>
+      <button id="vid-close" class="icon" aria-label="닫기"><svg><use href="#i-x"/></svg></button></header>
+    <video id="vid-el" controls></video>
+  </div>
+</div>
+
+<div id="modal" class="modal" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

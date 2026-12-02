@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<title>WebTestPilot</title>
+<style>
+  @font-face { font-family: "Pretendard Variable"; font-weight: 45 920; src: url("fonts/PretendardVariable.woff2") format("woff2-variations"); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  /* 흰 바탕에 이름을 왼쪽에 크게 두고, 오른쪽에 브라우저 윤곽선을 둔다. 창 틀이 없어 가장자리에 옅은 선을 긋는다. */
+  body { font-family: "Pretendard Variable", "Malgun Gothic", system-ui, sans-serif; color: #1c1d21; background: #fcfcfd; border: 1px solid #e3e5ea; -webkit-app-region: drag; user-select: none;
+    display: flex; flex-direction: column; align-items: flex-start; justify-content: center; position: relative; padding-left: 46px; }
+  /* 장식: 브라우저 창 윤곽과 커서가 지나간 길 */
+  .art { position: absolute; right: -34px; top: 54px; width: 360px; }
+  .art .draw { stroke-dasharray: 420; stroke-dashoffset: 420; animation: draw 1.6s .2s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .center { position: relative; display: flex; flex-direction: column; align-items: flex-start; margin-top: -38px; }
+  .tile { width: 58px; height: 58px; border-radius: 16px; display: grid; place-items: center;
+    background: linear-gradient(150deg, #2a3040, #14171e); box-shadow: 0 10px 24px rgba(20,24,40,.22), inset 0 1px 0 rgba(255,255,255,.14); }
+  .tile svg { width: 28px; height: 28px; fill: #fff; }
+  .tile rect { transform-origin: 50% 100%; transform-box: fill-box; animation: grow .7s cubic-bezier(.2,.9,.3,1.2) backwards; }
+  .tile rect:nth-child(2) { animation-delay: .1s; } .tile rect:nth-child(3) { animation-delay: .2s; }
+  @keyframes grow { from { transform: scaleY(.15); opacity: 0; } }
+  h1 { margin: 22px 0 0; font-size: 38px; line-height: 1.12; font-weight: 750; letter-spacing: -1.1px; color: #14161b; }
+  h1 span { display: block; color: #2f6fed; font-weight: 600; }
+  .ver { margin-top: 14px; font-size: 12.5px; color: #8a8f99; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
+  .foot { position: absolute; left: 0; right: 0; bottom: 0; }
+  .status { font-size: 12px; color: #4b4f58; display: flex; justify-content: space-between; padding: 0 20px 10px 46px; font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; background: #eceef2; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 30%; border-radius: 0 3px 3px 0; background: #2f6fed; animation: slide 1.2s ease-in-out infinite; }
+  .bar.known i { animation: none; transition: width .2s; }
+  .bar.fail i { background: #d9463b; animation: none; width: 100%; }
+  @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+</style>
+</head>
+<body>
+  <svg class="art" viewBox="0 0 330 230" fill="none" stroke="#9db4e6" stroke-width="1.4" aria-hidden="true">
+    <rect x="20" y="16" width="290" height="190" rx="12" opacity=".7"/>
+    <path d="M20 44h290" opacity=".7"/>
+    <circle cx="38" cy="30" r="3.2"/><circle cx="50" cy="30" r="3.2"/><circle cx="62" cy="30" r="3.2"/>
+    <rect x="84" y="23" width="150" height="14" rx="7" opacity=".6"/>
+    <rect x="48" y="70" width="120" height="16" rx="4" opacity=".5"/><rect x="48" y="98" width="120" height="16" rx="4" opacity=".5"/>
+    <rect x="48" y="130" width="74" height="20" rx="5" opacity=".8"/>
+    <path class="draw" d="M270 78c-30 4-52 18-62 38s-32 26-66 24" stroke="#0f9f95" stroke-width="1.6" stroke-dasharray="4 5"/>
+    <path d="M128 132v20l5.4-4.9 3.7 8.2 3.6-1.6-3.6-8.1h7.6z" fill="#1c1d21" stroke="none"/>
+    <circle cx="270" cy="78" r="9" stroke="#0f9f95"/><path d="m265.5 78 3 3 6-6.5" stroke="#0f9f95" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <div class="center">
+    <div class="tile"><svg viewBox="0 0 20 20"><rect x="2" y="11" width="4" height="7" rx="1"/><rect x="8" y="6" width="4" height="12" rx="1"/><rect x="14" y="2" width="4" height="16" rx="1"/></svg></div>
+    <h1>WebTestPilot<span>QA Agent</span></h1>
+    <div id="ver" class="ver"></div>
+  </div>
+  <div class="foot">
+    <div class="status"><span id="status">시작하는 중…</span><span id="pct"></span></div>
+    <div id="bar" class="bar"><i></i></div>
+  </div>
+  <script src="splash.js"></script>
+</body>
+</html>
