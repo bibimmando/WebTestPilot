@@ -6,10 +6,11 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type Anthropic from '@anthropic-ai/sdk';
 import { runPlan, type RunResult } from '../src/run.ts';
+import { reconcile, type Entry } from '../src/reconcile.ts';
 import { actionsUpTo, checkQuotes, compactEvidence, judge, preclassify, systemVerdict, triage, type Verdict } from '../src/triage.ts';
 import { Budget, type Send } from '../src/agent.ts';
 import { whyNot } from '../src/browser.ts';
-import type { Plan } from '../src/plan.ts';
+import type { Plan, Source } from '../src/plan.ts';
 
 let server: Server | undefined;
 let origin = '';
@@ -439,12 +440,114 @@ test('증거 줄이기: 첫 파일은 그대로, 뒤 파일은 앞에 없던 줄
   assert.deepEqual(checkQuotes({ class: 'app_defect_candidate', quotes: [{ file: 'evidence/S1.C2.aria.txt', text: 'text: 합계 3개' }, { file: 'evidence/S1.start.aria.txt', text: 'text: 합계 0개' }] }, files, own), []);
 });
 
-test('시스템 판정: 값을 읽은 입력칸이 잘못된 값으로 표시돼 있으면 일반 규칙 위반도 판단 보류, 요구사항 위반은 그대로', () => {
+test('입력 유효성 보류는 같은 대상의 성공한 입력, 체크포인트, 값 읽기, 기대 근거를 함께 본다', () => {
   const p = plan();
-  const v = (extra: Partial<Verdict>): Verdict => ({ id: 'S1.C1', scenario: 'S1', kind: 'check', requirements: [], observed: 'mismatch', class: 'app_defect_candidate', reproduction: 'reproduced', ...extra });
-  const r = systemVerdict(p, v({ source: 'inferred', fieldInvalid: '값은 0 이상이어야 합니다.' }));
-  assert.equal(r.level, 'hold');
-  assert.match(r.reason, /잘못된 값으로 표시됨/);
-  assert.equal(systemVerdict(p, v({ source: 'requirement', fieldInvalid: 'aria-invalid' })).level, 'bug_high');
-  assert.equal(systemVerdict(p, v({ source: 'inferred' })).level, 'bug_medium');
+  const s = p.scenarios[0];
+  const [c] = s.checks;
+  p.scenarios = [s];
+  s.checks = [c];
+  s.steps = [{ id: 'S1.A1', op: 'fill', target: 'T1', value: '12' }, { id: 'S1.A2', op: 'click', target: 'T2' }];
+  Object.assign(c, { after: 'S1.A2', read: 'value', target: 'T1', expected: '8', source: { kind: 'inferred', rule: 'invalid-input-feedback' } });
+  const entries: Entry[] = [
+    { kind: 'start', scenario: 'S1', at: '', status: 'ok' },
+    ...s.steps.map(st => ({ kind: 'act' as const, id: st.id, at: '', status: 'ok' })),
+    { kind: 'check', id: c.id, at: '', status: 'mismatch', actual: '12' },
+    { kind: 'policy', scenario: 'S1', at: '' },
+  ];
+  const old = reconcile(p, entries);
+  const base = (results: typeof old): Verdict => ({ ...preclassify(p, { ...results, runDir: '', exitCode: 1 })[0], class: 'app_defect_candidate', reproduction: 'reproduced' });
+  assert.equal(old.scenarios[0].checks[0].fieldInvalid, undefined);
+  assert.equal(base(old).fieldInvalid, undefined);
+  assert.equal(systemVerdict(p, base(old), old.scenarios[0]).level, 'bug_medium', '유효성 미수집 기록');
+  entries[3].fieldInvalid = 'aria-invalid';
+  const current = reconcile(p, entries);
+  const result = current.scenarios[0];
+  const v = base(current);
+  assert.match(systemVerdict(p, v, result).reason, /잘못된 값으로 표시됨\(aria-invalid\)/);
+  assert.equal(systemVerdict(p, v, result).level, 'hold');
+  assert.equal(systemVerdict(p, v).level, 'bug_medium', '성공 여부 기록 없음');
+  for (const status of ['not_run', 'not_executed', 'uncertain_execution'] as const) {
+    assert.equal(systemVerdict(p, v, { ...result, steps: [{ id: 'S1.A1', status }, result.steps[1]] }).level, 'bug_medium', status);
+  }
+  assert.equal(systemVerdict(p, v, { ...result, id: 'S2' }).level, 'bug_medium');
+  s.steps[0].op = 'click';
+  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '클릭만 성공');
+  s.steps[0].op = 'select';
+  assert.equal(systemVerdict(p, v, result).level, 'hold', '같은 대상의 선택 성공');
+  c.target = 'T2';
+  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '다른 대상');
+  c.target = 'T1';
+  c.read = 'text';
+  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '값 이외의 읽기');
+  c.read = 'value';
+  c.after = 'start';
+  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '입력 이전 체크포인트');
+  c.after = 'S1.A1';
+  for (const [kind, level] of [['observed', 'hold'], ['requirement', 'bug_high'], ['constraint', 'bug_medium']] as const) {
+    c.source = { kind };
+    assert.equal(systemVerdict(p, { ...v, source: kind }, result).level, level, kind);
+  }
+  const explicit = { ...v, source: 'constraint' };
+  const unrun = systemVerdict(p, { ...explicit, reproduction: undefined }, result);
+  assert.equal(unrun.level, 'hold');
+  assert.match(unrun.reason, /재현 미실행.*aria-invalid/);
+  const interrupted = systemVerdict(p, { ...explicit, reproduction: 'reproduction_inconclusive', reproductionReason: 'execution_incomplete', reproductionDetail: '다시 읽지 못함' }, result);
+  assert.equal(interrupted.level, 'hold');
+  assert.match(interrupted.reason, /재현 판단 불가.*실행 미완료.*다시 읽지 못함.*aria-invalid/);
+});
+
+test('로컬 폼에서 제출 차단, 잘못된 결과 출력, 즉시 보정 요구 위반을 구분한다', async () => {
+  const booking = `${origin}/booking-limit.html`, shipping = `${origin}/shipping-quote.html`, catalog = `${origin}/catalog-code.html`;
+  const correction = '분류 코드는 입력 즉시 대문자로 보정됩니다.';
+  const invalidInput = (quote: string): Source => ({ kind: 'inferred', rule: 'invalid-input-feedback', quote });
+  const p: Plan = {
+    version: 1, observations: [], questions: [], unplanned: [], requirements: [{ id: 'R1', text: correction }],
+    features: [{ id: 'F1', name: '좌석 예약', page: booking }, { id: 'F2', name: '배송 견적', page: shipping }],
+    targets: {
+      T1: { target: { role: 'spinbutton', name: '^인원$' }, group: false, url: booking },
+      T2: { target: { role: 'button', name: '^예약$' }, group: false, url: booking },
+      T3: { target: { role: 'status' }, group: false, url: booking },
+      T4: { target: { role: 'textbox', name: '^배송 구역$' }, group: false, url: shipping },
+      T5: { target: { role: 'button', name: '^계산$' }, group: false, url: shipping },
+      T6: { target: { role: 'textbox', name: '^예상 운임$' }, group: false, url: shipping },
+      T7: { target: { role: 'textbox', name: '^분류 코드$' }, group: false, url: catalog },
+    },
+    scenarios: [
+      { id: 'S1', title: '좌석 예약', covers: ['F1'], start: { url: booking },
+        steps: [{ id: 'S1.A1', op: 'fill', target: 'T1', value: '12' }, { id: 'S1.A2', op: 'click', target: 'T2' }],
+        checks: [
+          { id: 'S1.C1', after: 'S1.A2', read: 'value', target: 'T1', op: 'not_equals', expected: '12', source: invalidInput('정원보다 많은 인원 입력을 거부한다') },
+          { id: 'S1.C2', after: 'S1.A2', read: 'text', target: 'T3', op: 'equals', expected: '인원 제한으로 제출 차단', source: invalidInput('정원 초과 입력이면 제출을 차단하고 안내를 표시한다') },
+        ] },
+      { id: 'S2', title: '배송 견적', covers: ['F2'], start: { url: shipping },
+        steps: [{ id: 'S2.A1', op: 'fill', target: 'T4', value: 'X' }, { id: 'S2.A2', op: 'click', target: 'T5' }],
+        checks: [{ id: 'S2.C1', after: 'S2.A2', read: 'value', target: 'T6', op: 'equals', expected: '계산 대기', source: invalidInput('잘못된 배송 구역으로 운임 결과가 바뀌지 않는다') }] },
+      { id: 'S3', title: '카탈로그 분류', covers: ['R1'], start: { url: catalog },
+        steps: [{ id: 'S3.A1', op: 'fill', target: 'T7', value: 'ab-3' }],
+        checks: [{ id: 'S3.C1', after: 'S3.A1', read: 'value', target: 'T7', op: 'equals', expected: 'AB-3', source: src('R1', correction) }] },
+    ],
+  };
+  const run = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: dir('field-invalid'), timeoutMs: 1500 });
+  assert.deepEqual(run.problems, []);
+  const [reserved, quoted, coded] = run.scenarios.map(s => s.checks);
+  assert.deepEqual([reserved[0].status, reserved[0].actual, reserved[1].status], ['mismatch', '12', 'passed']);
+  assert.ok(reserved[0].fieldInvalid, '브라우저가 제출을 막은 값도 그대로 읽는다');
+  assert.deepEqual([quoted[0].status, quoted[0].actual, quoted[0].fieldInvalid], ['mismatch', 'NaN원', 'aria-invalid']);
+  assert.deepEqual([coded[0].status, coded[0].actual, coded[0].fieldInvalid], ['mismatch', 'ab-3', 'aria-invalid']);
+
+  const send: Send = async req => {
+    const first = req.messages[0].content;
+    const text = typeof first === 'string' ? first : first.find(b => b.type === 'text')?.text ?? '';
+    const id = text.match(/실패한 항목 (S\d+)\.C1/)?.[1];
+    const scenario = p.scenarios.find(s => s.id === id)!;
+    return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
+      content: [{ type: 'tool_use', id: 't', name: 'classify', input: { class: 'app_defect_candidate', reason: '값 불일치',
+        quotes: [{ file: `evidence/${id}.C1.aria.txt`, text: `heading "${scenario.title}"` }] } }],
+      usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    } as Anthropic.Message;
+  };
+  const judgment = await judge({ plan: p, run, send, model: 'claude-sonnet-5-5', budget: new Budget(1), reproduceDir: dir('field-invalid-repro'), timeoutMs: 1500 });
+  assert.deepEqual(judgment.verdicts.filter(v => v.observed === 'mismatch').map(v => [v.id, v.reproduction, v.system?.level]), [
+    ['S1.C1', 'reproduced', 'hold'], ['S2.C1', 'reproduced', 'bug_medium'], ['S3.C1', 'reproduced', 'bug_high'],
+  ]);
 });

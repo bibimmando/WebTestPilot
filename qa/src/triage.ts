@@ -4,12 +4,12 @@ import { emit } from './live.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { blockedSummary, hashRoute, type Policy, type Signal } from './browser.ts';
-import type { Check, Plan } from './plan.ts';
+import type { Check, Plan, Scenario } from './plan.ts';
 import { quantities } from './values.ts';
 import { ruleOf } from './rules.ts';
 import { sequence } from './generate.ts';
 import { runPlan, type RunResult } from './run.ts';
-import type { ScenarioResult } from './reconcile.ts';
+import { inputBeforeCheck, type ScenarioResult } from './reconcile.ts';
 import { runAgent, type Budget, type Send, type Tool } from './agent.ts';
 import { judgeVisual, replayVisual, type VisualRecord } from './visual.ts';
 import type { StorageState } from './login.ts';
@@ -493,7 +493,7 @@ export async function reproduce(o: { run: RunResult; verdicts: Verdict[]; runDir
  * 일반 규칙(inferred) 위반은 Q22 팀 확인 전까지 최대 확신 중간이다.
  * shortcut: 업무 규칙 질문에 걸린 판단 보류와 UI 결함·개선 제안은 아직 없다. 질문은 plan.questions로 따로 보고한다.
  */
-export function systemVerdict(plan: Plan, v: Verdict): NonNullable<Verdict['system']> {
+export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): NonNullable<Verdict['system']> {
   const incomplete = (reason: string) => ({ level: 'incomplete' as const, reason });
   if (v.class === 'passed' || v.class === 'passed_inferred' || v.class === 'passed_observed') return { level: 'not_bug', reason: '검사 통과' };
   if (v.class === 'passed_visual') return { level: 'not_bug', reason: '시각 검사의 모든 조건 충족' };
@@ -520,13 +520,23 @@ export function systemVerdict(plan: Plan, v: Verdict): NonNullable<Verdict['syst
   if (v.captureErrors?.some(e => e.startsWith('aria')) && v.triage && 'reason' in v.triage) return incomplete(`증거 부족: 실패 시점 증거 수집 실패(${v.captureErrors.join('; ')})`);
   // 값을 읽어 비교한 불일치만 판정한다. 대상 미해결·오류는 같은 실패가 재현돼도 결함 근거가 아니다.
   if (v.kind === 'check' && v.observed !== 'mismatch') return incomplete(`실제 값을 읽지 못함(${v.observed})`);
-  if (v.reproduction === 'flaky') return { level: 'hold', reason: `재실행에서 재현 안 됨${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` };
+  const s = plan.scenarios.find(x => x.id === v.scenario);
+  const c = v.kind === 'check' ? s?.checks.find(x => x.id === v.id) : undefined;
+  const invalid = c?.read === 'value' && v.fieldInvalid && s && result && inputBeforeCheck(s, c, result) ? v.fieldInvalid : undefined;
+  // 기대 근거의 종류로 가른다. 인용 문구를 키워드로 해석해 보정 요구인지 추정하지 않는다.
+  const explicit = c?.source.kind === 'requirement' || c?.source.kind === 'constraint';
+  const invalidNote = invalid && explicit ? ` · 입력칸이 잘못된 값으로 표시됨(${invalid})` : '';
+  const reproCause = [v.reproductionReason && REPRO_REASON_TEXT[v.reproductionReason], v.reproductionDetail].filter(Boolean).join(' · ');
+  if (v.reproduction === 'flaky') return { level: 'hold', reason: `재실행에서 재현 안 됨${reproCause ? `: ${reproCause}` : ''}${invalidNote}` };
   // 처음 실행에서 값을 읽어 불일치였고 AI가 앱 결함 후보로 봤는데 재실행만 끝나지 않았으면, 묻지 않고 사람이 볼 보류로 올린다(집터 12/5: 명세 결함이 재실행 not_run으로 미완료에 묻힘).
-  if (v.reproduction !== 'reproduced') return v.kind === 'check' && v.source !== 'observed'
-    ? { level: 'hold', reason: `값 불일치를 읽었고 AI가 앱 결함 후보로 봤지만 재현을 확인하지 못함${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` }
-    : incomplete(`재현 판단 불가${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}`);
-  // 입력칸이 잘못된 값으로 표시돼 있으면 값이 남는 것만으로 결함이 아니다(앱이 표시로 막고 제출·결과에서 거를 수 있다). 요구사항이 보정을 정했으면 그대로 판정한다.
-  if (v.kind === 'check' && v.fieldInvalid && v.source !== 'requirement') return { level: 'hold', reason: `입력칸이 잘못된 값으로 표시됨(${v.fieldInvalid}): 앱이 값을 막았을 수 있어 값이 남는 것만으로는 결함이 아님. 제출·결과에서 걸러지는지 사람이 확인` };
+  if (v.reproduction !== 'reproduced') {
+    const repro = `${v.reproduction ? '재현 판단 불가' : '재현 미실행'}${reproCause ? `: ${reproCause}` : ''}`;
+    return v.kind === 'check' && v.source !== 'observed'
+      ? { level: 'hold', reason: `값 불일치를 읽었고 AI가 앱 결함 후보로 봄 · ${repro}${invalidNote}` }
+      : incomplete(repro);
+  }
+  // 같은 칸에 입력한 뒤 남은 값만으로는 앱이 제출·결과에서 거르는지 알 수 없다.
+  if (invalid && (c?.source.kind === 'inferred' || c?.source.kind === 'observed')) return { level: 'hold', reason: `입력칸이 잘못된 값으로 표시됨(${invalid}). 제출·결과에서 걸러지는지 사람이 확인` };
   if (v.reproducedWithoutReset && v.source !== 'observed') return { level: 'bug_medium',
     reason: `${v.source === 'requirement' ? '요구사항' : v.source === 'constraint' ? '화면 제약 문구' : `일반 규칙 ${plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id)?.source.rule ?? '?'}`} 근거 위반, 초기화 없이 같은 시나리오 안 앞뒤 비교로 재현됨 (서버 상태가 달랐을 수 있어 확신 중간 상한)` };
   if (v.source === 'requirement') return { level: 'bug_high', reason: '요구사항 위반, 재현됨, 증거 인용으로 자동화 실패 아님' };
@@ -536,7 +546,6 @@ export function systemVerdict(plan: Plan, v: Verdict): NonNullable<Verdict['syst
   if (v.kind === 'act' && LAYOUT_COVER.test(v.error ?? '')) return { level: 'ui_defect', reason: '머리말·메뉴·꼬리말이 보이는 조작 요소를 덮어 누를 수 없음(브라우저가 스크롤을 바꿔 다시 눌러도 같음), 재현됨' };
   // 행동 실패(대상 사라짐 등)는 규칙 근거가 없다. 앱 변경인지 결함인지 사람이 볼 항목으로 둔다.
   if (v.kind !== 'check') return { level: 'hold', reason: `행동 실패가 재현됨(${v.observed}). 의도된 변경인지 근거 없음` };
-  const c = plan.scenarios.flatMap(s => s.checks).find(x => x.id === v.id);
   // 결정적 관계 규칙: 화면에서 읽은 두 값을 하네스가 비교했다. AI는 규칙을 골랐을 뿐 판정은 값 비교가 정했다(Q22 제한 승인).
   // 같은 값 비교(equals·same_number)이고, 참조한 값이 다른 대상이거나 다른 시점에서 읽힌 경우에만 관계 비교로 인정한다(같은 요소 별칭 재비교 방지).
   const ref = c?.expected_from ? plan.scenarios.flatMap(s => s.checks).find(x => x.id === c.expected_from) : undefined;
@@ -582,6 +591,15 @@ export type Judgment = { file: string; verdicts: Verdict[]; requirements: { id: 
   errorSignals: { kind: Signal['kind']; text: string; path: string; status?: number; normal?: true; at: { scenario: string; after: string }[] }[];
 };
 
+/** 복제와 준비 확인을 먼저 분리한 뒤, 계획에 있는 요구사항으로 집계한다. */
+export function systemGroup(v: Verdict, requirementIds: ReadonlySet<string>, s?: Scenario, c?: Check): keyof Judgment['system'] {
+  if (s?.variantOf) return 'variant';
+  if (c?.precondition) return 'preparation';
+  // 요구사항 목록을 남기지 않은 판정 파일은 해당 검사나 시나리오의 계획에서 찾는다.
+  const ids = v.requirements ?? (c ? origin(c).requirements : s?.covers ?? []);
+  return ids.some(id => requirementIds.has(id)) ? 'requirement' : 'autonomous';
+}
+
 /**
  * 1차 분류 → AI 분류 → 재현을 거쳐 판정 파일을 쓴다. 단계마다 바로 저장하고, 이전 판정 파일은 덮어쓰지 않는다 (verdicts.json, verdicts-2.json …).
  * 요구사항 분모는 대조 결과를 그대로 쓴다.
@@ -596,9 +614,8 @@ export async function judge(o: { plan: Plan; run: RunResult; send: Send; model: 
   const verdicts = preclassify(o.plan, o.run);
   const checks = new Map(o.plan.scenarios.flatMap(s => s.checks.map(c => [c.id, c] as const)));
   const reqIds = new Set(o.plan.requirements.map(r => r.id));
-  const variantIds = new Set(o.plan.scenarios.filter(s => s.variantOf).map(s => s.id));
-  const groupOf = (v: Verdict) => variantIds.has(v.scenario) ? 'variant' as const : checks.get(v.id)?.precondition ? 'preparation' as const
-    : v.requirements.some(r => reqIds.has(r)) ? 'requirement' as const : 'autonomous' as const;
+  const scenarios = new Map(o.plan.scenarios.map(s => [s.id, s]));
+  const groupOf = (v: Verdict) => systemGroup(v, reqIds, scenarios.get(v.scenario), checks.get(v.id));
   const count = (vs: Verdict[]) => { const n: Partial<Record<SystemLevel, number>> = {}; for (const v of vs) if (v.system) n[v.system.level] = (n[v.system.level] ?? 0) + 1; return n; };
   const judgment = (stage: string): Judgment & { stage: string } => ({ file, stage, verdicts, requirements: o.run.requirements.map(r => {
     const classes: Partial<Record<Class, number>> = {};
@@ -636,7 +653,8 @@ export async function judge(o: { plan: Plan; run: RunResult; send: Send; model: 
       v.reproductionDetail = `재실행 실패: ${(e as Error).message.split('\n')[0]}`;
     }
   }
-  for (const v of verdicts) v.system = systemVerdict(o.plan, v);
+  const results = new Map(o.run.scenarios.map(s => [s.id, s]));
+  for (const v of verdicts) v.system = systemVerdict(o.plan, v, results.get(v.scenario));
   save('done');
   emit({ type: 'phase', phase: 'repro', state: 'end', verdicts: verdicts.map(v => ({ id: v.id, scenario: v.scenario, level: v.system?.level, reproduction: v.reproduction })) });
   return judgment('done');

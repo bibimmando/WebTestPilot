@@ -381,11 +381,15 @@ async function read(page: Page, loc: Locator | undefined, c: Check, expected: st
       return { invalid: bad, label: e instanceof HTMLSelectElement ? (e.multiple ? JSON.stringify([...e.selectedOptions].map(o => o.label)) : e.selectedOptions[0]?.label ?? '')
         : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? e.value : null };
     });
-    if (label !== null) { const r = done(label, count); return invalid && r.status === 'mismatch' ? { ...r, fieldInvalid: invalid } : r; }
+    const value = (label: string): Reading => {
+      const r = done(label, count);
+      return invalid && r.status === 'mismatch' ? { ...r, fieldInvalid: invalid } : r;
+    };
+    if (label !== null) return value(label);
     // 폼 요소가 아닌 콤보박스(role=combobox인 div·button)는 inputValue가 오류다. snapshot이 이름 뒤에 보여 주는 값(모델이 본 것)으로 읽는다.
     // shortcut: 콤보박스만 읽는다. listbox(선택 항목)·slider·spinbutton(aria-valuenow)은 읽는 규칙이 없어 값을 못 읽음으로 둔다. 실측에서 필요해지면 역할별로 추가.
     const [n] = await loc.ariaSnapshotJSON({ mode: 'ai' }) as AriaNode[];
-    if (typeof n === 'object' && n.role === 'combobox' && n.text !== undefined) return done(n.text, count);
+    if (typeof n === 'object' && n.role === 'combobox' && n.text !== undefined) return value(n.text);
     return { status: 'unresolved', count, reason: `값을 읽는 규칙이 없는 요소(${typeof n === 'object' ? n.role : '글자'})이거나 보이는 값이 없음` };
   }
   if (c.read === 'checked') return done(String(await loc.isChecked()), count);

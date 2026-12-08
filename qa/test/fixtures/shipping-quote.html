@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>배송 견적</title>
+<main>
+  <h1>배송 견적</h1>
+  <form>
+    <input type="text" name="zone" aria-label="배송 구역">
+    <button>계산</button>
+    <fieldset>
+      <legend>계산 결과</legend>
+      <label for="quote">예상 운임</label>
+      <input id="quote" readonly value="계산 대기">
+    </fieldset>
+  </form>
+</main>
+<script>
+  document.querySelector('form').onsubmit = e => {
+    e.preventDefault();
+    const zone = e.currentTarget.elements.zone;
+    const quote = document.querySelector('#quote');
+    const invalid = !/^\d+$/.test(zone.value);
+    zone.setAttribute('aria-invalid', String(invalid));
+    quote.setAttribute('aria-invalid', String(invalid));
+    quote.value = invalid ? 'NaN원' : '3,000원';
+  };
+</script>
+</html>

@@ -9,7 +9,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright';
 import type { Plan, Check, Observation, ObservationStep } from './plan.ts';
-import { REPRO_REASON_TEXT, systemVerdict, type Judgment, type Verdict, type SystemLevel } from './triage.ts';
+import { REPRO_REASON_TEXT, systemGroup, systemVerdict, type Judgment, type Verdict, type SystemLevel } from './triage.ts';
 import type { RunResult } from './run.ts';
 import type { SiteMap } from './sitemap.ts';
 import { MOBILE, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
@@ -26,6 +26,8 @@ export type ReportItem = {
   /** 요구사항 검사와 자율 검사를 나눠 센다 */
   basis: 'requirement' | 'autonomous';
   level: SystemLevel; reason: string;
+  /** 저장된 판정 파일의 레벨. 임시 판정에 레벨이 없으면 비어 있다. */
+  storedLevel?: SystemLevel;
   /** 검사면 무엇을 어떻게 비교했는지(사실 원본). 보고서 문장은 이 값을 바꾸지 않는다 */
   /** expectedFromText: 관측 참조 기대값을 어디서 읽었는지(사람이 읽는 말). expectedFrom은 내부 검사 ID */
   check?: { read: string; op: string; target?: string; expected?: string; expectedFrom?: string; expectedFromText?: string; actual?: string;
@@ -158,6 +160,8 @@ export type Report = {
   };
   /** 시스템 판정 집계(요구사항·자율·준비 확인·복제) */
   system: Judgment['system'];
+  /** 현재 규칙으로 다시 판정하면서 레벨이 바뀐 항목 */
+  verdictChanges?: { id: string; storedLevel: SystemLevel; level: SystemLevel }[];
   bugs: ReportItem[];
   hold: ReportItem[];
   questions: Judgment['pendingQuestions'];
@@ -344,8 +348,8 @@ export function buildReport(dir: string): Report {
   const runDir = join(dir, 'run');
   const results = observationOnly ? { scenarios: [] } : read<RunResult>(join(runDir, 'results.json'));
   const { path: verdictsFile, later: laterVerdicts } = observationOnly ? { path: '', later: [] } : latestVerdicts(runDir);
-  const judgment: Partial<Judgment> & Pick<Judgment, 'verdicts' | 'requirements' | 'system'> & { stage?: string } = observationOnly
-    ? { stage: 'not_run', verdicts: [], requirements: [], system: { requirement: {}, autonomous: {}, preparation: {}, variant: {} } }
+  const judgment: Partial<Judgment> & Pick<Judgment, 'verdicts' | 'requirements'> & { stage?: string } = observationOnly
+    ? { stage: 'not_run', verdicts: [], requirements: [] }
     : read<Judgment & { stage?: string }>(verdictsFile);
   const policy = observationOnly ? explore.policy ?? { origins: [originOf(summary.startUrl ?? explore.sitemap?.visited[0] ?? plan.observations[0].page)].filter(Boolean) }
     : read<Policy>(join(runDir, 'policy.json'));
@@ -355,6 +359,8 @@ export function buildReport(dir: string): Report {
   let saidCache: string[] | undefined;
   const said = () => saidCache ??= (explore.turns ?? []).map(t => JSON.stringify(t.response ?? ''));
   const resultOf = new Map(results.scenarios.map(s => [s.id, s]));
+  const requirementIds = new Set(plan.requirements.map(r => r.id));
+  const system: Judgment['system'] = { requirement: {}, autonomous: {}, preparation: {}, variant: {} };
   // 사람이 따라 할 수 있게 대상·행동·조건을 읽는 말로 적는다(내부 패턴·역할 코드를 그대로 쓰지 않는다).
   const describe = (t?: string) => !t ? undefined : plan.targets[t] ? targetText(plan.targets[t].target as Target) : t;
   const describeCheck = (c: Check) => checkText(c, describe(c.target));
@@ -375,12 +381,14 @@ export function buildReport(dir: string): Report {
     const ref = c?.expected_from ? s.checks.find(x => x.id === c.expected_from) : undefined;
     const stepEvidence = v.kind === 'act' ? r?.steps.find(x => x.id === v.id)?.evidence : undefined;
     const rep = v.reproduction;
+    // 저장된 분류·재현 기록에 현재 규칙을 적용하고, 같은 항목을 부록 D에 센다.
+    const verdict = v.system ? systemVerdict(plan, v, r) : { level: 'incomplete' as const, reason: '판정 없음' };
+    const group = system[systemGroup(v, requirementIds, s, c)];
+    group[verdict.level] = (group[verdict.level] ?? 0) + 1;
     return {
       id: v.id, scenario: v.scenario, ...(s.variantOf ? { variantOf: s.variantOf } : {}), ...(s.auto ? { auto: { kind: s.auto, viewport: s.viewport ?? 'desktop' } } : {}), page: s.start.url, title: s.title,
       basis: (c ? c.source.kind === 'requirement' : s.covers.some(x => x.startsWith('R'))) ? 'requirement' : 'autonomous',
-      // 판정 단계는 저장된 분류·재현 기록에 지금 규칙(systemVerdict, 모델 없음)을 다시 적용한다. 규칙을 고친 뒤 저장된 실행의 보고서를 다시 만들 때도 같은 기준이 된다.
-      // shortcut: 1쪽 판정 집계(judgment.system)는 저장된 값 그대로다, 규칙 변경으로 집계가 달라지면 집계도 다시 센다.
-      ...(v.system ? systemVerdict(plan, v) : { level: 'incomplete' as const, reason: '판정 없음' }),
+      ...verdict, ...(v.system ? { storedLevel: v.system.level } : {}),
       ...(c ? { check: { read: c.read, op: c.op, target: describe(c.target), ...(res?.expected !== undefined ? { expected: res.expected } : c.expected !== undefined ? { expected: c.expected } : {}),
         ...(c.expected_from ? { expectedFrom: c.expected_from } : {}),
         ...(ref ? { expectedFromText: `${ref.after === 'start' ? '시작할 때' : '앞 단계에서'} ${describe(ref.target) ?? '현재 주소'}의 ${READ_TEXT[ref.read] ?? ref.read}를 읽은 값${c!.offset ? `에 ${c!.offset > 0 ? '+' : ''}${c!.offset}` : ''}` } : {}),
@@ -408,6 +416,7 @@ export function buildReport(dir: string): Report {
   const isRecord = (v: Verdict) => v.kind === 'check' && scenarioOf.get(v.scenario)?.checks.find(x => x.id === v.id)?.op === 'record';
   const verdicts = judgment.verdicts.filter(v => !isRecord(v));
   const items = verdicts.map(item);
+  const verdictChanges = items.flatMap(({ id, storedLevel, level }) => storedLevel && storedLevel !== level ? [{ id, storedLevel, level }] : []);
   const of = (...levels: SystemLevel[]) => items.filter(x => levels.includes(x.level));
   const observations: Report['observations'] = (plan.observations ?? []).map(o => {
     const ids = [...new Set(o.note.match(/\bS\d+\b/g) ?? [])].filter(id => o.kind === 'bug' || scenarioOf.has(id));
@@ -436,7 +445,10 @@ export function buildReport(dir: string): Report {
     byReason[kind] = (byReason[kind] ?? 0) + 1;
   }
   const passedClasses: Record<string, number> = {};
-  for (const v of verdicts) if (v.kind === 'check' && v.class.startsWith('passed')) passedClasses[v.class] = (passedClasses[v.class] ?? 0) + 1;
+  for (const x of items) if (x.check && x.level === 'not_bug' && x.classification.class.startsWith('passed')) {
+    const k = x.classification.class;
+    passedClasses[k] = (passedClasses[k] ?? 0) + 1;
+  }
 
   const conversations = explore.conversations ?? [];
   const templates = (explore.sitemap?.templates ?? []).map(t => ({
@@ -552,7 +564,7 @@ export function buildReport(dir: string): Report {
     coverage: { templates, unvisitedLinks: explore.sitemap?.unvisited ?? [], failedUrls: explore.sitemap?.failed ?? [],
       ...(observationOnly ? { exploredUrls: explore.exploredUrls ?? explore.sitemap?.visited ?? [] } : {}),
       requirements: judgment.requirements, features: judgment.features ?? [] },
-    system: judgment.system,
+    system, verdictChanges,
     bugs, hold: of('hold'), visual: of('ui_defect', 'improvement'), questions: judgment.pendingQuestions ?? [], observations,
     ...(scenarioVerdicts.size ? { scenarioVerdicts: Object.fromEntries([...scenarioVerdicts].map(([id, labels]) => [id, [...labels]])) } : {}),
     errorSignals: signals, normalRejections: signals.filter(g => g.normal).length,
@@ -797,7 +809,6 @@ const AUDIT_MEANING: Record<AuditFinding['kind'], string> = {
 };
 const HOLD_TEXT: [string, string][] = [
   ['같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음', '같은 종류의 다른 페이지에 같은 이름의 요소가 없다. 페이지마다 이름이 다른 것인지(예: 상품 이름) 요소가 빠진 것인지 사람이 확인해야 한다.'],
-  ['재실행에서 재현 안 됨', '처음에는 어긋났지만 다시 실행하니 같은 결과가 나오지 않았다. 간헐적인 문제일 수 있다.'],
   ['시각 위반이 재현 화면에서 보이지 않음', '처음 화면에서는 위반이 보였지만 다시 실행한 화면에서는 보이지 않았다.'],
   ['행동 실패가 재현됨', '같은 행동이 다시 실패했지만, 앱이 바뀐 것인지 결함인지 판단할 근거가 없다.'],
 ];
@@ -1103,6 +1114,12 @@ export function renderHtml(rep: Report, dir: string): string {
   const judgedTotal = rep.bugs.length + rep.visual.length + rep.hold.length + rep.incomplete.total + rep.passed.checks;
   const incompleteRate = judgedTotal ? Math.round(rep.incomplete.total / judgedTotal * 100) : 0;
   const count = (o: Record<string, number | undefined>) => Object.entries(o).filter(([, n]) => n).map(([k, n]) => `${esc(LEVEL_TEXT[k as SystemLevel] ?? k)} ${n}`).join(', ') || '없음';
+  const transitions = new Map<string, number>();
+  for (const x of rep.verdictChanges ?? []) {
+    const label = `${LEVEL_TEXT[x.storedLevel]}→${LEVEL_TEXT[x.level]}`;
+    transitions.set(label, (transitions.get(label) ?? 0) + 1);
+  }
+  const changeText = [...transitions].map(([label, n]) => `${esc(label)} ${n}`).join(', ');
   const loginShort = r.scope.login.startsWith('로그인 안 함') ? '비로그인' : r.scope.login.startsWith('로그인 실패') ? '로그인 실패(비로그인)' : '테스트 계정 로그인';
   const viewportText = (r.viewports ?? ['desktop']).map(v => v === 'mobile' ? `모바일(폭 ${MOBILE.width}px)` : '데스크톱').join('과 ');
   const pageSum = bc.byPage.reduce((n, p) => n + p.total, 0);
@@ -1235,6 +1252,7 @@ export function renderHtml(rep: Report, dir: string): string {
       ['검사 항목', `${judgedTotal}개 <span class="small">버그 판정 ${rep.bugs.length}, 화면 판정 ${rep.visual.length}, 판단 보류 ${rep.hold.length}, 미완료 ${rep.incomplete.total}, 통과 ${rep.passed.checks}</span>`],
       ['통과 내역', `${rep.passed.checks}개 <span class="small">${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}`).join(', ')}${rep.passed.records ? `. 뒤 검사의 기준값만 읽는 기록 ${rep.passed.records}개는 판정하지 않아 검사 항목에 넣지 않았다` : ''}</span>`],
       ['판정 집계', `요구사항 ${count(rep.system.requirement)}<br>자율 ${count(rep.system.autonomous)}<br>다른 페이지 실행 ${count(rep.system.variant)}<br>준비 확인 ${count(rep.system.preparation)}`],
+      ['현재 규칙으로 다시 판정', `${rep.verdictChanges?.length ?? 0}건 바뀜${changeText ? ` (${changeText})` : ''}`],
       ['증거 수집 실패', `${rep.evidenceGaps.total}건`],
       ['새로 열린 탭', rep.newTabs.map(t => `${esc(t.scenario)} ${esc(t.after)} → ${esc(t.url)}`).join('<br>')],
       ['열지 못한 URL', rep.coverage.failedUrls.map(esc).join(', ')]])}

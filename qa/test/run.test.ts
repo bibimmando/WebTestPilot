@@ -398,12 +398,12 @@ test('네이티브 select가 아닌 ARIA 콤보박스의 값은 snapshot에 보�
     };
     const r = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: runDir(`sortbox${hash ? '-bug' : ''}`), timeoutMs: 2000 });
     assert.deepEqual(r.problems, [], readFileSync(`${r.runDir}/playwright.log`, 'utf8'));
-    return r.scenarios[0].checks.map(c => [c.status, c.actual]);
+    return r.scenarios[0].checks.map(c => [c.status, c.actual, c.fieldInvalid]);
   };
   // slider는 값을 읽는 규칙이 없어 못 읽음(unresolved)이다. 빈 값으로 불일치를 만들지 않는다.
-  assert.deepEqual(await run(''), [['passed', '최신순'], ['passed', '가격 낮은순'], ['unresolved', undefined]]);
+  assert.deepEqual(await run(''), [['passed', '최신순', undefined], ['passed', '가격 낮은순', undefined], ['unresolved', undefined, undefined]]);
   // 결함 버전: 오류(읽지 못함)가 아니라 값을 읽어 불일치로 남는다.
-  assert.deepEqual(await run('#bug'), [['passed', '최신순'], ['mismatch', '최신순'], ['unresolved', undefined]]);
+  assert.deepEqual(await run('#bug'), [['passed', '최신순', undefined], ['mismatch', '최신순', 'aria-invalid'], ['unresolved', undefined, undefined]]);
 });
 
 test('오류 신호: 콘솔 오류·스크립트 예외·400 이상 응답을 난 단계에 붙이고, 정상 거절은 표시하고, 정책 차단·favicon은 빼고, 시나리오끼리 묶는다', async () => {

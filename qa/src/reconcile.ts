@@ -1,7 +1,7 @@
 // ledger ↔ plan 대조. ledger가 판정의 기준이지만 ledger를 그대로 믿지 않는다.
 // 비교 결과는 고정된 plan의 기대값과 기록된 실제 값으로 다시 계산하고, 순서·중복·정책 위반이 있는 시나리오는 무효로 집계한다.
 // 코드에 있어도 실행되지 않은 검사는 not_run이다. 상태는 차원별로 나누고 분모에서 빼지 않는다.
-import { compareValues, unreadable, expectedOf as expectedFor, type Plan, type Check } from './plan.ts';
+import { compareValues, unreadable, expectedOf as expectedFor, type Plan, type Check, type Scenario } from './plan.ts';
 import { sequence } from './generate.ts';
 import type { AuditFinding, Signal } from './browser.ts';
 
@@ -62,6 +62,14 @@ export type ScenarioResult = {
 /** checks의 invalid는 무효 시나리오에 속해 결과를 믿을 수 없는 검사 수다. */
 export type RequirementResult = { id: string; plan: 'planned' | 'unplanned' | 'missing'; checks: Record<CheckStatus | 'invalid', number> };
 export type Reconciled = { scenarios: ScenarioResult[]; requirements: RequirementResult[]; problems: string[] };
+
+/** 계획의 대상과 체크포인트를 실제로 성공한 입력 행동에 대조한다. */
+export function inputBeforeCheck(s: Scenario, c: Check, r: ScenarioResult): boolean {
+  if (!c.target || r.id !== s.id || !r.valid) return false;
+  const next = s.steps.findIndex(st => st.id === c.after) + 1;
+  return s.steps.slice(0, next).some(st => st.target === c.target && (st.op === 'fill' || st.op === 'select')
+    && r.steps.some(x => x.id === st.id && x.status === 'ok'));
+}
 
 const STEP = new Set(['ok', 'not_executed', 'uncertain_execution']);
 const CHECK = new Set(['passed', 'mismatch', 'unresolved', 'error', 'visual_pending']);

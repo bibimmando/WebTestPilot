@@ -25,7 +25,8 @@
   box.onclick = () => { opts.hidden = !opts.hidden; box.setAttribute('aria-expanded', String(!opts.hidden)); };
   opts.querySelectorAll('[role=option]').forEach(o => o.onclick = () => {
     opts.querySelectorAll('[role=option]').forEach(x => x.setAttribute('aria-selected', String(x === o)));
-    if (location.hash !== '#bug') box.textContent = o.textContent;
+    if (location.hash === '#bug') box.setAttribute('aria-invalid', 'true');
+    else box.textContent = o.textContent;
     opts.hidden = true; box.setAttribute('aria-expanded', 'false');
     show(o.textContent === '가격 낮은순');
   });

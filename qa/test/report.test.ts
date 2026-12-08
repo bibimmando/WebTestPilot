@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { buildReport, groundNote, mergeNotes, noticesIn, renderHtml, writeReport } from '../src/report.ts';
 import type { Plan } from '../src/plan.ts';
+import type { RunResult } from '../src/run.ts';
+import type { Judgment } from '../src/triage.ts';
 
 const browser = await chromium.launch();
 const url = 'http://app.test/list';
@@ -61,6 +63,60 @@ function savedRun(): string {
   writeFileSync(join(dir, 'run', 'evidence', 'S1.C1.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   return dir;
 }
+
+test('부록 D는 현재 항목의 판정으로 집계하고 원판정과 변경 건수를 남긴다', () => {
+  const dir = savedRun();
+  const planFile = join(dir, 'plan.json'), verdictFile = join(dir, 'run', 'verdicts.json'), resultFile = join(dir, 'run', 'results.json');
+  const p: Plan = JSON.parse(readFileSync(planFile, 'utf8'));
+  const j: Judgment = JSON.parse(readFileSync(verdictFile, 'utf8'));
+  const r: RunResult = JSON.parse(readFileSync(resultFile, 'utf8'));
+  const [required, autonomous] = p.scenarios;
+  p.requirements.push({ id: 'R1', text: '담은 항목 한 개가 표시된다' });
+  required.covers.push('R1');
+  required.checks[0].source = { kind: 'requirement', id: 'R1', quote: p.requirements[0].text };
+  const orig = j.verdicts[0];
+  Object.assign(orig, { requirements: undefined, source: 'requirement', reproduction: 'reproduction_inconclusive',
+    reproductionReason: 'execution_incomplete', reproductionDetail: '재실행 중 대상 미해결', system: { level: 'incomplete', reason: '미완료' } });
+
+  const check = autonomous.checks[0];
+  autonomous.checks.push(
+    { ...check, id: 'S2.C2', after: 'start', precondition: true },
+    { ...check, id: 'S2.C3', op: 'record' },
+    { ...check, id: 'S2.C4' },
+  );
+  const passed = { ...j.verdicts[1], observed: 'passed', class: 'passed_inferred' as const };
+  j.verdicts.push(
+    { ...passed, id: 'S2.C2', system: { level: 'not_bug', reason: '검사 통과' } },
+    { ...passed, id: 'S2.C3' },
+    { ...passed, id: 'S2.C4', system: undefined },
+  );
+  p.targets.T3 = { target: { role: 'textbox', name: '^수량$' }, group: false, url };
+  p.scenarios.push({ ...autonomous, id: 'S3', variantOf: 'S2',
+    steps: [{ id: 'S3.A1', target: 'T3', op: 'fill', value: '12' }],
+    checks: [{ ...check, id: 'S3.C1', after: 'S3.A1', target: 'T3', read: 'value' }],
+  });
+  r.scenarios.push({ ...r.scenarios[0], id: 'S3', steps: [{ id: 'S3.A1', status: 'ok' }],
+    checks: [{ id: 'S3.C1', status: 'mismatch', expected: '1', actual: '12', source: 'inferred', fieldInvalid: 'aria-invalid' }],
+  });
+  j.verdicts.push({ ...orig, id: 'S3.C1', scenario: 'S3', source: 'inferred', requirements: [], fieldInvalid: 'aria-invalid',
+    reproduction: 'reproduced', reproductionReason: undefined, reproductionDetail: undefined, system: { level: 'bug_medium', reason: '버그' },
+  });
+  writeFileSync(planFile, JSON.stringify(p));
+  writeFileSync(verdictFile, JSON.stringify(j));
+  writeFileSync(resultFile, JSON.stringify(r));
+
+  const rep = buildReport(dir);
+  assert.deepEqual(rep.system, { requirement: { hold: 1 }, autonomous: { incomplete: 2, not_bug: 1 }, preparation: { not_bug: 1 }, variant: { hold: 1 } });
+  assert.deepEqual(rep.hold.map(x => [x.id, x.storedLevel, x.level]), [['S1.C1', 'incomplete', 'hold'], ['S3.C1', 'bug_medium', 'hold']]);
+  assert.deepEqual(rep.verdictChanges, [{ id: 'S1.C1', storedLevel: 'incomplete', level: 'hold' }, { id: 'S3.C1', storedLevel: 'bug_medium', level: 'hold' }]);
+  assert.match(rep.hold[0].reason, /실행 미완료.*재실행 중 대상 미해결/);
+  assert.deepEqual(rep.passed, { checks: 1, byClass: { passed_inferred: 1 }, records: 1 });
+  const total = Object.values(rep.system).flatMap(g => Object.values(g)).reduce((a, b) => a + b, 0);
+  assert.equal(total, rep.bugs.length + rep.hold.length + rep.visual.length + rep.incomplete.total + rep.passed.checks);
+  const html = renderHtml(rep, dir).split('<h2>D 실행 정보</h2>')[1];
+  assert.ok(html.includes(`<th>검사 항목</th><td>${total}개 <span class="small">버그 판정`));
+  assert.match(html, /현재 규칙으로 다시 판정.*2건 바뀜 \(미완료→판단 보류 1, 버그 — 확신 중간→판단 보류 1\)/);
+});
 
 test('보고서 영역: 사이트 구조의 묶음별로 발견을 세고, 여러 페이지에 같은 대상으로 나온 점검은 공통 영역으로 한 번만 보인다', () => {
   const dir = savedRun();
