@@ -236,13 +236,13 @@ export function turnNotes(o: { status?: (ctx: { turnsLeft: number; maxTurns: num
     const x = o.extend();
     if (x && x.turns > 0) {
       state.maxTurns += x.turns;
-      more.push(`행동 ${x.turns}번을 더 씁니다(${x.why}). 남은 할 일을 확인해 add_scenarios로 추가한 뒤 submit_plan으로 마치세요.`);
+      more.push(`행동 ${x.turns}번을 더 씁니다(${x.why}). 남은 기능을 써 보고, 기대와 어긋나면 report_issue로 보고하세요. 검사로 쓸 수 있는 것만 add_scenarios로 추가하고 submit_plan으로 마치세요.`);
     }
   }
   const left = state.maxTurns - i - 1;
   const line = o.status?.({ turnsLeft: left, maxTurns: state.maxTurns });
   return [...(line ? [line] : []), ...more,
-    ...(closing(state.maxTurns) ? [`남은 턴: ${left}번. 제출이 거부되면 고칠 턴도 필요하니 지금 작업을 마무리해 제출하세요.`] : [])];
+    ...(closing(state.maxTurns) ? [`남은 턴: ${left}번. 지금 확인 중인 내용을 마무리하고, 제출할 내용이 있으면 오류를 고칠 턴을 남겨 두세요.`] : [])];
 }
 
 /** 잠깐 끊긴 네트워크·과부하처럼 다시 보내면 될 수 있는 실패. 요청 내용 문제(400 등)는 다시 보내지 않는다. */

@@ -193,7 +193,7 @@ export function turnTier(map: SiteMap, template: Template, base: number): { tier
 }
 /** 템플릿별 대화가 함께 쓰는 번호·기록. 도구는 대화마다 새로 만들어 이전 대화의 대상·인용·행동 상태가 새지 않게 한다. */
 /** 대화가 계획 제출 없이 끝났을 때 쓸 계획: make = 한 번 더 묻기 때 통과한 계획, partial = 거부된 제출에서 받아 둔 시나리오 */
-/** status: 매 턴 도구 결과 뒤에 붙일 진행 현황(받아 둔 시나리오·시나리오 없는 기능·다음 할 일) */
+/** status: 매 턴 도구 결과 뒤에 붙일 진행 현황(받아 둔 시나리오·보고한 이상·시나리오 없는 기능·다음 할 일) */
 /** pending: 아직 남은 일(시나리오 없는 기능·적어 둔 다음 할 일) 요약. 없으면 undefined. 턴 연장 여부를 정한다 */
 export type Held = { make?: () => Plan; ids?: string[]; partial?: () => Plan | undefined; status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined;
   pending?: () => string | undefined;
@@ -600,14 +600,15 @@ export function assertStartAllowed(o: Task): void {
 export function taskMessage(o: Task, scope?: Scope): string {
   return [
     `시작 URL: ${scope?.url ?? o.startUrl}`,
+    '정상 입력으로 출력을 읽고, 한 조건만 바꿔 같은 출력을 다시 읽으세요. 기대와 어긋나면 그 자리에서 report_issue(expected·basis 포함)로 보고한 뒤, 검사로 쓸 수 있는 것만 골라 pin하고 add_scenarios로 추가하세요.',
     ...(scope ? [
       '사이트 지도 (페이지 종류별, 같은 종류는 대표 URL 하나로 다룸):',
       ...scope.map.templates.map(t => `- ${t.key} (발견 ${t.pages.length}개)${t.key === scope.template.key ? '  ← 이번 대화' : ''}`),
       '(페이지 종류는 URL 모양으로 묶은 잠정 분류입니다. 같은 종류로 묶였는데 기능이 다르면 observations에 적으세요.)',
       ...(scope.template.anon ? ['이 페이지 종류는 로그인하지 않았을 때만 열리는 페이지라 로그인하지 않은 상태로 엽니다. 시나리오도 로그인 없이 실행됩니다. 계정 비밀번호는 주어지지 않으므로 로그인에 성공하는 흐름은 계획하지 말고, 잘못된 입력·안내·이동처럼 로그인 없이 확인할 수 있는 것을 검사하세요.'] : []),
-      `이번 대화의 범위: 페이지 종류 ${scope.template.key}. 이 종류에서 시작하는 기능을 계획하세요. 행동의 결과가 다른 페이지에 나타나면(목록·모음·내 정보 화면 등) 같은 시나리오 안에서 그 페이지로 이동해 이어서 확인하세요. 다른 종류에서 시작하는 기능은 다른 대화에서 다룹니다. 이 종류와 관련 없는 요구사항은 계획하지도 unplanned에 적지도 마세요.`,
+      `이번 대화의 범위: 페이지 종류 ${scope.template.key}. 이 종류에서 시작하는 기능을 써 보세요. 행동의 결과가 다른 페이지에 나타나면(목록·모음·내 정보 화면 등) 그 페이지에서 이어서 확인하고, 시나리오로 남길 때는 그 이동까지 포함하세요. 다른 종류에서 시작하는 기능은 다른 대화에서 다룹니다. 이 종류와 관련 없는 요구사항은 계획하지도 unplanned에 적지도 마세요.`,
       ...(scope.group ? [`이 종류는 본문 링크로 이어진 묶음(${scope.group.templates.length}개 종류)에 속합니다. 묶음의 구조:`, ...scope.group.lines,
-        '묶음 안 다른 종류는 각자 대화에서 다룹니다. 이 종류에서 묶음 안 다른 종류로 이어지는 흐름(목록 → 상세, 담기 → 장바구니, 폼 제출 → 결과)을 우선 계획하세요.',
+        '묶음 안 다른 종류는 각자 대화에서 다룹니다. 이 종류에서 묶음 안 다른 종류로 이어지는 흐름(목록 → 상세, 담기 → 장바구니, 폼 제출 → 결과)을 먼저 써 보세요.',
         ...(scope.group.previous?.length ? ['이 묶음의 앞 대화가 이미 계획한 시나리오(겹치게 계획하지 마세요):', ...scope.group.previous.map(t => `- ${t}`)] : [])] : []),
       // 공통 메뉴·푸터 링크 검사에 행동을 쓰느라 페이지 고유 기능을 못 봤다(Maison·집터 11/17 미계획 이유 대부분). 하네스가 수집 때 이미 본다.
       '머리말·메뉴·꼬리말·펼침 메뉴의 공통 링크는 하네스가 사이트를 모을 때 열어 응답 상태(깨진 링크)와 링크 이름-도착 페이지 제목을 따로 점검했습니다. 공통 링크를 하나씩 눌러 보는 이동 검사에 행동을 쓰지 말고, 이 페이지 고유의 기능과 행동 뒤 결과(값·상태가 바뀌는 동작)에 행동을 쓰세요. 본문의 카드·목록 링크(누르면 그 항목 상세가 열리는지)는 계속 검사합니다.',
@@ -618,10 +619,10 @@ export function taskMessage(o: Task, scope?: Scope): string {
       // 안내는 모델이 골라 읽는데, 폼 페이지 대화가 읽지 않고 잘못된 값만 넣고 끝낸 일이 있다(Maison v4 비밀번호 찾기). 본문 폼이 있으면 처음부터 준다.
       ...(scope.template.pages.some(p => scope.map.structure?.[p]?.forms.some(f => !f.layout)) ? ['이 페이지 종류에는 본문 입력 폼이 있습니다. 입력 폼 점검 안내(read_guide form과 같은 내용이니 다시 읽지 않아도 됩니다):', GUIDES.form] : []),
       `ID는 이어서 씁니다: 시나리오 S${scope.nextScenario}부터, 기능 F${scope.nextFeature}부터.`,
-      ...(scope.retry === undefined ? [] : [`이 페이지 종류의 앞선 대화는 턴 ${scope.retry}개를 쓰고 계획 없이 끝났습니다. 핵심 기능부터 확인하는 대로 add_scenarios로 추가하세요.`]),
+      ...(scope.retry === undefined ? [] : [`이 페이지 종류의 앞선 대화는 턴 ${scope.retry}개를 쓰고 계획 없이 끝났습니다. 핵심 기능부터 대조하고, 확인을 마친 기능 중 검사로 쓸 수 있는 것을 add_scenarios로 추가하세요.`]),
       ...(scope.confirm ? ['이 대화는 관찰 확인 대화입니다. 앞선 탐색 대화가 이 페이지 종류에서 다음 이상을 관찰했지만 검사로 만들지 못했습니다:',
         ...scope.confirm.notes.map(n => `- ${n}`),
-        '관찰마다 그 화면을 다시 열어 확인하고, 주장한 어긋남을 검사할 수 있으면 시나리오로 만들어 add_scenarios로 추가하세요. 카드 안에 숫자가 여럿이면 카드를 group으로 pin하고 unit(안 되면 pick)으로 값을 꺼내고, 숫자 범위는 all_in_range, 화면 두 곳의 같은 값은 values-agree로 비교할 수 있습니다. 대상을 고정하지 못했다면 다른 요소(라벨 영역 안, 카드 항목 group)로 다시 시도하세요.',
+        '관찰마다 그 화면을 다시 열어 확인하세요. 기대와 분명히 어긋나면 report_issue로 현재 화면 근거를 남길 수 있습니다. 주장한 어긋남을 검사할 수 있으면 시나리오로 만들어 add_scenarios로 추가하세요. 카드 안에 숫자가 여럿이면 카드를 group으로 pin하고 unit(안 되면 pick)으로 값을 꺼내고, 숫자 범위는 all_in_range, 화면 두 곳의 같은 값은 values-agree로 비교할 수 있습니다. 대상을 고정하지 못했다면 다른 요소(라벨 영역 안, 카드 항목 group)로 다시 시도하세요.',
         '새 기능을 넓게 탐색하지 말고 이 관찰들만 확인합니다. 확인해 보니 정상이거나 검사로 쓸 수 없으면 시나리오 없이 submit_plan으로 마치고, 그 이유를 observations에 적으세요.',
         ...(scope.confirm.planned.length ? ['이 종류에서 이미 계획한 시나리오(같은 것을 다시 만들지 마세요):', ...scope.confirm.planned.slice(0, 40).map(t => `- ${t}`)] : [])] : []),
     ] : []),
@@ -631,7 +632,7 @@ export function taskMessage(o: Task, scope?: Scope): string {
       ? '서버 데이터: 이 탐색은 등록된 초기화 직후의 서버 상태에서 시작했고, 실행 직전에도 다시 초기화합니다. 탐색 중 저장·등록·담기·설정으로 서버에 만든 데이터는 실행 때 없습니다. 그런 데이터가 필요한 시나리오는 그 데이터를 만드는 행동을 steps에 넣고, 탐색 중 만든 데이터가 있다고 가정하는 시작 조건(precondition)이나 시작 URL을 쓰지 마세요.'
       : '서버 데이터: 탐색 중 저장·등록·담기로 서버에 만든 데이터는 실행 때 남아 있을 수도, 다른 시나리오가 바꿨을 수도 있습니다. 그런 데이터가 필요한 시나리오는 그 데이터를 만드는 행동을 steps에 넣고, 이미 있다고 가정하지 마세요.'] : []),
     ...(o.requirements.length
-      ? ['요구사항 (먼저 계획하고, 남은 여유로 다른 기능도 탐색):', ...o.requirements.map(r => `- ${r.id}: ${r.text}`)]
+      ? ['요구사항 (해당 기능부터 써 보고, 요구사항마다 시나리오 또는 unplanned 사유를 남기세요):', ...o.requirements.map(r => `- ${r.id}: ${r.text}`)]
       : ['요구사항: 없음. 사이트를 탐색해 기능을 찾고 검사하세요.']),
   ].join('\n');
 }
@@ -683,6 +684,8 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   // 기능별 "다음에 확인할 것"(add_scenarios의 next). 진행 현황과 마지막 제출 안내에 보여 준다.
   const nexts = new Map<string, string[]>();
   let nudged = false;
+  // part의 보고는 여러 대화가 공유하므로 진행 현황에는 이번 대화에서 받아들인 보고만 센다.
+  let reportedIssues = 0;
   const cap = (xs: string[], n = 6) => xs.length > n ? `${xs.slice(0, n).join(', ')} 외 ${xs.length - n}개` : xs.join(', ');
   // 매 턴 붙이는 진행 현황. 남은 횟수를 마지막에만 알면 계획을 끝에 몰아 쓴다(집터 11/16: 21개 대화 모두 20~24번째 행동에서 첫 제출).
   const openFeatures = () => {
@@ -699,10 +702,10 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
     const used = maxTurns - turnsLeft, sc = accepted?.scenarios ?? [];
     const open = openFeatures();
     const todo = [...nexts].map(([f, t]) => `${f} ${t.join('; ')}`);
-    const line = [`[진행] 행동 ${used}/${maxTurns}`, `받아 둔 시나리오 ${sc.length}개`, ...(open.length ? [`시나리오 없는 기능 ${cap(open)}`] : []), ...(todo.length ? [`다음 할 일 ${cap(todo, 4)}`] : [])].join(' · ');
-    if (sc.length || nudged || used * 3 < maxTurns) return line;
+    const line = [`[진행] 행동 ${used}/${maxTurns}`, `받아 둔 시나리오 ${sc.length}개`, `보고한 이상 ${reportedIssues}건`, ...(open.length ? [`시나리오 없는 기능 ${cap(open)}`] : []), ...(todo.length ? [`다음 할 일 ${cap(todo, 4)}`] : [])].join(' · ');
+    if (sc.length || reportedIssues || nudged || used * 3 < maxTurns) return line;
     nudged = true;
-    return `${line}\n아직 받아 둔 시나리오가 없습니다. 확인을 마친 기능부터 pin하고 add_scenarios로 추가하세요.`;
+    return `${line}\n아직 받아 둔 시나리오가 없습니다. 확인을 마친 기능 중 검사로 쓸 수 있는 것을 add_scenarios로 추가하세요.`;
   };
   const nextTarget =() => part ? `T${part.next.T++}` : `T${pinned.size + 1}`;
   const recentPins: string[] = [];
@@ -727,14 +730,14 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
     },
   }, {
     // 관찰 메모는 나중에 글자만 제출돼 근거가 사라지고 부록에 묻혔다(Agora 12/5: 버그 후보 13건 중 9건이 검사가 되지 못함). 본 순간 근거를 남긴다.
-    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력을 받아들임, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 호출 시점의 현재 화면에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL·접근성 트리 발췌·스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
+    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력으로 제출이 성공함, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 호출 시점의 현재 화면에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL·접근성 트리 발췌·스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
       input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote', 'expected', 'basis'], properties: {
         note: { type: 'string', description: '무엇을 했고 실제로 무엇이 보였는지 한두 문장' },
         quote: { type: 'string', description: '어긋남을 보여 주는 현재 화면 글자(값·문구·카운터 등)' },
         expected: { type: 'string', description: '기대 동작 한 줄' },
         basis: { type: 'object', additionalProperties: false, required: ['kind', 'detail'], properties: {
           kind: { enum: ['requirement', 'screen', 'compare', 'inference'] satisfies ObservationBasis['kind'][] },
-          detail: { type: 'string', description: '요구사항 ID(requirement), 화면 안내 인용(screen), 비교한 두 입력과 출력(compare), 추론 이유(inference)' },
+          detail: { type: 'string', description: '요구사항 ID(requirement), 화면 안내 인용(screen), 비교한 두 입력과 각각의 출력(compare), 왜 그 기대가 상식적인지(inference)' },
         } } } } },
     run: async ({ note, quote, expected, basis }: { note: string; quote: string; expected: string; basis: ObservationBasis }) => {
       const norm = (t: string) => t.replace(/\s+/g, ' ').trim();
@@ -770,10 +773,11 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         url, quote: currentQuote, excerpt, expected: redact(norm(expected)), basis: { kind: basis.kind, detail: redact(basis.detail.trim()) }, steps: history,
         ...(shot ? { shot } : { shotError }),
       } });
-      return { text: `보고했습니다(${list.length}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.` };
+      reportedIssues++;
+      return { text: `보고했습니다(${reportedIssues}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.` };
     },
   }, {
-    def: { name: 'add_scenarios', description: '기능 하나를 확인하면 그 자리에서 시나리오를 추가한다. 바로 검사해 통과한 시나리오는 받아 두고 오류는 돌려준다. 대화는 끝나지 않는다. 새로 찾은 기능은 features에, 이 기능에서 다음에 확인할 것은 next에 적는다.', input_schema: ADD_SCHEMA },
+    def: { name: 'add_scenarios', description: '기능을 써 보고 분명한 어긋남을 먼저 보고한 뒤, 검사로 쓸 수 있는 시나리오를 골라 그 자리에서 추가한다. 바로 검사해 통과한 시나리오는 받아 두고 오류는 돌려준다. 대화는 끝나지 않는다. 새로 찾은 기능은 features에, 이어서 확인할 것이 있으면 next에 적는다.', input_schema: ADD_SCHEMA },
     run: (input: AddInput, ctx?: { turnsLeft: number; maxTurns: number }) => submit(input, 'add', ctx),
   }, {
     def: { name: 'submit_plan', description: '탐색을 마칠 때 마지막으로 제출한다. add_scenarios로 받아 둔 시나리오는 다시 보내지 않는다. 남은 시나리오, unplanned 전체(시나리오가 없는 기능마다 이유), 새 관찰을 보낸다. 통과하면 대화가 끝난다. 오류가 있으면 오류 목록이 돌아온다(features·observations는 보낸 것이 앞의 것에 더해진다).', input_schema: DRAFT_SCHEMA },
@@ -862,8 +866,8 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         const touched = new Set(submitted.scenarios.flatMap(s => s.covers));
         const thin = shallow(depthOf(draft, pinned), touched);
         return { text: [...fixed, `받아 두었습니다: ${submitted.scenarios.map(s => s.id).join(', ')} (받아 둔 시나리오 모두 ${draft.scenarios.length}개). 대화는 계속됩니다.`,
-          ...(thin.length ? [`깊이 검사(경계·오류, 앞서 읽은 값과 비교, 다른 화면 반영)가 아직 없는 기능: ${thin.join(', ')}. 해당되는 것이 있으면 이어서 확인해 추가하세요.`] : []),
-          '다음 기능을 탐색하고, 확인을 마칠 때마다 add_scenarios로 추가하세요. 끝낼 때 submit_plan으로 unplanned와 관찰을 냅니다.'].join('\n') };
+          ...(thin.length ? [`깊이 검사(경계·오류, 앞서 읽은 값과 비교, 다른 화면 반영)가 아직 없는 기능: ${thin.join(', ')}. 아직 해 보지 않은 대조가 있으면 실제로 확인하세요.`] : []),
+          '다음 기능도 먼저 써 보고, 기대와 어긋나면 report_issue로 보고하세요. 검사로 쓸 수 있는 것만 골라 add_scenarios로 추가하고, 끝낼 때 submit_plan으로 unplanned와 관찰을 냅니다.'].join('\n') };
       }
       // 턴의 절반도 쓰지 않고 통과하면 한 번만 더 볼 것이 있는지 묻는다. 계획은 받아 두므로 그대로 다시 내면 확정된다.
       // 일찍 끝내 계획이 작아지는 경우(Sonnet 10/30: 대화 8개 중 4개가 2~3턴에 제출, 시나리오 41→11)를 범위 축소 없이 줄이려는 안내다. 거부가 아니다.
@@ -889,11 +893,11 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         held.ids = [...draft.scenarios.map(s => s.id), ...(draft.features ?? []).map(f => f.id)];
         return { text: [`계획이 검사를 통과해 받아 두었습니다(시나리오 ${draft.scenarios.map(s => s.id).join(', ')}). 아직 남은 턴이 ${ctx.turnsLeft}번 있습니다.`,
           ...(early ? ['이 페이지 종류에서 아직 써 보지 않은 기능이 있는지 확인하세요: 입력 폼(잘못된 입력 포함), 목록의 필터·정렬·페이지 넘김·개수, 메뉴·모달·탭, 다른 화면에 결과가 반영되는 흐름, 모바일 화면, 겹침·잘림 같은 화면 상태.'] : []),
-          ...(formatGap ? ['입력칸에 값을 넣는 시나리오가 있지만 형식이 틀린 값을 넣는 검사(invalid-input-feedback)가 없습니다. 이메일·주소·숫자·날짜·전화처럼 형식이 있는 칸이면 틀린 형식 값(예: @ 없는 주소, 글자 섞인 숫자)을 넣고 받아들여지지 않는지와 안내가 나오는지 검사하세요. 형식이 없는 칸(검색어·본문)뿐이면 그대로 확정하면 됩니다.'] : []),
-          ...(deep && pending.length ? [`적어 둔 다음 할 일이 남아 있습니다: ${pending.join(' / ')}. 시나리오로 추가하거나, 할 수 없으면 unplanned·관찰에 이유를 적으세요.`] : []),
-          ...(deep && thin.length ? [`깊이 검사가 없는 기능: ${thin.join(', ')}. 잘못된 입력, 앞서 읽은 값과의 비교, 결과가 다른 화면에 반영되는지 중 해당되는 것이 있으면 확인해 추가하세요. 해당되지 않으면 그대로 두면 됩니다.`] : []),
+          ...(formatGap ? ['형식이 틀린 값을 넣는 검사(invalid-input-feedback)가 없습니다. 이메일·숫자·날짜처럼 형식이 있는 칸을 아직 대조하지 않았다면 정상 입력의 출력과 형식만 바꾼 뒤의 출력을 읽고, 제출이 막히는지와 안내가 나오는지 확인하세요. 이미 대조했거나 형식이 없는 칸이면 그대로 확정하면 됩니다.'] : []),
+          ...(deep && pending.length ? [`적어 둔 다음 할 일이 남아 있습니다: ${pending.join(' / ')}. 실제로 확인하고, 확인할 수 없으면 unplanned·관찰에 이유를 적으세요.`] : []),
+          ...(deep && thin.length ? [`깊이 검사가 없는 기능: ${thin.join(', ')}. 잘못된 입력, 앞서 읽은 값과의 비교, 다른 화면 반영 중 아직 해 보지 않은 대조가 있으면 실제로 확인하세요.`] : []),
           // 확정에 같은 계획(unplanned 전체)을 다시 보내게 하면 그 출력과 턴이 대화마다 들었다(Maison 11/28: 대화 8개 중 5개가 같은 계획을 두 번 제출). 도구 없이 끝내면 held로 확정된다.
-          '있으면 더 탐색해 add_scenarios로 추가한 뒤 submit_plan을 다시 내세요. 더 볼 것이 없으면 도구를 부르지 말고 설명 없이 "확정" 한 단어만 답하세요. 받아 둔 계획이 그대로 확정됩니다(다시 보내지 않아도 되고, 요약은 읽히지 않습니다).'].join('\n') };
+          '더 볼 것이 있으면 먼저 써 보고 한 조건을 바꿔 같은 출력을 다시 읽으세요. 분명한 이상은 report_issue로 바로 보고하고, 계획에 추가할 검사가 있을 때만 add_scenarios로 추가한 뒤 submit_plan을 다시 내세요. 계획에 더 넣을 것이 없으면 도구를 부르지 말고 설명 없이 "확정" 한 단어만 답하세요. 받아 둔 계획이 그대로 확정됩니다(다시 보내지 않아도 되고, 요약은 읽히지 않습니다).'].join('\n') };
       }
       // 템플릿별 대화면 이 계획의 ID를 다음 대화가 다시 쓰지 못하게 남긴다.
       for (const id of [...draft.scenarios.map(s => s.id), ...(draft.features ?? []).map(f => f.id)]) part?.taken.add(id);

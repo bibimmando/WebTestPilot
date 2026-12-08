@@ -100,6 +100,21 @@ const run = (path: string, requirements: { id: string; text: string }[], steps: 
   }).then(r => ({ ...r, send }));
 };
 
+test('요구사항 유무와 관계없이 시스템 프롬프트와 첫 메시지에 같은 탐색 순서를 안내한다', async () => {
+  const contrast = '정상 입력으로 출력을 읽고, 한 조건만 바꿔 같은 출력을 다시 읽으세요.';
+  for (const requirements of [[], [{ id: 'R1', text: '완료 문구를 표시한다' }]]) {
+    const r = await run('/form.html', requirements, [() => null]);
+    const request = r.send.seen[0];
+    const first = String(request.messages[0].content);
+    for (const prompt of [JSON.stringify(request.system), first]) {
+      assert.ok(prompt.includes(contrast));
+      assert.match(prompt, /다시 읽으세요\.[\s\S]*report_issue[\s\S]*pin하고 add_scenarios/);
+      assert.match(prompt, /expected.*basis/);
+    }
+    if (requirements.length) assert.match(first, /해당 기능부터 써 보고, 요구사항마다 시나리오 또는 unplanned 사유[\s\S]*R1: 완료 문구를 표시한다/);
+  }
+});
+
 test('긴 목록: 같은 이름의 버튼을 상위 항목으로 구분하고, 값이 든 텍스트는 패턴으로 고정한다', async () => {
   const pins: string[] = [];
   const r = await run('/list.html', [{ id: 'R1', text: '담기를 누르면 장바구니 개수가 1 늘어난다' }], [
@@ -467,7 +482,7 @@ test('add_scenarios: 받아 두고 대화를 이어 가며, 매 턴 진행 현�
     () => [{ name: 'submit_plan', input: { scenarios: [], unplanned: [{ requirement: 'F2', reason: '쓰기가 필요함' }] } }],
   ]);
   assert.match(outs[0], /받아 두었습니다: S1 \(받아 둔 시나리오 모두 1개\)\. 대화는 계속됩니다/);
-  assert.match(lastText(r.send.seen[3]), /\[진행\] 행동 3\/20 · 받아 둔 시나리오 1개 · 시나리오 없는 기능 F2 · 다음 할 일 F1 두 번 누르면 2가 되는지/);
+  assert.match(lastText(r.send.seen[3]), /\[진행\] 행동 3\/20 · 받아 둔 시나리오 1개 · 보고한 이상 0건 · 시나리오 없는 기능 F2 · 다음 할 일 F1 두 번 누르면 2가 되는지/);
   assert.equal(r.stop, 'done', r.detail ?? '');
   assert.deepEqual(r.plan!.scenarios.map(x => x.id), ['S1']);
   assert.deepEqual(r.plan!.features.map(x => x.id), ['F1', 'F2']);
@@ -492,11 +507,11 @@ test('add_scenarios: 아직 다루지 않은 기능은 오류로 보지 않고, 
   assert.deepEqual(r.plan!.unplanned.map(u => u.requirement), ['F2', 'F3']);
 });
 
-test('진행 현황: 상한의 1/3이 지나도록 받아 둔 시나리오가 없으면 한 번 추가를 재촉한다', async () => {
+test('진행 현황: 상한의 1/3이 지나도록 시나리오와 보고가 모두 없으면 한 번 추가를 안내한다', async () => {
   const r = await run('/list.html', [], [...Array(8)].map(() => () => [{ name: 'snapshot', input: {} }]));
   const texts = r.send.seen.map(lastText);
   assert.doesNotMatch(texts[6], /아직 받아 둔 시나리오가 없습니다/);
-  assert.match(texts[7], /\[진행\] 행동 7\/20 · 받아 둔 시나리오 0개\n아직 받아 둔 시나리오가 없습니다/);
+  assert.match(texts[7], /\[진행\] 행동 7\/20 · 받아 둔 시나리오 0개 · 보고한 이상 0건\n아직 받아 둔 시나리오가 없습니다\. 확인을 마친 기능 중 검사로 쓸 수 있는 것을 add_scenarios로 추가하세요/);
   assert.equal(texts.filter(t => t.includes('아직 받아 둔 시나리오가 없습니다')).length, 1);
 });
 
@@ -512,6 +527,7 @@ test('마지막 제출 관문: reviewEarly면 적어 둔 다음 할 일을 한 �
   const r = await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: origin + '/list.html', requirements: [], reviewEarly: true,
     send, model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 20 });
   assert.match(outs[0], /적어 둔 다음 할 일이 남아 있습니다: F1: 수량 상한/);
+  assert.match(outs[0], /한 조건을 바꿔 같은 출력을 다시 읽으세요.*report_issue.*계획에 추가할 검사가 있을 때만 add_scenarios/);
   assert.equal(r.stop, 'done', r.detail ?? '');
   assert.deepEqual(r.plan!.scenarios.map(x => x.id), ['S1']);
 });
@@ -1093,7 +1109,68 @@ test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡�
   assert.ok(!msg(home).includes(GUIDES.form), '머리말·꼬리말 폼만 있는 종류에는 붙이지 않는다');
   assert.match(msg(join), /시작 페이지 대화가 맡습니다/);
   assert.ok(msg(join).includes(GUIDES.form));
+  const confirm = taskMessage(task, { map, template: join as never, url: join.key, nextScenario: 1, nextFeature: 1,
+    confirm: { notes: ['결과가 맞지 않음'], planned: [] } });
+  assert.match(confirm, /관찰 확인 대화[^]*관찰마다 그 화면을 다시 열어 확인하세요\. 기대와 분명히 어긋나면 report_issue/);
 });
+
+const contrastFixtures = [
+  { path: '/greeting-preview.html', field: 'textbox "받는 사람"', button: 'button "미리 보기"', region: 'region "인사말 결과"',
+    normal: { value: '민서', output: '환영 문구: 반갑습니다, 민서님!' }, variant: { value: '', output: '환영 문구: 반갑습니다, 방문자님!' } },
+  { path: '/print-number.html', field: 'spinbutton "시작 번호"', button: 'button "번호 생성"', region: 'region "발급 정보"',
+    normal: { value: '7', output: '인쇄 번호 007' }, variant: { value: '0', output: '인쇄 번호 001' }, expected: '인쇄 번호 000' },
+];
+
+for (const { path, field, button, region, normal, variant, expected } of contrastFixtures) {
+  test(`${path}: 정상 입력과 한 조건을 바꾼 입력의 같은 출력을 읽는다`, async () => {
+    const submitValue = (value: string) => (_: string, all: string[]) => [
+      { name: 'fill', input: { ref: ref(recent(all), field), value } },
+      { name: 'click', input: { ref: ref(recent(all), button) } },
+    ];
+    const readOutput: Step = (_, all) => [{ name: 'snapshot', input: { ref: ref(recent(all), region) } }];
+    const basis = { kind: 'compare', detail: `입력 ${normal.value} → ${normal.output}, 입력 ${variant.value} → ${variant.output}` };
+    const note = '0을 입력했지만 생성된 번호가 1로 표시됨';
+    const r = await run(path, [], [
+      () => [{ name: 'snapshot', input: {} }],
+      submitValue(normal.value),
+      readOutput,
+      (out, all) => {
+        assert.ok(out.includes(normal.output), out);
+        return submitValue(variant.value)(out, all);
+      },
+      readOutput,
+      out => {
+        assert.ok(out.includes(variant.output), out);
+        assert.ok(!out.includes(normal.output), out);
+        return expected ? [
+          { name: 'report_issue', input: { note, quote: normal.output, expected, basis } },
+          { name: 'report_issue', input: { note, quote: variant.output, expected, basis } },
+        ] : null;
+      },
+      out => {
+        assert.match(out, /지금 화면에 없는 글자입니다/);
+        assert.match(out, /보고했습니다\(1건째\)/);
+        return [{ name: 'snapshot', input: {} }];
+      },
+    ]);
+    assert.equal(r.stop, 'no_submit', r.detail ?? '');
+    assert.equal(r.plan, undefined);
+    assert.equal(r.observations.length, expected ? 1 : 0);
+    if (!expected) return;
+    const progress = lastText(r.send.seen[7]);
+    assert.match(progress, /\[진행\] 행동 7\/20 · 받아 둔 시나리오 0개 · 보고한 이상 1건/);
+    assert.doesNotMatch(progress, /아직 받아 둔 시나리오가 없습니다/);
+    const [issue] = r.observations;
+    assert.equal(issue.note, note);
+    assert.equal(issue.evidence!.url, origin + path);
+    assert.equal(issue.evidence!.quote, variant.output);
+    assert.ok(issue.evidence!.excerpt?.includes(variant.output));
+    assert.equal(issue.evidence!.expected, expected);
+    assert.deepEqual(issue.evidence!.basis, basis);
+    assert.deepEqual(issue.evidence!.steps?.slice(1).map(s => [s.op, 'value' in s ? s.value : undefined]),
+      [['fill', normal.value], ['click', undefined], ['fill', variant.value], ['click', undefined]]);
+  });
+}
 
 test('report_issue: 받은 화면에 있는 글자를 인용하면 URL·인용·스크린샷 근거와 함께 버그 후보 관찰로 남고, 없는 글자는 거부한다', async () => {
   let out = '';
