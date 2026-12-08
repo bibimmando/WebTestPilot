@@ -1,0 +1,177 @@
+{
+  "checkedAt": "2026-12-08T19:42:29.894Z",
+  "base": "http://13.124.7.113:8083",
+  "blockedWrites": [
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    }
+  ],
+  "checks": {
+    "identity": {
+      "title": "Dashboard · 2026 Redesign Preview",
+      "heading": "Welcome, testuser",
+      "body": "Adminator\n          Internal collaboration\n        \n      \n      \n    \n      Work\n      \n    \n      \n      Home\n      \n    \n    \n      \n      My tasks\n      \n    \n    \n      \n      Calendar\n      \n    \n    \n      \n      Work report\n      \n    \n    \n    \n      Collaboration\n      \n    \n      \n      Email\n      \n    \n    \n      \n      Chat\n      \n    \n    \n      \n      People\n      \n    \n    \n      \n      Needs attention\n      \n    \n    \n      \n        \n          T\n          \n            testuser\n"
+    },
+    "oneCharSearch": {
+      "afterValid": [
+        "Preferences recovered. Your account settings are applied. Retry preferences",
+        "Loading…",
+        ""
+      ],
+      "afterOneChar": [
+        "Preferences recovered. Your account settings are applied. Retry preferences",
+        "Search complete.",
+        ""
+      ],
+      "validity": {
+        "valid": false,
+        "tooShort": true,
+        "message": "Please lengthen this text to 2 characters or more (you are currently using 1 character).",
+        "minLength": 2
+      }
+    },
+    "mobileHeader": {
+      "heading": "Chat — team",
+      "searchWork": {
+        "count": 0,
+        "box": null
+      },
+      "headerText": "CommunicationsChat\n      \n      \n        Search workNew mail\n          \n          Go to page...\n          ⌘K\n        \n\n        \n          \n            \n            3\n          \n          \n            Needs attention\n            3팀 배포1 unread messages2팀 잡담1 unread messages1팀 공지1 unread messages\n     "
+    },
+    "calendarNew": {
+      "statuses": [],
+      "today": {
+        "count": 1,
+        "box": {
+          "x": 742.359375,
+          "y": 308.71875,
+          "width": 59.703125,
+          "height": 30
+        }
+      },
+      "next": {
+        "count": 1,
+        "box": {
+          "x": 806.0625,
+          "y": 248.578125,
+          "width": 30,
+          "height": 30
+        }
+      },
+      "day": {
+        "count": 1,
+        "box": {
+          "x": 919.046875,
+          "y": 248.28125,
+          "width": 45.890625,
+          "height": 30.59375
+        }
+      },
+      "week": {
+        "count": 1,
+        "box": {
+          "x": 966.9375,
+          "y": 248.28125,
+          "width": 55.640625,
+          "height": 30.59375
+        }
+      },
+      "newEvent": {
+        "count": 1,
+        "box": {
+          "x": 1289.53125,
+          "y": 163.2992706298828,
+          "width": 118.46875,
+          "height": 40.140625
+        }
+      },
+      "quickAdd": {
+        "count": 0,
+        "box": {
+          "x": 280,
+          "y": 244.1266326904297,
+          "width": 280,
+          "height": 42.14064025878906
+        }
+      },
+      "afterQuickAdd": {
+        "statuses": [
+          "Preferences recovered. Your account settings are applied. Retry preferences",
+          "crypto.randomUUID is not a function",
+          ""
+        ],
+        "dialogs": 0
+      }
+    },
+    "chat": {
+      "newChat": {
+        "text": "New chat",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "opacity": "1"
+      },
+      "avatarAL": null,
+      "bodyHasSquares": false,
+      "bodySample": "ConversationsChat — teamMock chat · Messages are saved to your account only and are not delivered to other users. Search  New chatLoading conversations…"
+    },
+    "peopleEmail": {
+      "href": "compose.html",
+      "url": "http://13.124.7.113:8083/compose.html",
+      "toValue": ""
+    },
+    "calendarNav": {
+      "href": "chat.html",
+      "url": "http://13.124.7.113:8083/chat.html"
+    },
+    "signupPasswords": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 880,
+          "y": 441.28125,
+          "width": 400,
+          "height": 40.140625,
+          "top": 441.28125,
+          "right": 1280,
+          "bottom": 481.421875,
+          "left": 880
+        }
+      },
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 880,
+          "y": 542.6875,
+          "width": 400,
+          "height": 40.140625,
+          "top": 542.6875,
+          "right": 1280,
+          "bottom": 582.828125,
+          "left": 880
+        }
+      }
+    ],
+    "signinPasswords": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 880,
+          "y": 419.875,
+          "width": 400,
+          "height": 40.140625,
+          "top": 419.875,
+          "right": 1280,
+          "bottom": 460.015625,
+          "left": 880
+        }
+      }
+    ]
+  }
+}
