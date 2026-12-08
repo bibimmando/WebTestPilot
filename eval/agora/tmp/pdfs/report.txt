@@ -1,0 +1,1352 @@
+WebTestPilot QA                                                                           2026 12 8
+
+Agora                                                                              $0.00 35 
+
+http://54.180.42.43:8001/                                               1
+
+1                                                                       
+
+35  (  21,  1)   ,     ( 390px)                                          
+                                                                         
+      .    26%  .
+
+02                         0                            0       1
+                                                         UI       
+
+3   
+
+                                                                    UI   
+
+/submit                       1                      0       0      0   1
+
+                              1                      0       0      0   1
+
+  34 /, /messages, /popular, /explore, /games/word5, /games/lights, /games/updown, /games, /c/memes, /c/notice, /c/games, /u/bob  22
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                                                                   1
+ http://54.180.42.43:8001
+
+4  1                                                                                       
+
+        .  (9)     AI .   ,     .
+
+  2
+
+    
+
+ 1  "*" 301     301/300 
+      , /submit
+
+ 2              
+     ,  , /, /settings, /messages/new, /c/dev/mod/bans, /messages/dave, /messages  3
+
+5    0
+
+AI      ,      .       (2)  .       ,  
+ ·    . ·   0  B.
+
+
+
+       30(   ,   )      B .
+    4    ( B).
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                   2
+ 1       "*" 301     301/300 
+ 
+           ,   /submit 1
+         /c/:x   > /submit  : "*"   (2  2)  -- "0/300"
+
+            300                                         "*"   (2  2): 301/300
+
+                                                        "*"   (2  2)  301/300 (: 301 )
+
+         1 http://54.180.42.43:8001/submit 
+
+         2 "*"  "QA  " 
+         3 "*"  "
+         
+         
+         " 
+
+                                                       
+
+           
+         "0/300"
+
+             ,   .      .
+           
+
+  
+
+1 "*"    "301"                                       301/300
+(2  2)
+ 
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                     3
+ 2              
+ 
+     ,  ( ) /, /settings, /messages/new, /c/dev/mod/bans, /messages/dave, /messages, /c/memes, /u/bob, /settings/notifications 9
+    /   > /
+
+    /  ()                                             3  2 
+
+                                                                   .
+
+    1 http://54.180.42.43:8001/  (  390px, )
+
+                                                       
+
+        "           "
+    "    ·     (  )"
+          .   .
+ 
+      
+
+    1. (···)         
+
+                     .
+
+    2.  ···       
+
+            `Installing update...'          .
+
+    3.         
+
+       ,  ,        .           .
+     :    
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                                                               4
+6   19
+
+        .         4  8.      11   .
+
+1 "  "  
+
+ /c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%EB%A3%B0_mp4,
+/c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9_%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%
+2
+
+        
+
+     (target_changed:0)
+
+          .    (:  )      .
+
+   1  http://54.180.42.43:8001/c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_
+
+      %EA%B5%AD%EB%A3%B0_mp4 
+   2 "  "  
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      5
+2 ""  "QA  "  /messages/carol, /messages/bob 2
+
+         
+
+     (target_changed:0)
+
+          .    (:  )      .
+
+   1 http://54.180.42.43:8001/messages/carol 
+
+   2 ""  "QA  " 
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      6
+3 ""   /c/notice, /c/games 2
+
+            
+
+     (target_changed:0)
+
+          .    (:  )      .
+
+   1 http://54.180.42.43:8001/c/notice 
+
+   2 ""  
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      7
+4 " ..."  /c/music/mod, /c/notice/mod 2
+
+   " ..."   -- "0"  
+
+     
+
+          .    (:  )      .
+
+   1 http://54.180.42.43:8001/c/music/mod 
+
+                                                                       
+
+     11   
+
+ AI     .        . "  "    , "  ()"      .
+
+5      0/1000   , `QA  '   9/1000   .               .   
+       . /messages/dave
+
+     (): "QA  ", "0/1000", "9/1000"
+   - textbox " " [active] [ref=e263]: /placeholder:   (Shift+Enter ) text: QA   -- /messages/dave
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                                8
+6  1,001   1001/1000     . /messages/dave
+
+     1,000         .
+    :     /     1000   .             . (   
+   )
+
+    1,001   1001/1000     .
+   "1001/1000"
+
+     : "1001/1000" /messages/dave
+   - generic [ref=e168]:
+   - generic [ref=e176]:
+   - generic [ref=e177]: 1001/1000
+
+   1 http://54.180.42.43:8001/messages/dave 
+
+   2   "QA  " 
+   3  
+   4   " " 
+   5   "
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     " 
+
+                                                       
+
+7    18  18 .  1   2    18.            ,  
+   URL  . /explore
+
+          
+
+8   24,    16,    24.        .           ,   
+   . /notifications
+
+          
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      9
+9   8      .     , ,   . /notifications
+
+                .
+    :              . (   )
+
+     8      .     , ,   .
+   "        ."
+
+     : "        ." /notifications
+   - link [ref=e273] [cursor=pointer]:
+   - generic [ref=e281]:
+   - paragraph [ref=e284]:         .
+
+   1 http://54.180.42.43:8001/notifications 
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      10
+10   301   301/300     . /submit
+
+    300         .
+    :   `8/300'  `301/300'  300    .
+
+     301   301/300     .
+   "301/300"
+
+     : "301/300" /submit
+   - generic [ref=e118]:
+   - generic [ref=e121]:
+   - paragraph [ref=e122]: 301/300
+
+   1 http://54.180.42.43:8001/submit 
+
+   2 * "QA  " 
+   3 * " " 
+   4 * "
+
+     
+     
+     " 
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      11
+11              . /popular?t=all
+
+             ,           .
+   :         , 1 `  ' ,              .
+
+                .
+   " 100       ."
+
+     : " 100       ." /popular?t=all
+   - generic [ref=e114]:
+   - paragraph [ref=e116]:
+   - text:  100       .
+
+   1 http://54.180.42.43:8001/popular 
+
+   2  "1" 
+   3  " " 
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      12
+12   bob   1,001   1001/1000 .         . /messages/new
+
+     1,000         .
+   : bob `QA  '  9/1000, `' 1,001  1001/1000 .     POST /api/messages .       
+   .
+
+     bob   1,001   1001/1000 .         .
+   "1001/1000"
+
+     : "1001/1000" /messages/new
+   - generic [ref=e152]:
+   - generic [ref=e153]:
+   - generic [ref=e155]: 1001/1000
+
+   1 http://54.180.42.43:8001/messages/new 
+
+   2   "bob" 
+   3  "QA  " 
+   4  
+   5  " " 
+   6  
+   7  "
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     
+     " 
+   8  
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      13
+13  100      101        . /c/dev/mod/bans
+
+     100   , 101     .
+   :  100       100.  101       101.  `100' .
+
+    100      101        .
+   " ( , 100)"
+
+     : " ( , 100)" /c/dev/mod/bans
+   - generic [ref=e121]:
+   - generic [ref=e132]:
+   - generic [ref=e133]:  ( , 100)
+
+   1 http://54.180.42.43:8001/c/dev/mod/bans 
+
+   2  "bob" 
+   3  "1" 
+   4  ( , 100) "QA  " 
+   5   
+   6  "" 
+   7   
+   8  ( , 100) "
+     " 
+   9  ( , 100) "
+     " 
+   10  ( , 100) "
+     " 
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      14
+14        18 1      . /explore?category=games
+
+            ,    .
+   :  :   18,   18.  :   1,    18.
+
+          18 1      .
+   "   .  18"
+
+     : "   .  18" /explore?category=games
+   - main [ref=e105]:
+   - generic [ref=e107]:
+   - paragraph [ref=e109]:    .  18
+
+   1 http://54.180.42.43:8001/explore 
+
+   2  
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      15
+15         1    18 . /explore?category=games
+
+             .
+   : :   18,  18. :   1,  18.    .
+
+           1    18 .
+   "   .  18"
+
+     : "   .  18" /explore?category=games
+   - main [ref=e105]:
+   - generic [ref=e107]:
+   - paragraph [ref=e109]:    .  18
+
+   1 http://54.180.42.43:8001/explore 
+
+   2  
+
+                                                       
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z      16
+7   0                                                            
+
+     ,  .    .               .                              16
+                                                            13
+        .                                                    9
+
+8    38                                              3
+                                                     2
+   .    .    A.                                      2
+                                                     2
+26%   146  38  .
+                   1,   9,   8,  90
+
+ 
+
+   (  )
+       .
+ AI   
+       .
+   (  )
+            .    .
+
+    
+
+   (6  1)  "·"  "" 
+ "  " 
+ "" 
+ "" 
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  17
+
+
+A   
+
+8 38  .  .
+
+  (  ) 16
+
+                                                                                                                 
+                                                                      true /  ( )
+S302.C1                                                                                                         S302.A1
+          /c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95
+          %84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%                                                  S302.A1
+          EC%9D%BC%EC%96%B4%EB%82%9C_%EB%82%B4_%ED%91%9C%EC%A0
+          %95                                                                                                   S2002.A1
+                                                                                                                S2002.A1
+S302.C2                                                               false /  ( )                              S2003.A1
+          /c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95
+          %84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%                                                  S2003.A1
+          EC%9D%BC%EC%96%B4%EB%82%9C_%EB%82%B4_%ED%91%9C%EC%A0
+          %95                                                                                                   S2004.A1
+                                                                                                                S2004.A1
+S2002.C1                                                              true /  ( )                               S2005.A1
+          /c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A
+          %B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%                                                  S2005.A1
+          EB%A3%B0_mp4
+                                                                                                                S2006.A1
+S2002.C2                                                              false /  ( )                              S2007.A1
+          /c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A                                              S2010.A1
+          %B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%                                                  S2010.A1
+          EB%A3%B0_mp4                                                                                          S2011.A1
+                                                                                                                S2011.A1
+S2003.C1                                                              true /  ( )
+          /c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%
+          9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9
+          _%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8
+          B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C
+
+S2003.C2                                                              false /  ( )
+          /c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%
+          9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9
+          _%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8
+          B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C
+
+S2004.C1                                                              true /  ( )
+          /c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A
+          %B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%
+          EB%A3%B0_mp4
+
+S2004.C2                                                              false /  ( )
+          /c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A
+          %B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%
+          EB%A3%B0_mp4
+
+S2005.C1                                                              true /  ( )
+          /c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%
+          9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9
+          _%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8
+          B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C
+
+S2005.C2                                                              false /  ( )
+          /c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%
+          9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9
+          _%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8
+          B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C
+
+S2006.C2                                                             not_run
+          /messages/carol
+
+S2007.C2                                                             not_run
+          /messages/bob
+
+S2010.C2                                                              http://54.180.42.43:8001/c/notice /  ( )
+          /c/notice
+
+S2010.C3                                                              http://54.180.42.43:8001/c/notice /  ( )
+          /c/notice
+
+S2011.C2                                                              http://54.180.42.43:8001/c/games /  ( )
+          /c/games
+
+S2011.C3                                                              http://54.180.42.43:8001/c/games /  ( )
+          /c/games
+
+      .
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                                                       18
+AI    13
+
+S2020.C1 /   () /
+
+visual_pending
+
+ :  2    .       .        ,       .
+
+run/evidence/S2020.C1.visual.png
+
+S2023.C1 /submit   () /submit
+
+visual_pending
+
+ :  1    .   ,      .       ,      
+.
+
+run/evidence/S2023.C1.visual.png
+
+S2025.C1 /popular   () /popular
+
+visual_pending
+
+ :  1    .     ·    .        .
+
+run/evidence/S2025.C1.visual.png
+
+S2027.C1
+/c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%EC%9D%BC%
+  ()
+
+/c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%EC%9D%BC%EC%96%B4%EB%82%9C_%EB%82
+visual_pending
+
+ :  1    .               .        .
+
+run/evidence/S2027.C1.visual.png
+
+S2033.C1 /settings/account   () /settings/account
+
+visual_pending
+
+ :  1    .            .        .
+
+run/evidence/S2033.C1.visual.png
+
+S2041.C1 /explore   () /explore
+
+visual_pending
+
+ :  1    .          .        .
+
+run/evidence/S2041.C1.visual.png
+
+S2043.C1 /games/word5   () /games/word5
+
+visual_pending
+
+ :  1    .        .         .
+
+run/evidence/S2043.C1.visual.png
+
+S2045.C1 /games   () /games
+
+visual_pending
+
+ :  1    .         .        .
+
+run/evidence/S2045.C1.visual.png
+
+S2051.C1 /policies/rules   () /policies/rules
+
+visual_pending
+
+ :  1    .     .          ,       .
+
+run/evidence/S2051.C1.visual.png
+
+S2053.C1 /notifications   () /notifications
+
+visual_pending
+
+ :  1    .           .       .
+
+run/evidence/S2053.C1.visual.png
+
+S2055.C1 /c/dev/mod   () /c/dev/mod
+
+visual_pending
+
+ :  1    .      .       ,       .
+
+run/evidence/S2055.C1.visual.png
+
+S2059.C1 /c/dev/mod/members   () /c/dev/mod/members
+
+visual_pending
+
+ :  1    .      .       ,        .
+
+run/evidence/S2059.C1.visual.png
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  19
+S2061.C1 /games/memory   () /games/memory
+
+visual_pending
+
+ :  1    .           .      .
+
+run/evidence/S2061.C1.visual.png
+
+  (  ) 9
+
+S302.A1      
+
+/c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%EC%9D%BC%EC%96%B4%EB%82%9C_%EB%82
+not_executed:target_changed:1
+
+      `'  .      listitem 3,  6    target_changed   . 
+         .
+
+run/evidence/S302.A1.aria.txt run/evidence/S302.A1.png
+
+S2004.A1      
+
+/c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%EB%A3%B0_mp4
+not_executed:target_changed:1
+
+    6       .     `   .mp4'  2 .      
+  ,     .          .
+
+run/evidence/S2004.A1.aria.txt run/evidence/S2004.A1.png
+
+S2005.A1      
+
+/c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9_%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%
+not_executed:target_changed:1
+
+ c/memes   6        .   c/games RPG   4 ,     .   
+      .
+
+run/evidence/S2005.A1.aria.txt run/evidence/S2005.A1.png
+
+S2008.C2 APPLE      /games/lights
+
+unresolved
+
+ ` ' (/games/word5) APPLE  Enter  ,    ` ' (/games/lights) .   ` '  .
+S2008.C1    S2008.C2      ,     .
+
+run/evidence/S2008.C2.aria.txt run/evidence/S2008.C2.png
+
+S2008.C4 APPLE      /games/lights
+
+unresolved
+
+   (/games/word5)      (/games/lights) APPLE Enter   .      .   S2008.C3 
+   S2008.C4     .
+
+run/evidence/S2008.C4.aria.txt run/evidence/S2008.C4.png
+
+S2009.C2 APPLE      /games/updown
+
+unresolved
+
+(  S2008.C2  )  ` ' (/games/word5) APPLE  Enter  ,    ` ' (/games/lights) .  
+ ` '  . S2008.C1    S2008.C2      ,     .
+
+run/evidence/S2009.C2.aria.txt run/evidence/S2009.C2.png
+
+S2009.C4 APPLE      /games/updown
+
+unresolved
+
+(  S2008.C4  )    (/games/word5)      (/games/lights) APPLE Enter   .      
+.   S2008.C3     S2008.C4     .
+
+run/evidence/S2009.C4.aria.txt run/evidence/S2009.C4.png
+
+S2018.C4       /c/music/mod
+
+mismatch  [] /  []
+
+     URL status=resolved ,       `  ' .     , listitem  
+   []     .
+
+run/evidence/S2018.C4.aria.txt run/evidence/S2018.C4.png
+
+S2019.C4       /c/notice/mod
+
+mismatch  [] /  []
+
+(  S2018.C4  )      URL status=resolved ,       `  ' .    
+, listitem      []     .
+
+run/evidence/S2019.C4.aria.txt run/evidence/S2019.C4.png
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  20
+B    ()
+
+5     . UI  0,   30.
+
+                                                       
+
+/   1                                                  button
+ 
+
+/submit   1                                            button (" " )
+ 
+
+/messages   1                                          button
+ 
+
+/popular   1                                           button
+ 
+
+/explore   1                                           button
+ 
+
+/games/word5   1                                       button
+ 
+
+/games/memory   1
+
+                                                       button
+
+/games   1                                             button
+ 
+
+/c/memes   1                                           button
+ 
+
+/c/notice   1                                          button
+ 
+
+/u/bob   1                                             button
+ 
+
+/c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%EC%9D%BC%EC%96
+%B4%EB%82%9C_%EB%82%B4_%ED%91%9C%EC%A0%95   1
+
+                                                       button
+
+/u/dave   1                                            button
+ 
+
+/c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%EB%A3%B0_mp4  
+1
+
+                                                       button
+
+/policies/rules   1                                    button
+ 
+
+/policies/privacy   1
+
+                                                       button
+
+/notifications   1                                     button
+ 
+
+/settings   1                                          button
+ 
+
+/c/dev/mod   1
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                                                          21
+                                                       button
+
+/c/notice/mod   1                                      button
+ 
+
+/c/music/mod   1                                       button
+ 
+
+/messages/new   1
+
+                                                       button
+
+/messages/dave   1
+
+                                                       button
+
+/all   1                                               button
+ 
+
+/c/memes/submit   1
+
+                                                       button (" " )
+
+/c/notice/submit   1
+
+                                                       button (" " )
+
+/settings/account   1
+
+                                                       button
+
+/settings/notifications   1
+
+                                                       button
+
+/c/dev/mod/bans   1
+
+                                                       button
+
+/c/dev/mod/members   1
+
+                                                       button
+
+    4
+
+        .    .
+
+                              
+
+/c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%EC%9D%BC%EC%96
+%B4%EB%82%9C_%EB%82%B4_%ED%91%9C%EC%A0%95   1
+       ""               (   
+
+                                     )
+
+/c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%EB%A3%B0_mp4  
+1
+       ""               (   
+
+                                     )
+
+/settings/account   1         "  "     (    , "Passw0rd!99")  " "       
+                                     (     )
+
+/c/dev/mod/bans   1
+       "Time"               (    )
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                       22
+C     32
+
+     .    11   6   .
+
+/search?q=%EA%B0%9C%EB%B0%9Czzq987654
+    `'  1  2  `zzq987654'    .
+
+/submit
+   dev c/dev   , qa-no-match-718 `  .' .           .
+  8    8       8/300 .       .
+    `   .'        .
+
+/c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_%EC%9
+         .     .
+    ·     `  10   '  .         .     
+       .
+       Escape  .
+
+/settings
+  200 201  200/200, 201/200     PATCH  .            .
+     PUT         .
+         .          .        .
+
+/messages/new
+  /messages/:x  /messages/new             .   9  3   9/1000 3/1000  
+      .        .
+   /messages/:x URL  /messages/new           .
+   dave  `QA  '  9/1000,      0/1000.     POST /api/messages   .    
+     .
+
+/settings/account
+         . PUT /api/me/gender       .
+  qa-account@example.test abc     PATCH /api/me/email      Failed to fetch .       abc
+     . (  1 )
+  8              .   POST /api/me/password     Failed to fetch .  
+         .
+
+/c/dev/mod/bans
+   bob     1,      POST     Failed to fetch .       ·    
+  .
+    `  .' .           .
+
+/c/dev/mod/settings
+   URL        ,   ·· ·  .  500   500/500,        501/500 
+  .       .
+
+/messages/dave
+    9 9/1000   .    1/1000   .               
+  .
+
+/explore
+      .            .
+
+/games
+              .            .
+
+/games/memory
+    URL    .    ,   16  ·  .       .
+       0· 0/8,      .        1· 0/8,        2· 0/8. 
+       ·  .
+
+/c/memes
+    3(··),     1,   3,     1 .         · .
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  23
+/messages/new?to=bob
+         bob.  `QA    '    15/1000,    0/1000.       
+  .
+
+/u/bob
+    S1401       . S1401          ,          .
+
+/c/dev/mod/bans?user=bob
+    `  '  bob . user      URL     .       `  .' .
+
+/c/dev/mod
+    ` '    `Failed to fetch' .             .
+
+/settings/notifications
+        .           ,      `Failed to fetch'    .
+  390×844           .
+
+/c/dev/mod/members
+   3    . u/bob u/dave       .    ·   ,      
+  .
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  24
+D        agora-probe-2026-12-08T19-35-08-066Z
+         http://54.180.42.43:8001
+ ID       gpt-6.2-sol,  gpt-6.2-sol
+ origin  $0.00  $1,    
+         verdicts.json  
+()       2 
+ 
+AI  
+
+              ,        .
+          1,   21(   ),    35
+         /, /submit, /messages, /popular, /explore, /games/word5, /games/lights, /games/updown, /games, /c/memes, /c/notice, /c/games  23
+            (· )  
+                  (       )
+          ( 390px)
+            --           URL 
+           , iframe shadow DOM ,      
+
+  
+
+ 
+
+         97 , 97 
+
+          113 ·  101 ·  92 ·  9 (target_changed 9) ·    0 ·   8.9%.   :    12
+
+         146   1,   9,   8,  38,  90
+
+         90 ( ) 56, ( ) 11,  3, () 20
+
+          
+            72,  --   1,  15,  ( ) 9
+              20,   8,  14
+             7
+
+    0 
+
+   0
+
+   
+
+            .          .   (0, 5),  (39)  (8)  .
+
+           .         , ,  ,  ,         ,   UI, 
+         .
+
+   126
+
+/games/lights /games/updown /c/games /c/movies /c/gadgets /c/music /c/career /c/photo /c/fitness /c/dev /c/books /c/travel /c/memes?flair=%EC%A7%A4
+/c/memes?flair=%EB%B0%88 /c/games?flair=%EB%A6%AC%EB%B7%B0
+/c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9_%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%
+/u/carol /c/dev?flair=%EC%A0%95%EB%B3%B4
+/c/dev/comments/1001/React_19_%EC%97%90%EC%84%9C_%EB%B0%94%EB%80%90_%EA%B2%83_%EC%A0%95%EB%A6%AC%ED%95%B4%EB%B4%A4%EC%8A%B5%EB%8B%88%EB%8B%A4
+/u/alice /c/games?flair=%EC%9E%A1%EB%8B%B4
+/c/games/comments/101g/%EC%83%88%EB%A1%9C_%EB%A7%9E%EC%B6%98_%EC%B1%85%EC%83%81_%EC%84%B8%ED%8C%85_%EC%9E%90%EB%9E%91%ED%95%A9%EB%8B%88%EB%8B%A4
+/c/travel?flair=%EA%B5%AD%EB%82%B4
+/c/travel/comments/100k/%EC%A0%9C%EC%A3%BC_3%EB%B0%95_4%EC%9D%BC_%EB%8F%99%EC%84%A0_%EA%B3%B5%EC%9C%A0%ED%95%A9%EB%8B%88%EB%8B%A4
+/c/movies?flair=%EC%B6%94%EC%B2%9C
+/c/movies/comments/100u/%EB%B9%84_%EC%98%A4%EB%8A%94_%EC%A3%BC%EB%A7%90%EC%97%90_%EB%B3%BC_%EB%A7%8C%ED%95%9C_%EC%9E%94%EC%9E%94%ED%95%9C_%EC%98
+/c/music?flair=%EC%B6%94%EC%B2%9C
+/c/music/comments/101o/%EA%B3%B5%EB%B6%80%ED%95%A0_%EB%95%8C_%ED%8B%80%EC%96%B4_%EB%91%90%EB%8A%94_%EB%A1%9C%ED%8C%8C%EC%9D%B4_%EC%8B%9C%EA%B0%8
+/c/travel/comments/101n/%EA%B0%95%EC%9B%90%EB%8F%84_%EC%82%B0%EA%B3%A8%EC%97%90%EC%84%9C_%EC%B0%8D%EC%9D%80_%EB%B3%84_%EA%B6%A4%EC%A0%81_%ED%83%8
+/c/dev?flair=%EC%A7%88%EB%AC%B8
+/c/dev/comments/1002/%EC%A3%BC%EB%8B%88%EC%96%B4_%EA%B0%9C%EB%B0%9C%EC%9E%90_%ED%8F%AC%ED%8A%B8%ED%8F%B4%EB%A6%AC%EC%98%A4_%EB%AC%B4%EC%97%87%
+/policies/terms /policies/accessibility
+/c/games/comments/100b/%EC%8A%A4%ED%86%A0%EB%A6%AC_%EC%A2%8B%EC%9D%80_%EC%9D%B8%EB%94%94_%EA%B2%8C%EC%9E%84_%EC%B6%94%EC%B2%9C_%EB%B6%80%ED%83%
+/c/photo/comments/101b/%ED%83%80%EC%9D%B4%EB%B0%8D_%EB%A7%9E%EC%B6%94%EB%8A%90%EB%9D%BC_%EC%8A%A4%EB%AC%B4_%EB%B2%88_%EB%9B%B0%EC%97%88%EC%8A%B
+/u/alice?tab=saved /c/gadgets/mod /c/books/mod /messages/carol /messages/bob
+/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80
+/c/games/comments/100c/%EC%9D%B4%EB%B2%88_%EA%B2%8C%EC%9E%84_%EC%87%BC_%EB%B0%9C%ED%91%9C_%EC%A0%95%EB%A6%AC /c/dev?flair=%EC%9E%A1%EB%8B%B4
+/c/games?flair=%EB%89%B4%EC%8A%A4 /c/pets /c/pets?flair=%EC%9E%90%EB%9E%91
+/c/pets/comments/1012/%EC%9A%B0%EB%A6%AC_%EC%A7%91_%EC%BD%A9%EC%9D%B4_%EC%86%8C%EA%B0%9C%ED%95%A9%EB%8B%88%EB%8B%A4
+/c/photo?flair=%ED%92%8D%EA%B2%BD
+/c/photo/comments/101a/%EB%B6%81%EC%9C%A0%EB%9F%BD_%EC%97%AC%ED%96%89%EC%97%90%EC%84%9C_%EC%B0%8D%EC%9D%80_%EB%B0%A4%ED%95%98%EB%8A%98
+/c/memes?flair=%EC%8D%B0
+/c/memes/comments/1015/%ED%9A%8C%EC%82%AC_%EB%8B%A8%ED%86%A1%EB%B0%A9%EC%97%90_%EC%97%84%EB%A7%88%ED%95%9C%ED%85%8C_%EB%B3%B4%EB%82%BC_%EB%A9%9
+/c/stocks /c/sports /c/ask /c/life /c/food /c/notice?flair=%EA%B3%B5%EC%A7%80 /c/notice/comments/101k/Agora_%EC%98%A4%ED%94%88_%EC%95%88%EB%82%B4
+/c/notice/comments/101l/%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EA%B0%9C%EC%84%A4_%EC%8B%A0%EC%B2%AD%EC%9D%84_%EB%B0%9B%EC%8A%B5%EB%8B%88%EB%8B%A4
+/messages/new?to=bob
+/c/dev/comments/1008/%EC%98%A4%EB%8A%98_%EC%B2%98%EC%9D%8C%EC%9C%BC%EB%A1%9C_PR_%EC%9D%B4_%EB%A8%B8%EC%A7%80%EB%90%90%EC%96%B4%EC%9A%94
+/c/music?flair=K-POP
+/c/music/comments/100x/%EC%9A%94%EC%A6%98_%EC%B6%9C%ED%87%B4%EA%B7%BC%EA%B8%B8%EC%97%90_%EB%93%A3%EB%8A%94_%EB%85%B8%EB%9E%98_%EA%B3%B5%EC%9C%A
+/c/stocks?flair=%EC%A7%88%EB%AC%B8
+/c/stocks/comments/100s/%EC%9B%94%EA%B8%89_%EC%9D%BC%EB%B6%80%EB%A5%BC_%EB%A7%A4%EB%8B%AC_%EC%A0%81%EB%A6%BD%EC%8B%9D%EC%9C%BC%EB%A1%9C_%EC%82%A
+/c/gadgets?flair=%EC%A7%88%EB%AC%B8
+/c/gadgets/comments/1017/%EB%8C%80%ED%95%99%EC%83%9D_%EB%85%B8%ED%8A%B8%EB%B6%81_%EC%B6%94%EC%B2%9C_%EB%B6%80%ED%83%81%EB%93%9C%EB%A0%A4%EC%9A%9
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                                                                                        25
+/c/ask?flair=%EC%A7%88%EB%AC%B8
+/c/ask/comments/100o/%EC%A0%84%EC%84%B8_%EA%B3%84%EC%95%BD_%EC%A0%84%EC%97%90_%EA%BC%AD_%ED%99%95%EC%9D%B8%ED%95%A0_%EA%B2%83%EC%9D%B4_%EB%AD%9
+/c/dev/comments/1006/SQLite_%EB%A5%BC_%EC%8B%A4%EC%84%9C%EB%B9%84%EC%8A%A4%EC%97%90_%EC%8D%A8%EB%8F%84_%EB%90%A0%EA%B9%8C%EC%9A%94
+/c/dev?flair=%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8
+/c/dev/comments/1003/%EC%82%AC%EC%9D%B4%EB%93%9C_%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8%EB%A1%9C_%EB%A7%8C%EB%93%A0_%EA%B0%80%EA%B3%84%EB%B6%80_%
+/c/games/comments/100d/%ED%8C%A8%EB%93%9C_vs_%ED%82%A4%EB%B3%B4%EB%93%9C_%EC%97%AC%EB%9F%AC%EB%B6%84%EC%9D%80 /c/sports?flair=%EC%95%BC%EA%B5%AC
+/c/sports/comments/100z/%EC%95%BC%EA%B5%AC_%EC%A7%81%EA%B4%80_%EC%B2%98%EC%9D%8C_%EA%B0%80%EB%8A%94%EB%8D%B0_%EC%A2%8C%EC%84%9D_%EC%96%B4%EB%94%
+/c/games/comments/1009/%EC%9D%B4%EB%B2%88_%EC%A3%BC_%EC%9E%90%EC%9C%A0_%ED%86%A0%EB%A1%A0_%EC%8A%A4%EB%A0%88%EB%93%9C
+/c/travel?flair=%ED%95%B4%EC%99%B8 /c/travel/comments/100m/%EB%A6%AC%EC%8A%A4%EB%B3%B8_%ED%98%BC%EC%9E%90_%EC%97%AC%ED%96%89_%ED%9B%84%EA%B8%B0
+/c/food?flair=%EC%A7%80%EB%B0%A9
+/c/food/comments/100i/%EC%A0%84%EC%A3%BC_%ED%95%9C%EC%98%A5%EB%A7%88%EC%9D%84_%EA%B7%BC%EC%B2%98_%EC%BD%A9%EB%82%98%EB%AC%BC%EA%B5%AD%EB%B0%A5
+/messages/new?to=dave
+/c/travel/comments/101i/%ED%87%B4%EA%B7%BC%EA%B8%B8_%ED%95%98%EB%8A%98%EC%9D%B4_%EB%84%88%EB%AC%B4_%EC%98%88%EB%BB%90%EC%84%9C
+/c/dev/comments/101j/%EC%B9%B4%ED%8E%98%EC%97%90%EC%84%9C_%EC%BD%94%EB%94%A9%ED%95%98%EC%8B%9C%EB%8A%94_%EB%B6%84%EB%93%A4_%EC%BD%98%EC%84%BC%
+/c/ask/comments/100p/%EB%85%B8%ED%8A%B8%EB%B6%81%EC%9D%B4_%EB%B0%B0%ED%84%B0%EB%A6%AC_50_%EC%97%90%EC%84%9C_%EA%B0%91%EC%9E%90%EA%B8%B0_%EA%BA%B
+/c/books?flair=%EC%A7%88%EB%AC%B8
+/c/books/comments/101f/%EC%A0%84%EC%9E%90%EC%B1%85%EC%9D%B4%EB%9E%91_%EC%A2%85%EC%9D%B4%EC%B1%85_%EC%A4%91%EC%97%90_%EC%96%B4%EB%96%A4_%EA%B1%B8_
+/c/travel?flair=%EC%A7%88%EB%AC%B8
+/c/travel/comments/100l/%EC%98%A4%EC%82%AC%EC%B9%B4_%EC%B2%98%EC%9D%8C_%EA%B0%80%EB%8A%94%EB%8D%B0_%EA%B5%90%ED%86%B5%ED%8C%A8%EC%8A%A4_%EB%AD%9
+/c/sports?flair=%EC%B6%95%EA%B5%AC
+/c/sports/comments/100y/%EC%96%B4%EC%A0%9C_%EA%B2%BD%EA%B8%B0_%ED%9B%84%EB%B0%98%EC%A0%84_%EA%B5%90%EC%B2%B4_%EC%96%B4%EB%96%BB%EA%B2%8C_%EB%B3%
+/c/career?flair=%EC%9D%B4%EC%A7%81
+/c/career/comments/1018/%EC%9D%B4%EC%A7%81_%EB%A9%B4%EC%A0%91%EC%97%90%EC%84%9C_%EB%B0%9B%EC%9D%80_%EC%A7%88%EB%AC%B8%EB%93%A4_%EC%A0%95%EB%A6%A
+/c/dev/comments/1007/Git_rebase_%EC%99%80_merge_%ED%8C%80%EC%97%90%EC%84%9C_%EB%AD%98_%EC%93%B0%EC%84%B8%EC%9A%94 /c/fitness?flair=%EB%9F%AC%EB%8B%9D
+/c/fitness/comments/1010/%EC%B2%AB_%ED%95%98%ED%94%84_%EB%A7%88%EB%9D%BC%ED%86%A4_%EC%99%84%EC%A3%BC%ED%96%88%EC%8A%B5%EB%8B%88%EB%8B%A4
+/c/food?flair=%EA%B2%BD%EA%B8%B0 /c/food/comments/100g/%EC%88%98%EC%9B%90_%EA%B0%88%EB%B9%84_%EB%A7%9B%EC%A7%91_%EC%A0%95%EB%A6%AC
+/c/stocks?flair=%EB%B6%80%EB%8F%99%EC%82%B0
+/c/stocks/comments/100t/%EC%A0%84%EC%84%B8_%EB%8C%80%EC%B6%9C_%EA%B8%88%EB%A6%AC_%EB%B9%84%EA%B5%90%ED%95%B4_%EB%B3%B8_%EA%B2%B0%EA%B3%BC_%EA%B3%
+/c/games?flair=%EC%A7%88%EB%AC%B8
+/c/games/comments/100e/%EB%A1%9C%EA%B7%B8%EB%9D%BC%EC%9D%B4%ED%81%AC_%EC%9E%85%EB%AC%B8%EC%9E%91_%EC%B6%94%EC%B2%9C%ED%95%B4_%EC%A3%BC%EC%84%B
+/c/fitness/comments/1011/%ED%97%AC%EC%8A%A4%EC%9E%A5_%EC%B2%98%EC%9D%8C_%EB%93%B1%EB%A1%9D%ED%96%88%EB%8A%94%EB%8D%B0_%EB%A3%A8%ED%8B%B4%EC%9D%84
+/c/music/comments/100w/%EC%84%9C%EB%A5%B8_%EB%84%98%EC%96%B4%EC%84%9C_%ED%94%BC%EC%95%84%EB%85%B8_%EB%B0%B0%EC%9A%B0%EA%B8%B0_%EC%8B%9C%EC%9E%9
+/c/gadgets/comments/1016/%EB%AC%B4%EC%84%A0_%EC%9D%B4%EC%96%B4%ED%8F%B0_6%EA%B0%9C%EC%9B%94_%EC%8D%A8_%EB%B3%B8_%ED%9B%84%EA%B8%B0
+/c/ask/comments/100q/%EC%9E%90%EC%B7%A8_%EC%B2%AB_%EB%8B%AC_%EC%83%9D%ED%99%9C%EB%B9%84_%EC%96%BC%EB%A7%88%EB%82%98_%EB%93%9C%EB%82%98%EC%9A%94
+/c/movies/comments/100v/%EC%8A%A4%ED%8F%AC_%EC%9D%B4%EB%B2%88_%EC%A3%BC_%EB%93%9C%EB%9D%BC%EB%A7%88_%EB%A7%88%EC%A7%80%EB%A7%89_%ED%9A%8C_%EA%B2
+/c/books/comments/101e/%EC%98%AC%ED%95%B4_%EC%9D%BD%EC%9D%80_%EC%B1%85_%EC%A4%91%EC%97%90_%EC%A0%9C%EC%9D%BC_%EC%A2%8B%EC%95%98%EB%8D%98_%EC%84%
+/c/career/comments/1019/%EC%A0%95%EB%B3%B4%EC%B2%98%EB%A6%AC%EA%B8%B0%EC%82%AC_%EC%8B%A4%EA%B8%B0_%EA%B3%B5%EB%B6%80_%EC%96%B4%EB%96%BB%EA%B2%8C
+/c/life/comments/101d/%EA%B0%80%EC%9D%84_%EC%B6%9C%EA%B7%BC%EB%A3%A9_%EB%8B%A4%EB%93%A4_%EC%96%B4%EB%96%BB%EA%B2%8C_%EC%9E%85%EC%9C%BC%EC%84%B8%
+/c/dev/comments/1000/%EA%B0%9C%EB%B0%9C_%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EC%9D%B4%EC%9A%A9_%EA%B7%9C%EC%B9%99_%ED%95%84%EB%8F%85
+/c/dev/mod/settings /c/dev/mod/bans?user=bob /c/notice/mod/bans /c/notice/mod/members /c/notice/mod/settings /c/music/mod/bans /c/music/mod/members /c/music/mod/settings
+/c/dev/comments/1004/%ED%83%80%EC%9E%85%EC%8A%A4%ED%81%AC%EB%A6%BD%ED%8A%B8_strict_%EC%BC%9C%EB%8B%88%EA%B9%8C_%EC%97%90%EB%9F%AC%EA%B0%80_300%EA%
+/c/food/comments/100j/%EB%B6%80%EC%82%B0_%EB%8F%BC%EC%A7%80%EA%B5%AD%EB%B0%A5_%EC%96%B4%EB%94%94%EA%B0%80_%EC%A0%9C%EC%9D%BC_%EB%A7%9B%EC%9E%88%
+/c/food?flair=%EB%A0%88%EC%8B%9C%ED%94%BC
+/c/food/comments/101h/%EB%94%B8%EA%B8%B0_%EC%B2%A0%EC%9D%B4%EB%9D%BC_%EB%94%B8%EA%B8%B0%EC%B2%AD_%EB%8B%B4%EA%B0%94%EC%96%B4%EC%9A%94
+/c/travel/comments/101n/Star_trail_time_lapse_from_the_Gangwon_mountains /c/games/comments/100b/Recommend_me_indie_games_with_great_stories
+/c/games/comments/101g/Showing_off_my_new_desk_setup /c/photo/comments/101b/I_jumped_twenty_times_to_nail_the_timing
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  26
+E  
+
+     (, ,    ).       ,    (5)  .
+
+                                                               UI    
+                                                                     
+                                                               
+
+/                                                            0001
+//                                                           0 0 00
+/polici /policies/rules, /policies/privacy, /policies/terms
+es/:x
+
+/c/:x                                                        0011
+/c/:x /c/memes, /c/notice, /c/games                          1 0 01
+/sub /submit
+mit
+
+/messages                                                    0001
+/mess /messages
+ages
+
+/popular                                                     0 0 00
+/popu /popular
+lar
+
+/explore                                                     0 0 00
+/explo /explore
+re
+
+/games/:x                                                    0 0 00
+/gam /games/word5, /games/lights, /games/updown
+es/:x
+
+/games                                                       0 0 00
+/gam /games
+es
+
+/u/:x                                                        0001
+/u/:x /u/bob, /u/dave, /u/carol
+
+/c/:x/comments/:x/:x  
+/c/:x/ /c/memes/comments/1014/%EC%9B%94%EC%9A%94%EC%9D%BC_%EC%95%84%EC%B9%A8_%EC%95%8C%EB%9E%8C_%EB%93%A3%EA%B3%A0_% 0 0 1 0
+comm EC%9D%BC%EC%96%B4%EB%82%9C_%EB%82%B4_%ED%91%9C%EC%A0%95,
+ents/: /c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%E
+x/:x B%A3%B0_mp4,
+
+      /c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9
+      _%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C
+
+/notifications                                               0 0 00
+/notifi /notifications
+cation
+s
+
+/settings                                                    0001
+/setti /settings
+ngs
+
+/c/:x/mod                                                    0 0 10
+/c/:x/ /c/dev/mod, /c/music/mod, /c/notice/mod
+mod
+
+/messages/:x                                                 0011
+/mess /messages/new, /messages/carol, /messages/bob
+ages/:
+x
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z                  27
+/settings/notifications                              0001
+/setti /settings/notifications                       0 0 00
+ngs/n                                                0 0 00
+otifica
+tions                                                0001
+/settings/:x                                         0 0 00
+/setti /settings/account                             0001
+ngs/:x
+/c/dev/mod/members  
+/c/de /c/dev/mod/members
+v/mo
+d/me
+mber
+s
+/c/:x/mod/:x  
+/c/:x/ /c/dev/mod/bans
+mod/:
+x
+/games/memory  
+/gam /games/memory
+es/me
+mory
+/messages/dave  
+/mess /messages/dave
+ages/
+dave
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  28
+F  
+
+   ,   ,    ,   .      .
+
+  1 "*" 301     301/300 
+
+S101.C3 /submit  --  
+   mismatch
+
+    301 /  301/300
+
+     
+
+       ,  (    )
+
+       301 ,       301/300  .    301    301   
+   .           .
+
+   run/evidence/S101.C3.aria.txt
+   run/evidence/S101.C3.png
+
+   repro/evidence/S101.C3.png
+   repro/evidence/S101.C3.aria.txt
+
+ 2             
+
+S2021.C1 /  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1, 2 ),   , 
+
+       --  1 yes:        ,         .;  2 yes:      
+         `Installing update...'     .
+
+    1, 2 .          . ,  ,         .
+
+   run/evidence/S2021.C1.visual.png
+
+   repro/evidence/S2021.C1.visual.png
+
+S2029.C1 /settings  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:              . , A ,   16,  ,  ,   
+     .
+
+    1 .             .          .
+
+   run/evidence/S2029.C1.visual.png
+
+   repro/evidence/S2029.C1.visual.png
+
+S2031.C1 /messages/new  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:             .        .
+
+    1 .            .       .
+
+   run/evidence/S2031.C1.visual.png
+
+   repro/evidence/S2031.C1.visual.png
+
+S2035.C1 /c/dev/mod/bans  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:     A                .
+
+    1 .         .        .
+
+   run/evidence/S2035.C1.visual.png
+
+   repro/evidence/S2035.C1.visual.png
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  29
+S2037.C1 /messages/dave  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:    A                .
+
+    1 .            .   ·      .
+
+   run/evidence/S2037.C1.visual.png
+
+   repro/evidence/S2037.C1.visual.png
+
+S2039.C1 /messages  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:     A             .
+
+    1 .         .          .
+
+   run/evidence/S2039.C1.visual.png
+
+   repro/evidence/S2039.C1.visual.png
+
+S2047.C1 /c/memes  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:    A        ,         .
+
+    1 .          .       ,     .
+
+   run/evidence/S2047.C1.visual.png
+
+   repro/evidence/S2047.C1.visual.png
+
+S2049.C1 /u/bob  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:    A              .
+
+    1 .           .           .
+
+   run/evidence/S2049.C1.visual.png
+
+   repro/evidence/S2049.C1.visual.png
+
+S2057.C1 /settings/notifications  ( )
+   visual_pending
+
+     
+
+     content-readable   ( 1 ),   , 
+
+       --  1 yes:              .
+
+    1 .       .            ,       .
+
+   run/evidence/S2057.C1.visual.png
+
+   repro/evidence/S2057.C1.visual.png
+
+WebTestPilot | agora-probe-2026-12-08T19-35-08-066Z  30
+

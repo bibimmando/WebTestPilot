@@ -1,0 +1,294 @@
+WTP    
+
+Maison · Agora ·  -- /   39
+
+2026-11-09
+
+1. 
+
+WebTestPilot(WTP)         .  ,
+       .     .
+
+                                                              
+
+Maison    http://13.124.7.113:8080  http://13.124.7.113:8081  17
+Agora     http://54.180.42.43:8000  http://54.180.42.43:8001  10
+          http://54.180.42.43:8002  http://54.180.42.43:8003  12
+
+Maison --  ·  ·      ( ·  · )
+Agora --   ( ·  ·  ·  · )
+ --       (  ·  ·   ·  
+)
+( ): http://13.124.7.113:8888
+
+        
+
+        F (  ) · V  (    /   ) · N (
+        ·  · ) · U UI(   )
+
+              BUGS_ON=all · BUG_F1=1  .  
+        
+ 
+        ( server/bugs/*.ts )  , GET /gt.json .   GET /api/bugs
+
+        main   feature/bugs-functional · -validation · -routing · -ui  
+          develop  = 
+
+        POST /_reset   DB   (  )
+
+  vs AI
+
+   "    (  · 404 ·   ·   ·  )
+ "     .      .
+
+        
+
+         .      
+           
+ + AI 
+                  .       
+AI         (: Maison F4 --  ALL   ALL     "")
+
+              .   ,   ·   ·   
+             
+
+                                         + AI             AI 
+                                        2 (F4 N1)         3 (F1 F2 N4)
+Maison 17 12 (F3 · V1~V5 · N3 · U1~U5)  0                 10
+                                        0                 12
+Agora 10 0                              2                 25
+
+     12 0
+
+     39 12
+
+Maison            , Agora ·  AI
+   .
+
+2. Maison -- 17
+
+  demo@maison.com / demo1234 .       , AI   
+  .
+
+F --  (4)
+
+ID                                                                      
+                                                                        AI
+F1                             1 · "1 piece saved" ·   ·  1 
+                               1                      0                 AI
+                                                                        
+                                                                         +
+F2     Add to                  +    +    ·                              AI
+
+            Bag                                         
+
+F3            Quantity        12                      1  1 ( )
+             +
+
+F4             2  13()                                2 
+             ALL
+
+V --   (5)
+
+ID                                                                      
+                                                                        
+V1           
+             invalid-address                                            
+
+V2            
+             3
+ID                                                                  
+                                                                    
+V3            City *       
+                                                                    
+                            ( 8)
+V4             
+             
+        
+
+V5 8                                          weak_password ,       
+                                               minLength: 8
+             Ab12!xyz (8)
+
+N --  (3, N2 )
+
+ID                                                                  
+
+N1             Orb Table Orb Table Lamp       Harvest Dining Table   +
+             Lamp                                                                       AI
+        
+
+N3                                                                  
+
+  
+
+N4                                                                  AI
+             Sign In  
+
+U -- UI (5)
+
+ID                                                                  
+                              
+U1     1280px                                   ·   
+                            Large Sculptural
+U2                         Vessel  ...         Large Sculptural Ve  
+                                              (13  10)
+        
+
+U3   Tab                                                            
+         
+
+U4    1 -                                                           
+         
+
+U5                                             81px                 
+                                              (  )
+
+3. Agora -- 10
+
+  alice · bob · carol · dave,   Test!2345678 .  (V1 )
+alice 010-1111-1111 · bob 010-2222-2222 · carol 010-3333-3333 · dave 010-4444-4444. 10  AI 
+,   ·       .
+F --  (4)
+
+ID                                                  
+                                                   games  2 ( 
+F1            bob  c/games                games    )
+                                                   alice    
+                                                     1
+
+                                                   
+
+F2            alice      bob                        
+        "  "   bob                                 "  . :
+                                                   010-1234-5678" (
+F3            carol      bob carol                  )
+               carol                               "http://  https:// 
+                                                    ..." (
+                                                   https)
+F4             dave  c/food               (  )
+                                                    
+                                                   " " ( 
+                                                   )
+V --   (2) --                                      16  ( 0)
+
+ID                                                  
+                                                   games   (
+V1     010-1111-                                   music)
+          1111                                     alice · bob  
+                                                   ( )
+V2                                       
+               https://ko.wikipedia.org
+              /wiki/
+
+U -- UI (2)
+
+ID                                        
+                                          " "
+U1   
+         "    alice  " "                    
+        "
+
+U2  
+         
+        
+
+N --  (2) --   
+
+ID                                        
+                                         music  
+N1            c/games  
+               c/music
+         
+              alice                       
+N2              
+         
+         
+4.  -- 12
+
+  demo@jipteo.kr / jipteo1234 (  3 ·  ·  ), tester@jipteo.kr /
+tester1234 ( ,    1). 12  AI ,   ·  · 404 ·   
+  ·  ·  .
+
+F --  (4)
+
+ID                                                      
+                                                       "" ( 9 400
+F1      ·    " " (                                       )
+
+                                         )             5,761 (10 )
+
+                 10.23 · 101 · 8 8,700                    5 (demo
+                                                       )
+F2                5  5,771 ( 1,746 ×
+         3.3                                           () · 70% · 6
+        (        " "                    3.3058)        (  )
+        3.3058)
+
+F3               tester                     
+         
+         
+
+F4       "                               · LTV 40% · 
+                                        5 8,800
+LTV 70%            "
+
+V --   (3)
+
+ID                                                      
+                                                       
+V1                                      "100  " 
+                 5 ·                                    
+                 9500000(950)                          
+
+V2                                      "  "
+
+  test1234 ·  test5678
+
+V3                                      " 19" 
+                 5( 19) ·
+                  25
+
+N --  (2)
+
+ID                                                      
+                                                        
+N1                    
+                                          5                
+
+N2                    
+                 5  10   
+         
+U -- UI (3)
+
+ID                               
+                                 84 · 25.5 (
+U1                   84 · 25.5    )
+              ( )               1  (F5  )
+
+U2   tester                     
+                                "
+                                ..." ( )
+
+
+
+U3    1              1 · 2 · 3
+        · 2 · 3  
+        
+
+5.           
+
+             GET /api/bugs  ID (  ) · GET /gt.json  · POST /_reset  DB
+  API        
+ 
+             github.com/Majunseo/Maison · github.com/Majunseo/Agora · github.com/Majunseo/Online-
+             Real-Estate-Platform
+
+               develop  docs/bugs-injected.md --      ·  
+             ·   ·  
+
+             Maison demo@maison.com / demo1234 · Agora alice · bob · carol · dave / 
+             Test!2345678 ( : alice 010-1111-1111 · bob 010-2222-2222 · carol 010-3333-
+             3333 · dave 010-4444-4444) ·  demo@jipteo.kr / jipteo1234 , tester@jipteo.kr /
+             tester1234
+

@@ -1,0 +1,510 @@
+{
+  "defect": {
+    "origin": "http://54.180.42.43:8001",
+    "titleLimit": {
+      "valueLength": 301,
+      "counters": [
+        "301/300"
+      ],
+      "draftDisabled": null
+    },
+    "popularAll": {
+      "selectedText": true,
+      "weekCopy": [
+        "추천 100개 이상 받은 글을 이번 주 추천순으로 모았어요. 모든 글 보기 →"
+      ]
+    },
+    "newMessageLimit": {
+      "valueLength": 1001,
+      "counters": [
+        "1001/1000"
+      ],
+      "sendDisabled": false
+    },
+    "replyLimit": {
+      "valueLength": 1001,
+      "counters": [
+        "1001/1000"
+      ],
+      "sendDisabled": false
+    },
+    "banReasonLimit": {
+      "valueLength": 101,
+      "label": null,
+      "bodyHasLimitCopy": true
+    },
+    "exploreGames": {
+      "countCopy": [
+        "커뮤니티 18곳"
+      ],
+      "gameCommunityLinks": [
+        {
+          "href": "/c/stocks",
+          "text": "주식·재테크"
+        },
+        {
+          "href": "/c/pets",
+          "text": "반려동물"
+        },
+        {
+          "href": "/c/games",
+          "text": "게임"
+        }
+      ]
+    },
+    "notifications": {
+      "links": [
+        {
+          "href": "/c/travel/comments/101n/%EA%B0%95%EC%9B%90%EB%8F%84_%EC%82%B0%EA%B3%A8%EC%97%90%EC%84%9C_%EC%B0%8D%EC%9D%80_%EB%B3%84_%EA%B6%A4%EC%A0%81_%ED%83%80%EC%9E%84%EB%9E%A9%EC%8A%A4#comment-c12e",
+          "text": "carol 님이 내 댓글에 답글을 남겼어요1일 전\n\n강원도 산골에서 찍은 별 궤적 타임랩스\n\n안반데기예요. 새벽엔 영하라 핫팩 필수!",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/100b/%EC%8A%A4%ED%86%A0%EB%A6%AC_%EC%A2%8B%EC%9D%80_%EC%9D%B8%EB%94%94_%EA%B2%8C%EC%9E%84_%EC%B6%94%EC%B2%9C_%EB%B6%80%ED%83%81%EB%93%9C%EB%A0%A4%EC%9A%94#comment-c10s",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1일 전\n\n스토리 좋은 인디 게임 추천 부탁드려요\n\n저는 등대지기 이야기 게임이 아직도 생각나요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/100b/%EC%8A%A4%ED%86%A0%EB%A6%AC_%EC%A2%8B%EC%9D%80_%EC%9D%B8%EB%94%94_%EA%B2%8C%EC%9E%84_%EC%B6%94%EC%B2%9C_%EB%B6%80%ED%83%81%EB%93%9C%EB%A0%A4%EC%9A%94#comment-c10r",
+          "text": "bob 님이 내 글에 댓글을 남겼어요1일 전\n\n스토리 좋은 인디 게임 추천 부탁드려요\n\n탐험하면서 편지를 모으는 류의 게임 좋아하시면 꼭 해보세요. 두세 시간이면 끝나요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/101g/%EC%83%88%EB%A1%9C_%EB%A7%9E%EC%B6%98_%EC%B1%85%EC%83%81_%EC%84%B8%ED%8C%85_%EC%9E%90%EB%9E%91%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c125",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1일 전\n\n새로 맞춘 책상 세팅 자랑합니다\n\n선 정리 비결 좀 알려 주세요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/101g/%EC%83%88%EB%A1%9C_%EB%A7%9E%EC%B6%98_%EC%B1%85%EC%83%81_%EC%84%B8%ED%8C%85_%EC%9E%90%EB%9E%91%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c123",
+          "text": "bob 님이 내 글에 댓글을 남겼어요1일 전\n\n새로 맞춘 책상 세팅 자랑합니다\n\n스피커 어디 건가요? 디자인 예쁘네요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/photo/comments/101b/%ED%83%80%EC%9D%B4%EB%B0%8D_%EB%A7%9E%EC%B6%94%EB%8A%90%EB%9D%BC_%EC%8A%A4%EB%AC%B4_%EB%B2%88_%EB%9B%B0%EC%97%88%EC%8A%B5%EB%8B%88%EB%8B%A4#comment-c11y",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1일 전\n\n타이밍 맞추느라 스무 번 뛰었습니다\n\n구도 너무 좋아요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/travel/comments/100k/%EC%A0%9C%EC%A3%BC_3%EB%B0%95_4%EC%9D%BC_%EB%8F%99%EC%84%A0_%EA%B3%B5%EC%9C%A0%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c10x",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1일 전\n\n제주 3박 4일 동선 공유합니다\n\n셋째 날 서쪽 일몰 명소는 어디 가셨어요?",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/fitness/comments/1011/%ED%97%AC%EC%8A%A4%EC%9E%A5_%EC%B2%98%EC%9D%8C_%EB%93%B1%EB%A1%9D%ED%96%88%EB%8A%94%EB%8D%B0_%EB%A3%A8%ED%8B%B4%EC%9D%84_%EC%96%B4%EB%96%BB%EA%B2%8C_%EC%A7%9C%EC%95%BC_%ED%95%A0%EA%B9%8C%EC%9A%94#comment-c11k",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1일 전\n\n헬스장 처음 등록했는데 루틴을 어떻게 짜야 할까요?\n\n처음엔 PT 몇 번 받고 기구 사용법을 익히는 게 제일 빨라요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/travel/comments/100k/%EC%A0%9C%EC%A3%BC_3%EB%B0%95_4%EC%9D%BC_%EB%8F%99%EC%84%A0_%EA%B3%B5%EC%9C%A0%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c10w",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1일 전\n\n제주 3박 4일 동선 공유합니다\n\n동선 너무 좋네요. 저장해 갑니다.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/music/comments/100w/%EC%84%9C%EB%A5%B8_%EB%84%98%EC%96%B4%EC%84%9C_%ED%94%BC%EC%95%84%EB%85%B8_%EB%B0%B0%EC%9A%B0%EA%B8%B0_%EC%8B%9C%EC%9E%91%ED%96%88%EC%96%B4%EC%9A%94#comment-c11c",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1일 전\n\n서른 넘어서 피아노 배우기 시작했어요\n\n멋져요! 어떤 곡부터 연습하셨어요?",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/gadgets/comments/1016/%EB%AC%B4%EC%84%A0_%EC%9D%B4%EC%96%B4%ED%8F%B0_6%EA%B0%9C%EC%9B%94_%EC%8D%A8_%EB%B3%B8_%ED%9B%84%EA%B8%B0#comment-c11s",
+          "text": "bob 님이 내 글에 댓글을 남겼어요1일 전\n\n무선 이어폰 6개월 써 본 후기\n\n통화 품질 아쉬운 거 공감해요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/photo/comments/101a/%EB%B6%81%EC%9C%A0%EB%9F%BD_%EC%97%AC%ED%96%89%EC%97%90%EC%84%9C_%EC%B0%8D%EC%9D%80_%EB%B0%A4%ED%95%98%EB%8A%98#comment-c11x",
+          "text": "carol 님이 내 댓글에 답글을 남겼어요2일 전\n\n북유럽 여행에서 찍은 밤하늘\n\n사진보다 흐릿한데 움직이는 게 신기해요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/ask/comments/100q/%EC%9E%90%EC%B7%A8_%EC%B2%AB_%EB%8B%AC_%EC%83%9D%ED%99%9C%EB%B9%84_%EC%96%BC%EB%A7%88%EB%82%98_%EB%93%9C%EB%82%98%EC%9A%94#comment-c112",
+          "text": "carol 님이 내 글에 댓글을 남겼어요2일 전\n\n자취 첫 달 생활비 얼마나 드나요?\n\n월세 빼고 식비·공과금·통신비 합쳐서 70만 원 정도 잡으시면 돼요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/movies/comments/100v/%EC%8A%A4%ED%8F%AC_%EC%9D%B4%EB%B2%88_%EC%A3%BC_%EB%93%9C%EB%9D%BC%EB%A7%88_%EB%A7%88%EC%A7%80%EB%A7%89_%ED%9A%8C_%EA%B2%B0%EB%A7%90_%EC%96%B4%EB%96%BB%EA%B2%8C_%EB%B3%B4%EC%85%A8%EC%96%B4%EC%9A%94#comment-c11b",
+          "text": "dave 님이 내 글에 댓글을 남겼어요2일 전\n\n[스포] 이번 주 드라마 마지막 회 결말 어떻게 보셨어요?\n\n저는 조금 아쉬웠어요. 한 회만 더 있었으면",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/fitness/comments/1010/%EC%B2%AB_%ED%95%98%ED%94%84_%EB%A7%88%EB%9D%BC%ED%86%A4_%EC%99%84%EC%A3%BC%ED%96%88%EC%8A%B5%EB%8B%88%EB%8B%A4#comment-c11i",
+          "text": "dave 님이 내 댓글에 답글을 남겼어요2일 전\n\n첫 하프 마라톤 완주했습니다\n\n주 3회, 주말에 장거리 한 번이요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/books/comments/101e/%EC%98%AC%ED%95%B4_%EC%9D%BD%EC%9D%80_%EC%B1%85_%EC%A4%91%EC%97%90_%EC%A0%9C%EC%9D%BC_%EC%A2%8B%EC%95%98%EB%8D%98_%EC%84%B8_%EA%B6%8C#comment-c121",
+          "text": "dave 님이 내 글에 댓글을 남겼어요2일 전\n\n올해 읽은 책 중에 제일 좋았던 세 권\n\n과학책 제목 궁금해요!",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80%EC%A0%81%EC%9D%80_%EB%AD%94%EA%B0%80%EC%9A%94#comment-c10h",
+          "text": "dave 님이 내 댓글에 답글을 남겼어요3일 전\n\n코드 리뷰에서 가장 많이 받는 지적은 뭔가요?\n\n재현 테스트를 먼저 쓰면 고친 게 맞는지도 바로 확인되고요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80%EC%A0%81%EC%9D%80_%EB%AD%94%EA%B0%80%EC%9A%94#comment-c10b",
+          "text": "bob 님이 내 댓글에 답글을 남겼어요3일 전\n\n코드 리뷰에서 가장 많이 받는 지적은 뭔가요?\n\n맞아요. 결국 나눠서 해결했습니다.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/career/comments/1019/%EC%A0%95%EB%B3%B4%EC%B2%98%EB%A6%AC%EA%B8%B0%EC%82%AC_%EC%8B%A4%EA%B8%B0_%EA%B3%B5%EB%B6%80_%EC%96%B4%EB%96%BB%EA%B2%8C_%ED%95%98%EC%85%A8%EC%96%B4%EC%9A%94#comment-c11v",
+          "text": "dave 님이 내 글에 댓글을 남겼어요3일 전\n\n정보처리기사 실기 공부 어떻게 하셨어요?\n\n기출 위주로 세 번 돌렸어요. 코드 문제는 손으로 직접 써 보는 게 도움이 됐어요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80%EC%A0%81%EC%9D%80_%EB%AD%94%EA%B0%80%EC%9A%94#comment-c10g",
+          "text": "carol 님이 내 댓글에 답글을 남겼어요3일 전\n\n코드 리뷰에서 가장 많이 받는 지적은 뭔가요?\n\n이거 정말 중요해요. 같은 버그가 두 번 나오는 걸 막아줍니다.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/life/comments/101d/%EA%B0%80%EC%9D%84_%EC%B6%9C%EA%B7%BC%EB%A3%A9_%EB%8B%A4%EB%93%A4_%EC%96%B4%EB%96%BB%EA%B2%8C_%EC%9E%85%EC%9C%BC%EC%84%B8%EC%9A%94#comment-c120",
+          "text": "carol 님이 내 글에 댓글을 남겼어요4일 전\n\n가을 출근룩 다들 어떻게 입으세요?\n\n얇은 니트에 트렌치코트 조합을 자주 입어요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1000/%EA%B0%9C%EB%B0%9C_%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EC%9D%B4%EC%9A%A9_%EA%B7%9C%EC%B9%99_%ED%95%84%EB%8F%85#comment-c100",
+          "text": "dave 님이 내 글에 댓글을 남겼어요21일 전\n\n개발 커뮤니티 이용 규칙 (필독)\n\n오류 메시지를 글자로 붙여 달라는 거 정말 중요하죠. 검색도 되고요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/notice/comments/101k/Agora_%EC%98%A4%ED%94%88_%EC%95%88%EB%82%B4#comment-c129",
+          "text": "dave 님이 내 글에 댓글을 남겼어요26일 전\n\nAgora 오픈 안내\n\n커뮤니티는 누구나 만들 수 있나요?",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/notice/comments/101k/Agora_%EC%98%A4%ED%94%88_%EC%95%88%EB%82%B4#comment-c128",
+          "text": "bob 님이 내 글에 댓글을 남겼어요26일 전\n\nAgora 오픈 안내\n\n오픈 축하드려요!",
+          "ariaLabel": null,
+          "labelledBy": null
+        }
+      ]
+    },
+    "holds": {
+      "/c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%EB%A3%B0_mp4": {
+        "imageButtons": 0
+      },
+      "/c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9_%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C": {
+        "imageButtons": 0
+      },
+      "/messages/carol": {
+        "cancelButtons": 0,
+        "textareas": 1
+      },
+      "/messages/bob": {
+        "cancelButtons": 0,
+        "textareas": 1
+      },
+      "/c/notice": {
+        "memeButtons": 0
+      },
+      "/c/games": {
+        "memeButtons": 0
+      },
+      "/c/music/mod": {
+        "url": "http://54.180.42.43:8001/c/music/mod",
+        "reportLinks": [
+          "신고함"
+        ],
+        "bodyExcerpt": "운영 도구\nc/music 으로 돌아가기\n신고함\n활동 정지\n회원\n커뮤니티 설정\n처리 대기\n처리 완료\n\n처리할 신고가 없어요"
+      },
+      "/c/notice/mod": {
+        "url": "http://54.180.42.43:8001/c/notice/mod",
+        "reportLinks": [
+          "신고함"
+        ],
+        "bodyExcerpt": "운영 도구\nc/notice 으로 돌아가기\n신고함\n활동 정지\n회원\n커뮤니티 설정\n처리 대기\n처리 완료\n\n처리할 신고가 없어요"
+      }
+    }
+  },
+  "normal": {
+    "origin": "http://54.180.42.43:8000",
+    "titleLimit": {
+      "valueLength": 301,
+      "counters": [
+        "301/300"
+      ],
+      "draftDisabled": null
+    },
+    "popularAll": {
+      "selectedText": true,
+      "weekCopy": [
+        "추천 100개 이상 받은 글을 이번 주 추천순으로 모았어요. 모든 글 보기 →"
+      ]
+    },
+    "newMessageLimit": {
+      "valueLength": 1001,
+      "counters": [
+        "1001/1000"
+      ],
+      "sendDisabled": false
+    },
+    "replyLimit": {
+      "valueLength": 1001,
+      "counters": [
+        "1001/1000"
+      ],
+      "sendDisabled": false
+    },
+    "banReasonLimit": {
+      "valueLength": 101,
+      "label": null,
+      "bodyHasLimitCopy": true
+    },
+    "exploreGames": {
+      "countCopy": [
+        "커뮤니티 18곳"
+      ],
+      "gameCommunityLinks": [
+        {
+          "href": "/c/stocks",
+          "text": "주식·재테크"
+        },
+        {
+          "href": "/c/pets",
+          "text": "반려동물"
+        },
+        {
+          "href": "/c/games",
+          "text": "게임"
+        }
+      ]
+    },
+    "notifications": {
+      "links": [
+        {
+          "href": "/c/travel/comments/101n/%EA%B0%95%EC%9B%90%EB%8F%84_%EC%82%B0%EA%B3%A8%EC%97%90%EC%84%9C_%EC%B0%8D%EC%9D%80_%EB%B3%84_%EA%B6%A4%EC%A0%81_%ED%83%80%EC%9E%84%EB%9E%A9%EC%8A%A4#comment-c12e",
+          "text": "carol 님이 내 댓글에 답글을 남겼어요1개월 전\n\n강원도 산골에서 찍은 별 궤적 타임랩스\n\n안반데기예요. 새벽엔 영하라 핫팩 필수!",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/100b/%EC%8A%A4%ED%86%A0%EB%A6%AC_%EC%A2%8B%EC%9D%80_%EC%9D%B8%EB%94%94_%EA%B2%8C%EC%9E%84_%EC%B6%94%EC%B2%9C_%EB%B6%80%ED%83%81%EB%93%9C%EB%A0%A4%EC%9A%94#comment-c10s",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1개월 전\n\n스토리 좋은 인디 게임 추천 부탁드려요\n\n저는 등대지기 이야기 게임이 아직도 생각나요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/100b/%EC%8A%A4%ED%86%A0%EB%A6%AC_%EC%A2%8B%EC%9D%80_%EC%9D%B8%EB%94%94_%EA%B2%8C%EC%9E%84_%EC%B6%94%EC%B2%9C_%EB%B6%80%ED%83%81%EB%93%9C%EB%A0%A4%EC%9A%94#comment-c10r",
+          "text": "bob 님이 내 글에 댓글을 남겼어요1개월 전\n\n스토리 좋은 인디 게임 추천 부탁드려요\n\n탐험하면서 편지를 모으는 류의 게임 좋아하시면 꼭 해보세요. 두세 시간이면 끝나요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/101g/%EC%83%88%EB%A1%9C_%EB%A7%9E%EC%B6%98_%EC%B1%85%EC%83%81_%EC%84%B8%ED%8C%85_%EC%9E%90%EB%9E%91%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c125",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1개월 전\n\n새로 맞춘 책상 세팅 자랑합니다\n\n선 정리 비결 좀 알려 주세요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/games/comments/101g/%EC%83%88%EB%A1%9C_%EB%A7%9E%EC%B6%98_%EC%B1%85%EC%83%81_%EC%84%B8%ED%8C%85_%EC%9E%90%EB%9E%91%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c123",
+          "text": "bob 님이 내 글에 댓글을 남겼어요1개월 전\n\n새로 맞춘 책상 세팅 자랑합니다\n\n스피커 어디 건가요? 디자인 예쁘네요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/photo/comments/101b/%ED%83%80%EC%9D%B4%EB%B0%8D_%EB%A7%9E%EC%B6%94%EB%8A%90%EB%9D%BC_%EC%8A%A4%EB%AC%B4_%EB%B2%88_%EB%9B%B0%EC%97%88%EC%8A%B5%EB%8B%88%EB%8B%A4#comment-c11y",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1개월 전\n\n타이밍 맞추느라 스무 번 뛰었습니다\n\n구도 너무 좋아요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/travel/comments/100k/%EC%A0%9C%EC%A3%BC_3%EB%B0%95_4%EC%9D%BC_%EB%8F%99%EC%84%A0_%EA%B3%B5%EC%9C%A0%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c10x",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1개월 전\n\n제주 3박 4일 동선 공유합니다\n\n셋째 날 서쪽 일몰 명소는 어디 가셨어요?",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/fitness/comments/1011/%ED%97%AC%EC%8A%A4%EC%9E%A5_%EC%B2%98%EC%9D%8C_%EB%93%B1%EB%A1%9D%ED%96%88%EB%8A%94%EB%8D%B0_%EB%A3%A8%ED%8B%B4%EC%9D%84_%EC%96%B4%EB%96%BB%EA%B2%8C_%EC%A7%9C%EC%95%BC_%ED%95%A0%EA%B9%8C%EC%9A%94#comment-c11k",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1개월 전\n\n헬스장 처음 등록했는데 루틴을 어떻게 짜야 할까요?\n\n처음엔 PT 몇 번 받고 기구 사용법을 익히는 게 제일 빨라요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/travel/comments/100k/%EC%A0%9C%EC%A3%BC_3%EB%B0%95_4%EC%9D%BC_%EB%8F%99%EC%84%A0_%EA%B3%B5%EC%9C%A0%ED%95%A9%EB%8B%88%EB%8B%A4#comment-c10w",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1개월 전\n\n제주 3박 4일 동선 공유합니다\n\n동선 너무 좋네요. 저장해 갑니다.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/music/comments/100w/%EC%84%9C%EB%A5%B8_%EB%84%98%EC%96%B4%EC%84%9C_%ED%94%BC%EC%95%84%EB%85%B8_%EB%B0%B0%EC%9A%B0%EA%B8%B0_%EC%8B%9C%EC%9E%91%ED%96%88%EC%96%B4%EC%9A%94#comment-c11c",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1개월 전\n\n서른 넘어서 피아노 배우기 시작했어요\n\n멋져요! 어떤 곡부터 연습하셨어요?",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/gadgets/comments/1016/%EB%AC%B4%EC%84%A0_%EC%9D%B4%EC%96%B4%ED%8F%B0_6%EA%B0%9C%EC%9B%94_%EC%8D%A8_%EB%B3%B8_%ED%9B%84%EA%B8%B0#comment-c11s",
+          "text": "bob 님이 내 글에 댓글을 남겼어요1개월 전\n\n무선 이어폰 6개월 써 본 후기\n\n통화 품질 아쉬운 거 공감해요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/photo/comments/101a/%EB%B6%81%EC%9C%A0%EB%9F%BD_%EC%97%AC%ED%96%89%EC%97%90%EC%84%9C_%EC%B0%8D%EC%9D%80_%EB%B0%A4%ED%95%98%EB%8A%98#comment-c11x",
+          "text": "carol 님이 내 댓글에 답글을 남겼어요1개월 전\n\n북유럽 여행에서 찍은 밤하늘\n\n사진보다 흐릿한데 움직이는 게 신기해요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/ask/comments/100q/%EC%9E%90%EC%B7%A8_%EC%B2%AB_%EB%8B%AC_%EC%83%9D%ED%99%9C%EB%B9%84_%EC%96%BC%EB%A7%88%EB%82%98_%EB%93%9C%EB%82%98%EC%9A%94#comment-c112",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1개월 전\n\n자취 첫 달 생활비 얼마나 드나요?\n\n월세 빼고 식비·공과금·통신비 합쳐서 70만 원 정도 잡으시면 돼요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/movies/comments/100v/%EC%8A%A4%ED%8F%AC_%EC%9D%B4%EB%B2%88_%EC%A3%BC_%EB%93%9C%EB%9D%BC%EB%A7%88_%EB%A7%88%EC%A7%80%EB%A7%89_%ED%9A%8C_%EA%B2%B0%EB%A7%90_%EC%96%B4%EB%96%BB%EA%B2%8C_%EB%B3%B4%EC%85%A8%EC%96%B4%EC%9A%94#comment-c11b",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1개월 전\n\n[스포] 이번 주 드라마 마지막 회 결말 어떻게 보셨어요?\n\n저는 조금 아쉬웠어요. 한 회만 더 있었으면",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/fitness/comments/1010/%EC%B2%AB_%ED%95%98%ED%94%84_%EB%A7%88%EB%9D%BC%ED%86%A4_%EC%99%84%EC%A3%BC%ED%96%88%EC%8A%B5%EB%8B%88%EB%8B%A4#comment-c11i",
+          "text": "dave 님이 내 댓글에 답글을 남겼어요1개월 전\n\n첫 하프 마라톤 완주했습니다\n\n주 3회, 주말에 장거리 한 번이요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/books/comments/101e/%EC%98%AC%ED%95%B4_%EC%9D%BD%EC%9D%80_%EC%B1%85_%EC%A4%91%EC%97%90_%EC%A0%9C%EC%9D%BC_%EC%A2%8B%EC%95%98%EB%8D%98_%EC%84%B8_%EA%B6%8C#comment-c121",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1개월 전\n\n올해 읽은 책 중에 제일 좋았던 세 권\n\n과학책 제목 궁금해요!",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80%EC%A0%81%EC%9D%80_%EB%AD%94%EA%B0%80%EC%9A%94#comment-c10h",
+          "text": "dave 님이 내 댓글에 답글을 남겼어요1개월 전\n\n코드 리뷰에서 가장 많이 받는 지적은 뭔가요?\n\n재현 테스트를 먼저 쓰면 고친 게 맞는지도 바로 확인되고요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80%EC%A0%81%EC%9D%80_%EB%AD%94%EA%B0%80%EC%9A%94#comment-c10b",
+          "text": "bob 님이 내 댓글에 답글을 남겼어요1개월 전\n\n코드 리뷰에서 가장 많이 받는 지적은 뭔가요?\n\n맞아요. 결국 나눠서 해결했습니다.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/career/comments/1019/%EC%A0%95%EB%B3%B4%EC%B2%98%EB%A6%AC%EA%B8%B0%EC%82%AC_%EC%8B%A4%EA%B8%B0_%EA%B3%B5%EB%B6%80_%EC%96%B4%EB%96%BB%EA%B2%8C_%ED%95%98%EC%85%A8%EC%96%B4%EC%9A%94#comment-c11v",
+          "text": "dave 님이 내 글에 댓글을 남겼어요1개월 전\n\n정보처리기사 실기 공부 어떻게 하셨어요?\n\n기출 위주로 세 번 돌렸어요. 코드 문제는 손으로 직접 써 보는 게 도움이 됐어요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1005/%EC%BD%94%EB%93%9C_%EB%A6%AC%EB%B7%B0%EC%97%90%EC%84%9C_%EA%B0%80%EC%9E%A5_%EB%A7%8E%EC%9D%B4_%EB%B0%9B%EB%8A%94_%EC%A7%80%EC%A0%81%EC%9D%80_%EB%AD%94%EA%B0%80%EC%9A%94#comment-c10g",
+          "text": "carol 님이 내 댓글에 답글을 남겼어요1개월 전\n\n코드 리뷰에서 가장 많이 받는 지적은 뭔가요?\n\n이거 정말 중요해요. 같은 버그가 두 번 나오는 걸 막아줍니다.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/life/comments/101d/%EA%B0%80%EC%9D%84_%EC%B6%9C%EA%B7%BC%EB%A3%A9_%EB%8B%A4%EB%93%A4_%EC%96%B4%EB%96%BB%EA%B2%8C_%EC%9E%85%EC%9C%BC%EC%84%B8%EC%9A%94#comment-c120",
+          "text": "carol 님이 내 글에 댓글을 남겼어요1개월 전\n\n가을 출근룩 다들 어떻게 입으세요?\n\n얇은 니트에 트렌치코트 조합을 자주 입어요",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/dev/comments/1000/%EA%B0%9C%EB%B0%9C_%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EC%9D%B4%EC%9A%A9_%EA%B7%9C%EC%B9%99_%ED%95%84%EB%8F%85#comment-c100",
+          "text": "dave 님이 내 글에 댓글을 남겼어요2개월 전\n\n개발 커뮤니티 이용 규칙 (필독)\n\n오류 메시지를 글자로 붙여 달라는 거 정말 중요하죠. 검색도 되고요.",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/notice/comments/101k/Agora_%EC%98%A4%ED%94%88_%EC%95%88%EB%82%B4#comment-c129",
+          "text": "dave 님이 내 글에 댓글을 남겼어요2개월 전\n\nAgora 오픈 안내\n\n커뮤니티는 누구나 만들 수 있나요?",
+          "ariaLabel": null,
+          "labelledBy": null
+        },
+        {
+          "href": "/c/notice/comments/101k/Agora_%EC%98%A4%ED%94%88_%EC%95%88%EB%82%B4#comment-c128",
+          "text": "bob 님이 내 글에 댓글을 남겼어요2개월 전\n\nAgora 오픈 안내\n\n오픈 축하드려요!",
+          "ariaLabel": null,
+          "labelledBy": null
+        }
+      ]
+    },
+    "holds": {
+      "/c/memes/comments/101m/%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8_%EC%84%A4%EC%B9%98%ED%95%A0_%EB%95%8C_%EA%B5%AD%EB%A3%B0_mp4": {
+        "imageButtons": 0
+      },
+      "/c/games/comments/100a/%EC%98%A4%ED%94%88%EC%9B%94%EB%93%9C_RPG_%ED%99%95%EC%9E%A5%ED%8C%A9_%EC%97%94%EB%94%A9_%EB%B3%B4%EA%B3%A0_%EC%99%94%EC%8A%B5%EB%8B%88%EB%8B%A4_%EC%8A%A4%ED%8F%AC_%EC%97%86%EC%9D%8C": {
+        "imageButtons": 0
+      },
+      "/messages/carol": {
+        "cancelButtons": 0,
+        "textareas": 1
+      },
+      "/messages/bob": {
+        "cancelButtons": 0,
+        "textareas": 1
+      },
+      "/c/notice": {
+        "memeButtons": 0
+      },
+      "/c/games": {
+        "memeButtons": 0
+      },
+      "/c/music/mod": {
+        "url": "http://54.180.42.43:8000/c/music/mod",
+        "reportLinks": [
+          "신고함"
+        ],
+        "bodyExcerpt": "운영 도구\nc/music 으로 돌아가기\n신고함\n활동 정지\n회원\n커뮤니티 설정\n처리 대기\n처리 완료\n\n처리할 신고가 없어요"
+      },
+      "/c/notice/mod": {
+        "url": "http://54.180.42.43:8000/c/notice/mod",
+        "reportLinks": [
+          "신고함"
+        ],
+        "bodyExcerpt": "운영 도구\nc/notice 으로 돌아가기\n신고함\n활동 정지\n회원\n커뮤니티 설정\n처리 대기\n처리 완료\n\n처리할 신고가 없어요"
+      }
+    }
+  },
+  "mobileDefect": {
+    "placeholder": "Agora 검색",
+    "clientWidth": 68,
+    "scrollWidth": 68,
+    "bounding": {
+      "x": 108,
+      "y": 8,
+      "width": 70,
+      "height": 40,
+      "top": 8,
+      "right": 178,
+      "bottom": 48,
+      "left": 108
+    },
+    "fontSize": "14px"
+  },
+  "mobileNormal": {
+    "placeholder": "Agora 검색",
+    "clientWidth": 68,
+    "scrollWidth": 68,
+    "bounding": {
+      "x": 108,
+      "y": 8,
+      "width": 70,
+      "height": 40,
+      "top": 8,
+      "right": 178,
+      "bottom": 48,
+      "left": 108
+    },
+    "fontSize": "14px"
+  }
+}
