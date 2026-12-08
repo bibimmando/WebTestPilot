@@ -25,17 +25,22 @@ before(async () => {
     if (req.method !== 'GET') { posts.push(`${req.method} ${req.url}`); return res.end('ok'); }
     // 허용 origin 밖으로 보내는 리다이렉트(정책 위반 기록용)
     if (req.url === '/away') { res.writeHead(302, { location: 'http://localhost:9/' }); return res.end(); }
+    if (req.url === '/review-preferences') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end('<main><h1>설정 검토</h1><output>검토 결과: 저장 누락</output></main>');
+    }
     if (req.url === '/test-preferences') {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       return res.end(`<!doctype html><html lang="ko"><title>보기 설정</title><main>
         <h1>보기 설정</h1>
-        <label>접근 코드 <input type="password"></label>
+        <label>접근 코드 <input type="password" role="searchbox"></label>
         <input type="text" placeholder="비밀번호 확인">
         <label>표시 이름 <input type="text"></label>
         <label>모드 <select><option>읽기 전용</option><option>편집</option></select></label>
         <p>저장 결과에 선택한 모드를 표시합니다.</p>
-        <button onclick="document.querySelector('output').textContent='저장 결과: 읽기 전용'">설정 저장</button>
-        <output aria-live="polite"></output>
+        <p id="prompt">저장하기 전 안내</p>
+        <button onclick="document.getElementById('prompt').remove(); document.querySelector('output').textContent='저장 결과: 읽기 전용'; fetch('/api/preferences', { method: 'POST' }).catch(() => {})">설정 저장</button>
+        <section aria-label="저장 결과 영역"><output aria-live="polite">이전 모드: 편집</output></section>
       </main></html>`);
     }
     try {
@@ -1104,7 +1109,7 @@ test('report_issue: 받은 화면에 있는 글자를 인용하면 URL·인용·
     o => { out = o; return [{ name: 'submit_plan', input: { scenarios: [], unplanned: [], observations: [{ page: origin + '/list.html', note: issue.note }] } satisfies Draft }]; },
   ]);
   assert.match(out, /보고했습니다\(1건째\)/);
-  assert.match(out, /지금까지 받은 화면에 없습니다/);
+  assert.match(out, /지금 화면에 없는 글자입니다/);
   const issues = r.plan!.observations.filter(x => x.evidence);
   assert.equal(issues.length, 1);
   assert.equal(issues[0].kind, 'bug');
@@ -1119,30 +1124,50 @@ test('report_issue: 받은 화면에 있는 글자를 인용하면 URL·인용·
 
 test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 남기고 비밀번호를 가린다', async () => {
   const url = origin + '/test-preferences';
+  const reviewUrl = origin + '/review-preferences';
   const runs = fileURLToPath(new URL('../runs/', import.meta.url));
   mkdirSync(runs, { recursive: true });
   const outDir = mkdtempSync(join(runs, 'test-issue-'));
   const secrets = ['example-password', 'example-confirmation'];
-  const issue = { note: '편집 모드를 선택했지만 저장 결과는 읽기 전용으로 표시됨', quote: '저장 결과: 읽기 전용', expected: '저장 결과에 편집 모드가 표시된다.',
-    basis: { kind: 'screen', detail: '저장 결과에 선택한 모드를 표시합니다.' } };
+  const issue = { note: '편집 모드를 선택했지만 저장 결과는 읽기 전용으로 표시됨', quote: '저장 결과:   읽기 전용', expected: '저장 결과에 편집 모드가 표시된다.',
+    basis: { kind: 'compare', detail: '저장 전에는 이전 모드: 편집, 저장 뒤에는 저장 결과: 읽기 전용' } };
+  const rejected = ['저장하기 전 안내', '이전 모드: 편집', 'POST /api/preferences', secrets[0], secrets[1]];
+  let afterSave = '', reports = '';
   const r = await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: url, requirements: [], maxPages: 1,
     model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 12, outDir, send: scripted([
       () => [{ name: 'navigate', input: { url: 'http://[' } }, { name: 'viewport', input: { size: 'mobile' } },
         { name: 'restart', input: { url } }, { name: 'snapshot', input: {} }],
-      (_, all) => [{ name: 'fill', input: { ref: ref(recent(all), 'textbox "접근 코드"'), value: secrets[0] } },
+      (_, all) => [{ name: 'fill', input: { ref: ref(recent(all), 'searchbox "접근 코드"'), value: secrets[0] } },
         { name: 'fill', input: { ref: ref(recent(all), 'textbox "비밀번호 확인"'), value: secrets[1] } },
         { name: 'press', input: { key: 'KeyX' } },
         { name: 'fill', input: { ref: ref(recent(all), 'textbox "표시 이름"'), value: '팀 계정' } },
         { name: 'select', input: { ref: ref(recent(all), 'combobox "모드"'), value: '편집' } },
         { name: 'click', input: { ref: ref(recent(all), 'button "설정 저장"') } }],
-      () => [{ name: 'report_issue', input: issue }, { name: 'press', input: { key: 'Tab' } }],
-      () => [{ name: 'report_issue', input: { ...issue, note: '다른 시점의 관찰' } }],
+      out => {
+        afterSave = out;
+        return [...rejected.map(quote => ({ name: 'report_issue', input: { ...issue, quote } })),
+          { name: 'report_issue', input: issue }, { name: 'press', input: { key: 'Tab' } }];
+      },
+      out => {
+        reports = out;
+        return [{ name: 'report_issue', input: { ...issue, note: '다른 시점의 관찰', quote: '팀 계정' } },
+          { name: 'navigate', input: { url: reviewUrl } }];
+      },
+      () => [{ name: 'report_issue', input: { ...issue, note: '검토 페이지에도 설정이 빠짐', quote: '검토 결과: 저장 누락' } }],
     ]) });
   assert.equal(r.stop, 'no_submit');
   assert.equal(r.plan, undefined);
-  assert.equal(r.observations.length, 2);
-  const [first, second] = r.observations.map(o => o.evidence!);
+  for (const text of rejected.slice(0, 3)) assert.ok(afterSave.includes(text), `${text}\n${afterSave}`);
+  assert.ok(secrets.every(secret => !afterSave.includes(secret)), '행동 결과에서도 비밀번호를 가린다');
+  assert.equal(reports.match(/지금 화면에 없는 글자입니다/g)?.length, rejected.length);
+  assert.equal(r.observations.length, 3);
+  const [first, second, third] = r.observations.map(o => o.evidence!);
   assert.equal(first.expected, issue.expected);
+  assert.equal(first.quote, '저장 결과: 읽기 전용');
+  assert.match(first.excerpt!, /저장 결과 영역[^]*저장 결과: 읽기 전용/);
+  assert.ok(first.excerpt!.length <= 400);
+  assert.equal(second.quote, '팀 계정');
+  assert.match(second.excerpt!, /textbox "표시 이름".*팀 계정/);
   assert.deepEqual(first.basis, issue.basis);
   assert.deepEqual(first.steps!.map(s => s.op), ['navigate', 'navigate', 'viewport', 'restart', 'fill', 'fill', 'press', 'fill', 'select', 'click']);
   assert.deepEqual(first.steps![1], { op: 'navigate', uncertain: true });
@@ -1158,6 +1183,8 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
     { op: 'click', target: '설정 저장', url },
   ]);
   assert.deepEqual(second.steps, [...first.steps!, { op: 'press', value: 'Tab', url }]);
+  assert.equal(third.url, reviewUrl);
+  assert.deepEqual(third.steps, [...second.steps!, { op: 'navigate', url: reviewUrl }]);
   assert.ok(secrets.every(secret => !JSON.stringify(r.observations).includes(secret)));
   assert.ok(first.shot && existsSync(join(outDir, first.shot)));
 });

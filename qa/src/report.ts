@@ -14,7 +14,7 @@ import type { RunResult } from './run.ts';
 import type { SiteMap } from './sitemap.ts';
 import { MOBILE, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
 import { lostReturnLinks, pathOf } from './sitemap.ts';
-import { covers } from './explore.ts';
+import { covers, maskPasswordLines } from './explore.ts';
 import { siteStructure } from './structure.ts';
 import { ruleOf } from './rules.ts';
 
@@ -237,23 +237,55 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8'));
 /** 관찰 메모의 근거: 메모가 인용한 글자(따옴표 안 문구, 12/34 같은 카운터, 요청 경로) 중 그 메모를 낸 대화가 받은 화면 기록에 있던 것 */
 export type Ground = { quotes: string[]; total: number; url?: string; line?: string };
 type Turn = { request?: { messages?: { role: string; content: unknown }[] }; response?: unknown };
+type LogBlock = { type?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; content?: unknown };
+const SCREEN_ACTIONS = new Set(['click', 'fill', 'select', 'press', 'navigate', 'restart', 'viewport']);
+const SCREEN_LINE = /^\s*(?:- [a-z][\w-]*(?=[: \[]|$)|\/[\w-]+:)/;
+
+function screenBlock(text: string, tool?: string): { lines: string[]; url?: string } | undefined {
+  const lines = text.split(/\r?\n/);
+  const url = lines[0].match(/\. 현재 URL: (\S+)$/)?.[1];
+  let body: string[];
+  if (url && (!tool || SCREEN_ACTIONS.has(tool))) {
+    const start = lines.findIndex(line => line === '바뀐 화면:' || /^바뀐 부분\(.*\):$/.test(line));
+    if (start < 0) return undefined;
+    body = lines.slice(start + 1);
+    if (lines[start] !== '바뀐 화면:') {
+      // 추가된 하위 트리와 변경 후 줄만 화면 본문이다. 변경 전·제거·위치 안내 줄은 제외한다.
+      body = body.flatMap(line => line.startsWith('  → ') ? [`- ${line.slice(4)}`] : line.startsWith('  ') ? [line] : []);
+    }
+  } else if ((!tool || tool === 'snapshot') && SCREEN_LINE.test(lines[0])) body = lines;
+  else return undefined;
+  return { url, lines: maskPasswordLines(body.filter(line => SCREEN_LINE.test(line)).map(line => line.replace(
+    / \((?:이 대화에서 이미 본 것과|행동 전과) 같은 \d+줄, ref 그대로 사용 가능\. 펼치려면 snapshot ref=[^)]+\)$/, ''))) };
+}
+
 /**
- * 메모를 제출한 탐색 턴을 찾아, 메모가 인용한 글자가 그 대화의 도구 결과(모델이 받은 snapshot·행동 결과)에 있었는지 본다(모델 없음).
- * 관찰은 글자만 제출돼 근거가 없었다. 기록에 남은 화면으로 사후에 근거를 붙인다. 메모를 낸 턴을 못 찾으면 undefined.
+ * 메모 앞부분이 유일하게 나온 응답을 찾아, 그 대화의 화면 본문에서 사후에 참고용 인용을 찾는다.
  */
 export function groundNote(note: string, turns: Turn[], said = turns.map(t => JSON.stringify(t.response ?? ''))): Ground | undefined {
   const head = JSON.stringify(note.slice(0, 40)).slice(1, -1);
+  if (!head) return undefined;
   const i = said.findIndex(r => r.includes(head));
-  if (i < 0) return undefined;
-  const texts = (turns[i].request?.messages ?? []).flatMap(m => m.role === 'user' && Array.isArray(m.content)
-    ? (m.content as { type?: string; content?: unknown }[]).filter(c => c.type === 'tool_result').map(c => typeof c.content === 'string' ? c.content
-      : Array.isArray(c.content) ? (c.content as { text?: string }[]).map(x => x.text ?? '').join(' ') : '') : []);
+  if (i < 0 || said.some((r, j) => j > i && r.includes(head))) return undefined;
+  const tools = new Map<string, string>();
+  const screens: { lines: string[]; url?: string }[] = [];
+  for (const message of turns[i].request?.messages ?? []) {
+    if (!Array.isArray(message.content)) continue;
+    for (const block of message.content as LogBlock[]) {
+      if (message.role === 'assistant' && block.type === 'tool_use' && block.id && block.name) tools.set(block.id, block.name);
+      if (message.role !== 'user' || block.type !== 'tool_result' || block.is_error) continue;
+      const text = typeof block.content === 'string' ? block.content : Array.isArray(block.content)
+        ? (block.content as { type?: string; text?: string }[]).filter(part => part.type === 'text').map(part => part.text ?? '').join('\n') : '';
+      const screen = screenBlock(text, tools.get(block.tool_use_id ?? ''));
+      if (screen) screens.push(screen);
+    }
+  }
   const wanted = [...new Set([...[...note.matchAll(/['"‘“]([^'"’”]{2,60})['"’”]/g)].map(m => m[1].replace(/^[.… ]+|[.… ]+$/g, '')).filter(q => q.length >= 2),
     ...note.match(/\d+\/\d+/g) ?? [], ...note.match(/(?:GET|POST|PATCH|PUT|DELETE) \/[^\s)]+/g) ?? []])];
-  const quotes = wanted.filter(q => texts.some(t => t.includes(q)));
-  const at = quotes.length ? texts.findLast(t => t.includes(quotes[0])) : undefined;
-  const url = at?.match(/현재 URL: (\S+)/)?.[1];
-  return { quotes, total: wanted.length, ...(url ? { url } : {}), ...(at ? { line: at.split('\n').find(l => l.includes(quotes[0]))!.trim().slice(0, 200) } : {}) };
+  const quotes = wanted.filter(q => screens.some(screen => screen.lines.some(line => line.includes(q))));
+  const at = quotes.length ? screens.findLast(screen => screen.lines.some(line => line.includes(quotes[0]))) : undefined;
+  const line = at?.lines.find(line => line.includes(quotes[0]));
+  return { quotes, total: wanted.length, ...(at?.url ? { url: at.url } : {}), ...(line ? { line: line.trim().slice(0, 200) } : {}) };
 }
 
 const ROLE_TEXT: Record<string, string> = { link: '링크', button: '버튼', textbox: '입력칸', searchbox: '검색칸', checkbox: '체크박스', radio: '라디오 버튼', combobox: '선택 상자',
@@ -563,14 +595,20 @@ type Note = Pick<Observation, 'note' | 'evidence'> & { bug: boolean; checkedBy: 
 /**
  * 같은 페이지의 비슷한 관찰 메모를 하나로 합친다. 탐색 대화와 확인 대화가 같은 관찰을 다시 적어 부록이 길고 겹쳤다(집터 12/1: 79건).
  * 글자 두 개 묶음의 겹침(Jaccard)이 threshold 이상이면 같은 메모로 본다.
- * 증거가 있는 메모를 우선하고, 증거 유무가 같으면 더 긴 메모의 필드를 통째로 남긴다.
+ * 즉시 보고의 주소·인용이 다르면 각각 남긴다. 합칠 때는 증거가 있는 메모를 우선하고, 증거 유무가 같으면 더 긴 메모의 필드를 통째로 남긴다.
  */
 export function mergeNotes<T extends Note>(notes: T[], threshold = 0.5): (T & { merged: number })[] {
   const grams = (s: string) => { const t = s.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase(); return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2))); };
   const out: { representative: T; bug: boolean; checkedBy: string[]; merged: number; g: Set<string> }[] = [];
   for (const n of notes) {
     const g = grams(n.note);
-    const hit = out.find(o => { let k = 0; for (const x of g) if (o.g.has(x)) k++; return k / ((g.size + o.g.size - k) || 1) >= threshold; });
+    const hit = out.find(o => {
+      const a = o.representative.evidence, b = n.evidence;
+      if (a && b && (a.url !== b.url || a.quote !== b.quote)) return false;
+      let k = 0;
+      for (const x of g) if (o.g.has(x)) k++;
+      return k / ((g.size + o.g.size - k) || 1) >= threshold;
+    });
     if (!hit) { out.push({ representative: n, bug: n.bug, checkedBy: n.checkedBy, merged: 0, g }); continue; }
     hit.merged++;
     hit.bug ||= n.bug;
@@ -900,10 +938,10 @@ export function renderHtml(rep: Report, dir: string): string {
     : x.check ? esc(checkText(x.check as unknown as Check, targetOf(x))) : esc(plainTitle(x.title));
 
   const groundText = (o: Report['observations'][number]) => {
-    if (o.evidence) return `본 순간 보고: "${esc(o.evidence.quote)}" <span class="small">${esc(host(o.evidence.url))}</span>`;
+    if (o.evidence) return `본 순간 보고: "${esc(o.evidence.quote)}" <span class="small">${esc(host(o.evidence.url))}</span>${o.evidence.excerpt ? `<p class="small">${esc(o.evidence.excerpt).replaceAll('\n', '<br>')}</p>` : ''}`;
     const g = o.ground;
-    if (!g) return '<span class="muted">탐색 기록에서 이 메모를 낸 대화를 찾지 못함</span>';
-    if (g.quotes.length) return `화면 기록에서 확인: ${g.quotes.map(q => `"${esc(q)}"`).join(', ')}${g.total > g.quotes.length ? ` <span class="small">(인용 ${g.total}개 중 ${g.quotes.length}개)</span>` : ''}${g.line ? `<p class="small">${esc(g.line)}${g.url ? ` — ${esc(host(g.url))}` : ''}</p>` : ''}`;
+    if (!g) return '<span class="muted">근거 미확인</span>';
+    if (g.quotes.length) return `탐색 기록 일치(참고): ${g.quotes.map(q => `"${esc(q)}"`).join(', ')}${g.total > g.quotes.length ? ` <span class="small">(인용 ${g.total}개 중 ${g.quotes.length}개)</span>` : ''}${g.line ? `<p class="small">${esc(g.line)}${g.url ? ` — ${esc(host(g.url))}` : ''}</p>` : ''}`;
     return `<span class="muted">${g.total ? `메모가 인용한 글자 ${g.total}개를 화면 기록에서 찾지 못함` : '메모에 인용한 화면 글자가 없어 기록으로 확인하지 못함'}</span>`;
   };
   const operation: Record<ObservationStep['op'], string> = {
@@ -989,7 +1027,7 @@ export function renderHtml(rep: Report, dir: string): string {
     ${[...holdGroups.values()].map((xs, k) => { const x = xs[0], ps = pagesOf(xs); return `<div class="hold"><p class="hh"><span class="light">${k + 1}</span> <b>${esc(holdTarget(x))}</b> <span class="small">${pageList(ps)} ${ps.length}곳</span></p>
       ${kv([['기대 동작', holdExpected(x)], ['실제 동작', actValue(x)], ['보류 이유', esc(holdText(x.reason))], ['재현 방법', steps(x.steps)]])}${shot(x)}</div>`; }).join('') || (heldObs.length ? '' : '<p class="empty">없음</p>')}
     ${heldObs.length ? `<h3 class="sub">탐색 중 본 결함 후보 <b>${heldObs.length}건</b> <span class="small">실행 판정 없음</span></h3>
-      <p class="small">탐색 AI가 화면에서 기대와 어긋난다고 보고한 항목이다. 관찰 자체는 실행 판정 없이 사람의 확인을 기다린다. "본 순간 보고"는 탐색 도중 화면 글자를 인용한 기록이고, "화면 기록에서 확인"은 메모의 인용이 해당 대화의 화면 기록에서 발견됐다는 뜻이다.</p>
+      <p class="small">탐색 AI가 화면에서 기대와 어긋난다고 보고한 항목이다. 관찰 자체는 실행 판정 없이 사람의 확인을 기다린다. "본 순간 보고"는 보고 시점의 화면 인용이고, "탐색 기록 일치(참고)"는 해당 대화의 과거 화면에서 찾은 인용이다.</p>
       ${heldObs.map((o, k) => observationCard(o, holdGroups.size + k + 1)).join('')}` : ''}
     ${qs.length ? `<div class="qbox"><p class="strong">답을 기다리는 업무 규칙 질문</p>${qs.map(q => `<p>${esc(q.question)}${q.overLimit ? ' (질문 한도 초과: 규칙 미확인)' : ''}</p><ul>${q.options.map(o => `<li>${esc(o)}</li>`).join('')}</ul>`).join('')}</div>` : ''}
     </section>

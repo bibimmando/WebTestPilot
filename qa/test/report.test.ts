@@ -316,7 +316,7 @@ test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료
   const dir = mkdtempSync(join(runs, 'test-observations-'));
   const page = 'http://other.test/result';
   const issue = { page, note: '저장 결과가 0으로 표시됨', kind: 'bug', evidence: { url: page, quote: '저장 결과 0', expected: '저장 결과는 1이어야 한다.',
-    basis: { kind: 'requirement', detail: 'R3' }, shotError: '시간 초과', steps: [
+    basis: { kind: 'requirement', detail: 'R3' }, excerpt: '- region "저장 결과":\n  - status: 저장 결과 0', shotError: '시간 초과', steps: [
       { op: 'navigate', url }, { op: 'viewport', value: 'mobile', url }, { op: 'click', target: '옵션 열기', url }, { op: 'click', target: '기록 추가', url },
       { op: 'navigate', url: page }, { op: 'click', uncertain: true }, { op: 'press', value: 'Enter', url: page },
     ] } };
@@ -336,7 +336,7 @@ test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료
   const html = readFileSync(join(dir, 'report.html'), 'utf8');
   const card = html.slice(html.indexOf('탐색 중 본 결함 후보 <b>'), html.indexOf('A 판정하지 못한 항목'));
   for (const text of ['기대 동작', issue.evidence.expected, '요구사항 R3', '실제 동작', issue.note, '근거', '본 순간 보고', '재현 방법',
-    '보고 시점 촬영 실패: 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기']) assert.ok(card.includes(text), text);
+    '보고 시점 촬영 실패: 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기', 'region &quot;저장 결과&quot;']) assert.ok(card.includes(text), text);
   assert.match(card, /<details[^>]*>[^]*기록 추가[^]*<\/details>/);
   assert.match(html, /실행 검사 0개/);
   assert.match(html, /no_submit[^<]*계획 제출 없이 탐색 종료/);
@@ -379,6 +379,9 @@ test('관찰 병합: 대표 메모의 본문·페이지·인용·사진이 한 �
     checkedBy: ['S2'], ground: undefined, evidence: { url: url + '?after', quote: '합계 7', shot: 'explore-shots/result.png' } };
   const longer = { ...original, note: supported.note + ' 검토 중 다른 메모를 보탰음.', page: url + '?later', checkedBy: [] };
   assert.deepEqual(mergeNotes([original, supported, longer]), [{ ...supported, merged: 2, checkedBy: ['S1', 'S2'] }]);
+  const other = { ...supported, note: note + '. 배송비가 3으로 표시됨.', checkedBy: ['S2'],
+    evidence: { ...supported.evidence, quote: '배송비 3', shot: 'explore-shots/fee.png' } };
+  assert.deepEqual(mergeNotes([supported, other]), [{ ...supported, merged: 0 }, { ...other, merged: 0 }]);
 });
 
 test('보류 카드: 같은 도메인의 서로 다른 페이지에서 본 이상은 각각 남긴다', () => {
@@ -403,7 +406,7 @@ test('관찰 근거: 메모를 낸 탐색 턴을 찾아, 메모가 인용한 글
   const note = "자기소개 201자가 받아들여지고 카운터가 201/200, 안내 '최대 200자'인데 저장(PATCH /api/me)됨";
   const turns = [
     { request: { messages: [{ role: 'user', content: '시작' }] }, response: { content: [{ type: 'text', text: '다른 말' }] } },
-    { request: { messages: [{ role: 'user', content: [{ type: 'tool_result', content: '입력함. 현재 URL: http://x/settings\n- generic [ref=e9]: 201/200\n- text: 최대 200자' }] }] },
+    { request: { messages: [{ role: 'user', content: [{ type: 'tool_result', content: '입력함. 현재 URL: http://x/settings\n바뀐 화면:\n- generic [ref=e9]: 201/200\n- text: 최대 200자' }] }] },
       response: { content: [{ type: 'tool_use', name: 'submit_plan', input: { observations: [{ page: 'http://x/settings', note }] } }] } },
   ];
   const g = groundNote(note, turns)!;
@@ -411,4 +414,31 @@ test('관찰 근거: 메모를 낸 탐색 턴을 찾아, 메모가 인용한 글
   assert.equal(g.total, 3, 'PATCH /api/me는 화면 기록에 없다');
   assert.equal(g.url, 'http://x/settings');
   assert.equal(groundNote('어디에도 없는 메모', turns), undefined);
+  assert.equal(groundNote(note, [...turns, { response: { content: [{ text: note.slice(0, 40) + ' 다른 뒷부분' }] } }]), undefined);
+});
+
+test('관찰 근거: 성공한 화면 본문과 diff의 현재 값만 남기고 비밀번호와 하네스 문장은 가린다', () => {
+  const note = "'201/200'과 '최대 200자'가 보임. '200/200', '사라진 안내', '비밀번호 확인', 'abc1234', 'secret-child', '옛 비밀번호 값', '도구 실패', '진행 문구', POST /api/messages";
+  const turn = {
+    request: { messages: [
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'snap', name: 'snapshot' }, { type: 'tool_use', id: 'click', name: 'click' },
+        { type: 'tool_use', id: 'failed', name: 'snapshot' }] },
+      { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'snap', content: '- main:\n  - text: 최대 200자\n  - textbox "Password: confirmation" [ref=e3]:\n    - text: secret-child' },
+        { type: 'tool_result', tool_use_id: 'click', content: [
+          '클릭함. 현재 URL: http://x/settings', '정책 위반: 차단', '테스트 정책이 막은 앱 요청(앱 결함 아님): POST /api/messages (쓰기 차단).',
+          '바뀐 부분(행동 전과 비교, 나머지는 그대로. 전체가 필요하면 snapshot):', '~ 바뀜: status [ref=e1]: 200/200', '  → status [ref=e1]: 201/200',
+          '- 사라짐: paragraph [ref=e4]: 사라진 안내', '~ 바뀜: textbox "비밀번호 확인" [ref=e2]: 옛 비밀번호 값',
+          '  → textbox "비밀번호 확인" [ref=e2]: abc1234', '[진행] 진행 문구',
+        ].join('\n') },
+        { type: 'tool_result', tool_use_id: 'failed', is_error: true, content: '도구 오류: 도구 실패\n- text: 도구 실패' },
+      ] },
+    ] },
+    response: { content: [{ type: 'tool_use', name: 'submit_plan', input: { observations: [{ note }] } }] },
+  };
+  const ground = groundNote(note, [turn])!;
+  assert.deepEqual(ground.quotes, ['201/200', '최대 200자', '비밀번호 확인']);
+  assert.equal(ground.line, '- status [ref=e1]: 201/200');
+  assert.equal(ground.url, 'http://x/settings');
+  assert.doesNotMatch(groundNote("'비밀번호 확인'", [{ ...turn, response: "'비밀번호 확인'" }])!.line!, /abc1234/);
 });

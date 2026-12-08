@@ -55,7 +55,7 @@ export type Question = { id: string; page: string; question: string; options: st
 export type Observation = { page: string; note: string; kind?: ObservationKind; evidence?: {
   url: string; quote: string; shot?: string; shotError?: string;
   /** 기대·근거·절차가 없는 예전 저장본도 읽는다. */
-  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[];
+  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[]; excerpt?: string;
 } };
 export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string };
 export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'press' | 'viewport';

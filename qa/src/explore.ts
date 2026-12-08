@@ -3,7 +3,7 @@ import { announce, emit, point, quiet, watch } from './live.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright';
+import type { Browser, BrowserContext, Frame, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
 import { ariaText, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
@@ -64,10 +64,75 @@ const CHANGES_PAGE: ReadonlySet<string> = new Set<ObservationOp>(['click', 'fill
 const PASSWORD_NAME = /비밀\s*번호|password|passcode|passwd/i;
 const PASSWORD_MASK = '••••';
 const NON_TEXT_KEY = /^(?:(?:Alt|Control|ControlOrMeta|Meta|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown|BrowserBack|BrowserForward)$/;
-function passwordFields(page: Page) {
+function passwordFields(page: Page | Frame) {
   const named = page.getByLabel(PASSWORD_NAME).or(page.getByPlaceholder(PASSWORD_NAME)).or(page.getByTitle(PASSWORD_NAME))
     .or(page.getByRole('textbox', { name: PASSWORD_NAME }));
   return page.locator('input[type=password]').or(page.locator('input, textarea, [contenteditable]').and(named));
+}
+
+const indentOf = (line: string) => line.length - line.trimStart().length;
+const FIELD_LINE = /^(\s*- ([\w-]+)(?: "((?:\\.|[^"\\])*)")?((?: \[[^\]]*\])*))(?::(.*))?$/;
+
+/** 저장된 트리에도 적용할 수 있도록 이름으로 가리고, 현재 화면에서는 실제 비밀번호 칸의 ref도 사용한다. */
+export function maskPasswordLines(lines: string[], refs?: ReadonlySet<string>): string[] {
+  const masked: string[] = [];
+  let fieldIndent = Infinity;
+  for (const line of lines) {
+    const indent = indentOf(line);
+    if (fieldIndent < indent) continue;
+    fieldIndent = Infinity;
+    const field = line.match(FIELD_LINE);
+    const ref = field?.[4].match(/\[ref=([^\]]+)\]/)?.[1];
+    if (field && (field[2] === 'password' || (/^(textbox|searchbox)$/.test(field[2]) && PASSWORD_NAME.test(field[3] ?? '')) || (ref && refs?.has(ref)))) {
+      fieldIndent = indent;
+      masked.push(field[5]?.trim() ? `${field[1]}: ${PASSWORD_MASK}` : field[1]);
+    } else masked.push(line);
+  }
+  return masked;
+}
+
+async function exploreSnapshot(page: Page, ref?: string, depth?: number) {
+  const raw = await snapshot(page, ref, depth);
+  const lines = raw.split('\n');
+  const refs = new Set<string>();
+  const privateFields = (await Promise.all(page.frames().map(frame => passwordFields(frame).count()))).some(Boolean);
+  // 실제 password 칸도 ARIA 역할이 바뀔 수 있다. 두 번째 snapshot을 찍지 않고 해당 ref의 DOM 속성으로 확인한다.
+  const values = await Promise.all(lines.map(async line => {
+    const box = line.match(FIELD_LINE);
+    if (!box?.[5]?.trim()) return '';
+    const fieldRef = box[4].match(/\[ref=([^\]]+)\]/)?.[1];
+    const named = (box[2] === 'textbox' || box[2] === 'searchbox') && PASSWORD_NAME.test(box[3] ?? '');
+    const secret = named || (privateFields && fieldRef && await page.getByRef(fieldRef).evaluate(el => [
+      el instanceof HTMLInputElement ? el.type : '', el.getAttribute('placeholder'), el.getAttribute('title'),
+    ], undefined, { timeout: ACTION_TIMEOUT }).then(([type, placeholder, title]) => type === 'password'
+      || PASSWORD_NAME.test(placeholder ?? '') || PASSWORD_NAME.test(title ?? ''), () => true));
+    if (!secret) return '';
+    if (fieldRef) refs.add(fieldRef);
+    const value = box[5].trim();
+    if (value.startsWith('"')) try { return JSON.parse(value) as string; } catch { /* 인용부호도 입력값의 일부일 수 있다. */ }
+    return value;
+  }));
+  return { raw, lines: maskPasswordLines(lines, refs), values: values.filter(Boolean) };
+}
+
+function quoteExcerpt(lines: string[], quote: string, norm: (value: string) => string): string | undefined {
+  const at = lines.findIndex(line => norm(line).includes(quote));
+  if (at < 0) return undefined;
+  const line = norm(lines[at]);
+  // 긴 줄에서는 인용이 들어 있는 부분부터 보존하고, 남는 자리에는 실제 상위 항목을 붙인다.
+  const start = Math.max(0, line.indexOf(quote) - Math.floor(Math.max(0, 400 - quote.length) / 2));
+  const original = lines[at].trim();
+  let excerpt = original.length <= 400 ? original : line.slice(start, start + 400);
+  let indent = indentOf(lines[at]), parents = 0;
+  for (let i = at - 1; i >= 0 && parents < 2; i--) {
+    const parent = lines[i].trim();
+    if (!parent || indentOf(lines[i]) >= indent) continue;
+    if (parent.length + 1 + excerpt.length > 400) break;
+    excerpt = `${parent}\n${excerpt}`;
+    indent = indentOf(lines[i]);
+    parents++;
+  }
+  return excerpt;
 }
 /** recent: 이 응답에서 고정한 대상의 결과 첫 줄("T51 = {...}"). 같은 응답의 제출이 ID를 짐작해 거부되면 실제 ID를 알려 주는 데 쓴다. */
 function pinFirst(tools: Tool[], recent: string[], steps: ObservationStep[]): Tool[] {
@@ -662,10 +727,10 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
     },
   }, {
     // 관찰 메모는 나중에 글자만 제출돼 근거가 사라지고 부록에 묻혔다(Agora 12/5: 버그 후보 13건 중 9건이 검사가 되지 못함). 본 순간 근거를 남긴다.
-    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력을 받아들임, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 방금 받은 화면(snapshot·행동 결과)에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL과 스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
+    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력을 받아들임, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 호출 시점의 현재 화면에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL·접근성 트리 발췌·스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
       input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote', 'expected', 'basis'], properties: {
         note: { type: 'string', description: '무엇을 했고 실제로 무엇이 보였는지 한두 문장' },
-        quote: { type: 'string', description: '어긋남을 보여 주는 화면 글자(값·문구·카운터 등). 받은 화면에 있는 그대로' },
+        quote: { type: 'string', description: '어긋남을 보여 주는 현재 화면 글자(값·문구·카운터 등)' },
         expected: { type: 'string', description: '기대 동작 한 줄' },
         basis: { type: 'object', additionalProperties: false, required: ['kind', 'detail'], properties: {
           kind: { enum: ['requirement', 'screen', 'compare', 'inference'] satisfies ObservationBasis['kind'][] },
@@ -678,25 +743,31 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       if (typeof expected !== 'string' || !expected.trim() || !basis || !['requirement', 'screen', 'compare', 'inference'].includes(basis.kind)
         || typeof basis.detail !== 'string' || !basis.detail.trim())
         return { text: 'expected 한 줄과 basis의 근거 종류·상세가 필요합니다.', isError: true };
-      if (!norm(seen.join(' ')).includes(norm(quote))) return { text: `"${quote}"는 지금까지 받은 화면에 없습니다. snapshot이나 행동 결과에 나온 글자를 그대로 인용하세요.`, isError: true };
+      const url = page.url();
+      const screen = await exploreSnapshot(page).catch(() => undefined);
+      const currentQuote = norm(quote);
+      const values = [...new Set(screen?.values.map(norm))].filter(Boolean).sort((a, b) => b.length - a.length);
+      const redact = (text: string) => values.reduce((result, value) => result.replaceAll(value, PASSWORD_MASK), text);
+      const excerpt = screen && page.url() === url && !currentQuote.includes(PASSWORD_MASK) && redact(currentQuote) === currentQuote
+        ? quoteExcerpt(screen.lines.map(redact), currentQuote, norm) : undefined;
+      if (!excerpt) return { text: '지금 화면에 없는 글자입니다. 변경 전 값·사라진 요소·도구 안내는 인용할 수 없습니다. 필요하면 snapshot으로 현재 화면을 보고 인용하세요', isError: true };
       // shortcut: 개발용 MCP(mcp.ts)는 held.issues를 계획에 합치지 않는다, MCP 경로로 평가할 때 합친다.
       const list = part?.issues ?? (held.issues ??= []);
-      const url = page.url();
       const history = [...steps];
       let shot: string | undefined;
       let shotError: string | undefined;
       if (o.outDir) try {
         const name = `issue-${randomUUID()}.png`;
         mkdirSync(join(o.outDir, 'explore-shots'), { recursive: true });
-        writeFileSync(join(o.outDir, 'explore-shots', name), await quiet(page, () => page.screenshot({
-          mask: [passwordFields(page)],
-        })));
+        const image = await quiet(page, () => page.screenshot({ mask: page.frames().map(passwordFields) }));
+        if (page.url() !== url) throw new Error('촬영 중 페이지 주소가 바뀜');
+        writeFileSync(join(o.outDir, 'explore-shots', name), image);
         shot = `explore-shots/${name}`;
       } catch (e) {
         shotError = (e as Error).message.split('\n')[0] || '스크린샷 오류';
       } else shotError = '스크린샷 저장 폴더가 지정되지 않음';
-      list.push({ page: url, note: note.trim(), kind: 'bug', evidence: {
-        url, quote: norm(quote), expected: norm(expected), basis: { kind: basis.kind, detail: basis.detail.trim() }, steps: history,
+      list.push({ page: url, note: redact(note.trim()), kind: 'bug', evidence: {
+        url, quote: currentQuote, excerpt, expected: redact(norm(expected)), basis: { kind: basis.kind, detail: redact(basis.detail.trim()) }, steps: history,
         ...(shot ? { shot } : { shotError }),
       } });
       return { text: `보고했습니다(${list.length}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.` };
@@ -968,21 +1039,24 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   let acted = false;
   // 화면 상태: URL, 포커스된 요소, ai 모드 접근성 트리. settle도 같은 모드로 찍으므로 모델이 받은 ref 표를 바꾸지 않는다.
   type State = { key: string; tree: string; url: string };
+  const read = async (ref?: string, depth?: number) => (await exploreSnapshot(page, ref, depth)).lines.join('\n');
   const state = async (): Promise<State> => {
-    const tree = await page.locator('body').ariaSnapshot({ mode: 'ai' }).catch(() => '');
-    return { tree, url: page.url(), key: `${page.url()}\n${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? '').catch(() => '')}\n${tree}` };
+    const screen = await exploreSnapshot(page).catch(() => undefined);
+    const tree = screen?.lines.join('\n') ?? '';
+    // 입력값만 바뀌어도 정체로 세지 않는다. 원문 비교 키는 대화나 보고서로 보내지 않는다.
+    return { tree, url: page.url(), key: `${page.url()}\n${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? '').catch(() => '')}\n${screen?.raw ?? ''}` };
   };
   // constraint 인용은 모델에게 실제로 보여 준 텍스트로만 확인하므로 보여 준 snapshot을 seen에 남긴다.
   const shown = (text: string) => { seen.push(text); return text; };
   /** 상한 안으로 줄인 snapshot. 페이지 전체는 같은 화면 접기를 거친다(unchanged: 행동 전과 같은 하위 트리도 접는다). 영역 snapshot은 접지 않는다(펼치기 포함). */
   const fit = async (ref: string | undefined, limit: number, unchanged?: Set<string>) => {
-    const full = ref ? await snapshot(page, ref) : collapseSeen(await snapshot(page), sent, 6, unchanged);
+    const full = ref ? await read(ref) : collapseSeen(await read(), sent, 6, unchanged);
     if (full.length <= limit) return full;
     for (let depth = 8; depth >= 2; depth--) {
-      const part = await snapshot(page, ref, depth);
+      const part = await read(ref, depth);
       if (part.length <= limit) return `${part}\n(깊이 ${depth}까지만 표시. 자세히 볼 영역의 ref로 다시 snapshot하세요.)`;
     }
-    return `${(await snapshot(page, ref, 1)).slice(0, limit)}\n(너무 커서 일부만 표시. 영역 ref로 다시 snapshot하세요.)`;
+    return `${(await read(ref, 1)).slice(0, limit)}\n(너무 커서 일부만 표시. 영역 ref로 다시 snapshot하세요.)`;
   };
   let still = 0;
   // 행동 뒤에는 바뀐 화면을 함께 돌려준다. "클릭함"만 주면 모델은 바뀐 화면을 보려고 한 턴을 더 쓰고(Maison 11/14: 클릭 직후 snapshot 770번),
@@ -1109,7 +1183,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
     }),
     // 접근성 트리로는 겹침·잘림이 보이지 않는다. 시각 검사(read visual)를 계획할 근거를 보려고 지금 보이는 영역만 찍는다.
     tool('screenshot', '지금 보이는 화면을 이미지로 본다. 겹침·잘림처럼 접근성 트리로 알 수 없는 화면 상태를 확인할 때만 쓴다(이미지는 비용이 크다).', {}, [],
-      async () => ({ text: `현재 URL: ${page.url()}, 화면 크기 ${JSON.stringify(page.viewportSize())}`, image: (await quiet(page, () => page.screenshot({ mask: [page.locator('input[type=password]')] }))).toString('base64') })),
+      async () => ({ text: `현재 URL: ${page.url()}, 화면 크기 ${JSON.stringify(page.viewportSize())}`, image: (await quiet(page, () => page.screenshot({ mask: page.frames().map(passwordFields) }))).toString('base64') })),
     tool('viewport', `화면 크기를 바꾼다. desktop ${DESKTOP.width}×${DESKTOP.height}, mobile ${MOBILE.width}×${MOBILE.height}. 모바일 전용 검사(접힌 메뉴·모달·버튼 접근)를 볼 때 쓴다.`,
       { size: { enum: ['desktop', 'mobile'] } }, ['size'], async ({ size }: { size: Viewport }) => {
         const before = await state();
