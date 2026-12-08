@@ -22,3 +22,5 @@
 - 03:30 cssgradient 전체(css-full) 끝: 22분, API $0, 대화 13(10 계획, 3 턴 한도), 버그 1·보류 2·화면 판정 5·화면 점검 9·결함 후보 8·미완료 5·통과 54. 재현 검증 시작(eval/cssgradient, gpt-5.6-sol medium).
 - 04:0x cssgradient 재현 검증 결과(eval/cssgradient): 고유 실제 결함 4(이전 WTP 5 중 Grabient는 이번 재검증에서 FP, dogfood 14). 새로 찾음 Blue 페이지 Red 소개·튜토리얼 자리표시자, 놓침 Radial 호환성·알파 불일치. 오탐 4(형제 페이지 링크 실패 2, Grabient, Green 목록).
 - 원인 후보: (1) turnTier가 form 안 필드만 세서 생성기 홈이 20턴, (2) 같은 골격 shades-of-* 7쪽이 각각 종류로 140턴, (3) 형제 페이지 대상 없음(not_applicable)을 보류로 둠. Codex astra와 논의 중(round3-q.md).
+- Codex astra 3차 의견(round3-a.md): ③ 형제 페이지 미실행 클릭만 incomplete, ① turnTier에 form 밖 입력 승급(저장 지도 기준 cssgradient 홈만 승급), 두 모드 대조 안내 추가, ② 형제 묶기는 선택 실험으로 미룸. Claude 동의.
+- 7단계는 밤 실행과 코드가 섞이지 않게 별도 폴더 WebTeste-probe-dev(브랜치 feat/explore-probe-dev)에서 Codex가 작성 중. 밤 실행 6곳은 커밋 35562ae 이전 코드(6단계까지)로 돈다.
