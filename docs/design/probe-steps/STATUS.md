@@ -26,3 +26,4 @@
 - 7단계는 밤 실행과 코드가 섞이지 않게 별도 폴더 WebTeste-probe-dev(브랜치 feat/explore-probe-dev)에서 Codex가 작성 중. 밤 실행 6곳은 커밋 35562ae 이전 코드(6단계까지)로 돈다.
 - 04:15 사고와 조치: 첫 밤 실행에서 자체 사이트 로그인이 실패(계정 변수를 .env에서 환경으로 넘기지 않음). Maison·Adminator 결과는 로그인 없는 실행이라 비교에서 제외. 진행 중이던 Agora·집터 실행을 PID 확인 후 종료하고, night-probe.sh를 이전 최종 실행 조건(.env 적재·API 키 제거, --explore-minutes 90 --concurrency 2 --ai-structure)으로 고쳐 자체 4곳 재실행.
 - RedKetchup 전체(red-full) 끝: 46분, API $0, 대화 29(25 계획, 4 턴 한도), 버그 1·화면 판정 1·화면 점검 40·결함 후보 15·미완료 6·통과 118. 재현 검증 시작(eval/redketchup).
+- 7단계 커밋 90fd614(브랜치 feat/explore-probe-dev, 폴더 WebTeste-probe-dev). 전체 테스트 279 통과. 저장 실행: cssgradient 보류 2→0(형제 페이지 미실행 클릭 → 판정 못 함), 턴 승급은 cssgradient 홈 1종만. 밤 실행이 끝난 뒤 실행 브랜치에 합치고 cssgradient를 7단계 코드로 다시 돌려 비교할 예정.
