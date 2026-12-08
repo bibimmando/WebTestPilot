@@ -1,0 +1,353 @@
+{
+  "site": "cssgradient",
+  "checked_at": "2026-12-09T04:52:57.198+09:00",
+  "source_run": "C:/Users/lsc05/Documents/ChatGPT/WebTeste-probe-dev/qa/runs/css-step7-2026-12-08T19-18-47-696Z/report.json",
+  "items": [
+    {
+      "id": "S2.C4",
+      "section": "2장 버그",
+      "title": "Radial에서 CSS 영역의 호환성 체크박스를 눌러도 생성 CSS가 그대로임",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "radial_compat_no_effect",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/ 열기",
+        "Radial 버튼 누르기",
+        "Max compatibility (IE6+) 체크박스를 켜기",
+        "체크 전후 생성 CSS 비교"
+      ],
+      "observed": "체크 상태는 false에서 true로 바뀌었지만 생성 CSS는 체크 전후 모두 background 선언과 radial-gradient(circle, ...) 두 줄로 같았다.",
+      "screenshot": "shots/homepage-generator.png",
+      "note": "재현됨. 이전 WTP W1, base C2, dogfood B10에서 사용한 defect_key를 재사용했다."
+    },
+    {
+      "id": "S14.C1",
+      "section": "2장 버그",
+      "title": "Cool Backgrounds 소개에서 ‘your’가 ‘you’로 잘못 표시됨",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "resources_your_typo",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/blog/resources/ 열기",
+        "Additional Design Resources의 Cool Backgrounds 소개 읽기"
+      ],
+      "observed": "‘for you desktop, laptop or mobile phone’으로 표시되고 올바른 ‘for your ...’ 문구는 없었다.",
+      "screenshot": "shots/resources-typo.png",
+      "note": "오탈자는 재현되지만 의미 이해와 조작에는 영향이 거의 없어 MINOR로 판정했다."
+    },
+    {
+      "id": "SC-FOCUS",
+      "section": "5장 화면 점검 결함",
+      "title": "생성기와 색상 필터 버튼에 보이는 키보드 포커스가 없음",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "keyboard_focus_invisible",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/에서 Tab 키로 Linear와 Radial 버튼에 포커스 이동",
+        "https://cssgradient.io/shades-of-blue/에서 Tab 키로 All 필터에 포커스 이동",
+        "포커스 상태의 outline, box-shadow, 테두리와 배경 확인"
+      ],
+      "observed": "Linear, Radial, All 모두 outline-style이 none이고 box-shadow가 none이었다. 선택 상태 외에 현재 키보드 포커스를 알려 주는 시각 변화가 없었다.",
+      "screenshot": "shots/homepage-generator.png",
+      "note": "재현됨. 보고서의 7개 페이지는 같은 버튼 스타일 원인으로 묶고 대표 생성기와 Blue 필터를 확인했다. 기존 defect_key를 재사용했다."
+    },
+    {
+      "id": "SC-CONTRAST",
+      "section": "5장 화면 점검 결함",
+      "title": "Gradient Backgrounds의 Grabient 제목 대비가 1.0:1",
+      "verdict": "FP",
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/gradient-backgrounds/ 열기",
+        "선택된 Grabient 카드의 제목과 실제 배경을 화면에서 확인"
+      ],
+      "observed": "흰색 Grabient 제목은 파랑-보라 그라데이션 선택 배경 위에서 뚜렷하게 보였다. 1.0:1로 보이지 않았다.",
+      "screenshot": "shots/gradient-backgrounds-grabient.png",
+      "note": "FP. 계산은 투명한 h2/조상 배경만 읽고 실제 합성된 선택 배경을 반영하지 않은 것으로 보인다. 이전 새 코드 검증의 같은 항목도 FP였다."
+    },
+    {
+      "id": "OBS-RELATED-RED",
+      "section": "6장 판단 보류",
+      "title": "Blue의 Related Shades에서 Red로 이동하면 두 페이지 소개가 같은 Red 문구임",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/shades-of-blue/ 열기",
+        "제목 아래 소개와 HEX 값 확인",
+        "Related Shades의 Shades of Red 링크 누르기",
+        "도착 페이지 제목과 소개 확인"
+      ],
+      "observed": "Blue 페이지는 Red 소개와 #FF0000을 표시했고, Red 링크는 /shades-of-red/로 이동해 같은 Red 소개를 표시했다. Red 쪽은 맞고 Blue 쪽만 제목·목록과 불일치한다.",
+      "screenshot": "shots/shades-blue-intro.png",
+      "note": "재현됨. 이전 WTP 후보와 base C5, dogfood B15의 defect_key를 재사용했다. 아래 Blue 진입 경로 후보들은 이 항목에 묶었다."
+    },
+    {
+      "id": "OBS-ANGLE",
+      "section": "6장 판단 보류",
+      "title": "빈 Angle 입력이 nulldeg CSS를 생성함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "empty_angle_nulldeg",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/ 열기",
+        "Angle (deg)에 135 입력",
+        "같은 입력칸을 비우기",
+        "생성 CSS 읽기"
+      ],
+      "observed": "135 입력 시 linear-gradient(135deg, ...)였고, 빈 값으로 바꾸자 linear-gradient(nulldeg, ...)가 생성됐다.",
+      "screenshot": "shots/homepage-generator.png",
+      "note": "재현됨. dogfood B3의 defect_key를 재사용했다."
+    },
+    {
+      "id": "OBS-RADIAL",
+      "section": "6장 판단 보류",
+      "title": "Radial 호환성 옵션을 켜도 생성 CSS가 그대로임",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "radial_compat_no_effect",
+      "dup_of": "S2.C4",
+      "steps": [
+        "2장 S2.C4의 대표 재현 절차와 결과 사용"
+      ],
+      "observed": "체크 상태는 바뀌지만 생성 CSS는 바뀌지 않았다.",
+      "screenshot": null,
+      "note": "S2.C4와 같은 관측·원인의 중복 후보다."
+    },
+    {
+      "id": "OBS-HEX",
+      "section": "6장 판단 보류",
+      "title": "잘못된 HEX가 CSS에 남고 첫 색상 정지점을 검정으로 바꿈",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "invalid_hex_corrupts_color",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/ 열기",
+        "Picker의 Hex에 #123456 입력",
+        "마지막 문자를 Z로 바꿔 #12345Z 입력",
+        "생성 CSS 비교"
+      ],
+      "observed": "유효 입력은 #123456과 rgba(18, 52, 86, 1)을 만들었지만 잘못된 입력은 #12345Z를 그대로 남기고 첫 정지점을 rgba(0, 0, 0, 1)로 바꿨다.",
+      "screenshot": "shots/homepage-generator.png",
+      "note": "재현됨. 이전 WTP 및 dogfood B4의 defect_key를 재사용했다."
+    },
+    {
+      "id": "OBS-BACKGROUNDS",
+      "section": "6장 판단 보류",
+      "title": "uiGradients 선택 후 오른쪽 미리보기가 비어 있음",
+      "verdict": "FP",
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/gradient-backgrounds/ 열기",
+        "uiGradients 카드 누르기",
+        "외부 프레임의 준비 상태를 기다린 뒤 URL과 화면 확인"
+      ],
+      "observed": "초기 전환 중에는 about:blank였지만 약 2.5초 뒤 프레임이 https://uigradients.com/#... 로 로드되고 오른쪽에 선택한 그라데이션 화면이 표시됐다.",
+      "screenshot": "shots/gradient-backgrounds.png",
+      "note": "FP. 탐색 시점의 빈 중간 상태를 준비 완료로 오인했다."
+    },
+    {
+      "id": "OBS-TEXT-LINK",
+      "section": "6장 판단 보류",
+      "title": "CSS Gradient Text의 ‘Check it out’이 선형 그라데이션 글이 아닌 블로그 목록으로 연결됨",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "gradient_text_link_points_blog_index",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/blog/css-gradient-text/ 열기",
+        "선형 그라데이션 글을 가리키는 문장 속 Check it out 링크의 href 확인",
+        "링크 누르기"
+      ],
+      "observed": "문장은 특정 linear gradient article을 가리키지만 링크 href는 /blog/이고 실제로 블로그 목록으로 이동한다.",
+      "screenshot": "shots/gradient-text-article.png",
+      "note": "재현됨. 같은 사이트에 Linear Gradient CSS 상세 글이 있어 기대 대상이 명확하다."
+    },
+    {
+      "id": "OBS-TEXT-HEADING",
+      "section": "6장 판단 보류",
+      "title": "‘Why Text Gradients Matter’와 다음 문단이 붙어 표시됨",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "gradient_text_heading_merged",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/blog/css-gradient-text/ 열기",
+        "Why Text Gradients Matter 주변의 화면 텍스트와 제목 요소 확인"
+      ],
+      "observed": "화면에 ‘Why Text Gradients MatterCoders and website builders’가 공백 없이 이어졌고, 해당 문구는 h2~h6 제목 요소로도 존재하지 않았다.",
+      "screenshot": "shots/gradient-text-article.png",
+      "note": "재현되지만 본문 이해는 가능해 작은 편집·마크업 오류인 MINOR로 판정했다."
+    },
+    {
+      "id": "OBS-RESOURCE-TYPO",
+      "section": "6장 판단 보류",
+      "title": "Cool Backgrounds 소개에서 ‘your’의 마지막 글자가 빠짐",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "resources_your_typo",
+      "dup_of": "S14.C1",
+      "steps": [
+        "2장 S14.C1의 대표 재현 절차와 결과 사용"
+      ],
+      "observed": "‘for you desktop, laptop or mobile phone’으로 표시됐다.",
+      "screenshot": null,
+      "note": "S14.C1과 같은 문구·원인의 중복 후보다."
+    },
+    {
+      "id": "OBS-BLUE-DIRECT",
+      "section": "6장 판단 보류",
+      "title": "Shades of Blue 직접 진입 시 Red 소개와 #FF0000을 표시함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": "OBS-RELATED-RED",
+      "steps": [
+        "https://cssgradient.io/shades-of-blue/ 직접 열기"
+      ],
+      "observed": "Shades of Blue 제목 아래에 Shades of red 소개와 #FF0000이 표시됐다.",
+      "screenshot": null,
+      "note": "OBS-RELATED-RED와 같은 고정 콘텐츠 결함이다."
+    },
+    {
+      "id": "OBS-PRIVACY-DATE",
+      "section": "6장 판단 보류",
+      "title": "Privacy Policy가 Last updated 날짜의 위치를 잘못 안내함",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "privacy_last_updated_location_mismatch",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/privacy-policy/ 열기",
+        "Last updated 날짜의 실제 위치 확인",
+        "변경 시행일 안내 문구와 문서 끝 Contact Us 위치 비교"
+      ],
+      "observed": "‘Last updated on April 1, 2025.’는 상단 제목 아래에 있지만 본문은 날짜가 정책 끝에 있다고 안내한다. 문서 끝 Contact Us에는 날짜가 없다.",
+      "screenshot": "shots/privacy-date-location.png",
+      "note": "재현됨. 날짜 자체는 상단에서 쉽게 찾을 수 있어 MINOR로 두고 이전 defect_key를 재사용했다."
+    },
+    {
+      "id": "OBS-PINK-PLURAL",
+      "section": "6장 판단 보류",
+      "title": "Pink의 Sport 결과 한 건을 ‘1 results’로 표시함",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "singular_result_pluralized",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/shades-of-pink/ 열기",
+        "Sport 필터 누르기",
+        "결과 개수 문구와 카드 수 확인"
+      ],
+      "observed": "Palermo Pink 카드 한 장과 함께 ‘1 results’가 표시됐다.",
+      "screenshot": "shots/pink-one-results.png",
+      "note": "재현되지만 의미 전달과 조작에는 영향이 없는 작은 문법 오류다. 기존 defect_key를 재사용했다."
+    },
+    {
+      "id": "OBS-BLUE-CARD",
+      "section": "6장 판단 보류",
+      "title": "Related Shades의 Blue 카드로 연 페이지가 Red 소개를 표시함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": "OBS-RELATED-RED",
+      "steps": [
+        "대표 Blue 페이지 재현 결과 사용"
+      ],
+      "observed": "Blue 페이지의 제목·목록과 달리 소개는 Red와 #FF0000을 설명했다.",
+      "screenshot": null,
+      "note": "진입 경로만 다르고 OBS-RELATED-RED와 같은 고정 콘텐츠 결함이다."
+    },
+    {
+      "id": "OBS-YELLOW-PLURAL",
+      "section": "6장 판단 보류",
+      "title": "Yellow의 Brand 결과 한 건을 ‘1 results’로 표시함",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "singular_result_pluralized",
+      "dup_of": "OBS-PINK-PLURAL",
+      "steps": [
+        "https://cssgradient.io/shades-of-yellow/ 열기",
+        "Brand 필터 누르기",
+        "결과 개수 문구 확인"
+      ],
+      "observed": "카드 한 장과 함께 ‘1 results’가 표시됐다.",
+      "screenshot": "shots/yellow-one-results.png",
+      "note": "OBS-PINK-PLURAL과 같은 단복수 처리 원인이다."
+    },
+    {
+      "id": "OBS-BLUE-FROM-PURPLE",
+      "section": "6장 판단 보류",
+      "title": "Purple의 Related Shades에서 Blue로 이동하면 Red 소개를 표시함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": "OBS-RELATED-RED",
+      "steps": [
+        "대표 Blue 페이지 재현 결과 사용"
+      ],
+      "observed": "도착하는 Blue 페이지의 소개가 Red와 #FF0000을 설명한다.",
+      "screenshot": null,
+      "note": "진입 경로만 다르고 OBS-RELATED-RED와 같은 고정 콘텐츠 결함이다."
+    },
+    {
+      "id": "OBS-BLUE-INTRO",
+      "section": "6장 판단 보류",
+      "title": "Shades of Blue 목록 위 소개가 Red 계열과 #FF0000을 설명함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": "OBS-RELATED-RED",
+      "steps": [
+        "대표 Blue 페이지 재현 결과 사용"
+      ],
+      "observed": "Shades of Blue 제목과 파란색 카드 목록 위에 Red 소개와 #FF0000이 표시됐다.",
+      "screenshot": null,
+      "note": "OBS-RELATED-RED와 같은 콘텐츠를 다시 표현한 중복 후보다."
+    },
+    {
+      "id": "EXCLUDED-8A",
+      "section": "8장 및 부록 A",
+      "title": "판정하지 못한 항목",
+      "verdict": null,
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": null,
+      "screenshot": null,
+      "note": "BRIEF_probe 지침에 따라 검증하지 않고 개수만 셌다. 8장과 부록 A는 같은 10개 항목이다."
+    },
+    {
+      "id": "EXCLUDED-C",
+      "section": "부록 C",
+      "title": "탐색 중 관찰한 이상",
+      "verdict": null,
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": null,
+      "screenshot": null,
+      "note": "BRIEF_probe 지침에 따라 검증하지 않고 개수만 셌다. 부록 C 관찰은 8건이다."
+    }
+  ],
+  "summary": {
+    "unique_real": 6,
+    "unique_spec": 0,
+    "fp": 2,
+    "minor": 6,
+    "unverifiable": 0,
+    "excluded": 18
+  }
+}

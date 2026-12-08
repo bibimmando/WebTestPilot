@@ -125,10 +125,15 @@ async function main() {
       return chain;
     });
   }
+  gradient.initialShot = await shot(page, 'gradient-backgrounds-grabient.png');
   const uiGradients = page.getByText('uiGradients', { exact: true }).first();
   if (await uiGradients.count()) {
     await uiGradients.click();
-    await page.waitForTimeout(1000);
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('iframe');
+      return frame && frame.src && frame.src !== 'about:blank';
+    }, null, { timeout: 10_000 }).catch(() => null);
+    await page.waitForTimeout(2500);
     gradient.afterUiGradients = {
       frameUrls: page.frames().map(f => f.url()),
       bodyExcerpt: (await bodyText(page)).slice(0, 1500),
@@ -139,10 +144,17 @@ async function main() {
 
   await goto(page, '/blog/resources/');
   const resourcesText = await bodyText(page);
+  const typoParagraph = page.locator('p').filter({ hasText: /for you desktop, laptop or mobile phone/i }).first();
   result.pages.resources = {
     typoText: resourcesText.match(/for you.{0,80}mobile phone/i)?.[0] ?? null,
     correctTextPresent: resourcesText.includes('for your desktop, laptop or mobile phone'),
-    shot: await shot(page, 'resources-typo.png', true),
+    shot: await (async () => {
+      if (await typoParagraph.count()) {
+        await typoParagraph.screenshot({ path: path.join(shotsDir, 'resources-typo.png') });
+        return 'shots/resources-typo.png';
+      }
+      return shot(page, 'resources-typo.png', true);
+    })(),
   };
 
   await goto(page, '/blog/css-gradient-text/');
@@ -155,7 +167,13 @@ async function main() {
   );
   const articleText = await bodyText(page);
   article.concatenated = articleText.match(/Why Text Gradients Matter.{0,30}Coders and website builders/i)?.[0] ?? null;
-  article.shot = await shot(page, 'gradient-text-article.png', true);
+  const mergedParagraph = page.locator('p').filter({ hasText: /Why Text Gradients MatterCoders and website builders/i }).first();
+  if (await mergedParagraph.count()) {
+    await mergedParagraph.screenshot({ path: path.join(shotsDir, 'gradient-text-article.png') });
+    article.shot = 'shots/gradient-text-article.png';
+  } else {
+    article.shot = await shot(page, 'gradient-text-article.png', true);
+  }
   result.pages.gradientText = article;
 
   await goto(page, '/shades-of-blue/');
@@ -164,9 +182,21 @@ async function main() {
   blue.hasRedIntro = /Shades of red/i.test(blue.intro) && /#FF0000/i.test(blue.intro);
   blue.allFocus = await focusByTab(page, 'All', 40);
   blue.relatedLinks = await page.getByRole('link').filter({ hasText: /Shades of (Red|Blue)/ }).evaluateAll(es =>
-    es.map(e => ({ text: e.innerText.trim(), href: e.href }))
+    es.map(e => ({ text: e.innerText.trim(), href: e.href, target: e.target }))
   );
   blue.shot = await shot(page, 'shades-blue-intro.png');
+  const redLink = page.getByRole('link', { name: 'Shades of Red', exact: true }).first();
+  if (await redLink.count()) {
+    const popupPromise = context.waitForEvent('page', { timeout: 3000 }).catch(() => null);
+    await redLink.click();
+    const destination = (await popupPromise) || page;
+    await destination.waitForLoadState('domcontentloaded');
+    blue.redDestination = {
+      url: destination.url(),
+      intro: (await bodyText(destination)).slice(0, 500),
+    };
+    if (destination !== page) await destination.close();
+  }
   result.pages.blue = blue;
 
   await goto(page, '/shades-of-pink/');

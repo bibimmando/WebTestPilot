@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-12-08T19:47:22.401Z",
+  "checkedAt": "2026-12-08T19:52:57.198Z",
   "pages": {
     "home": {
       "initialCss": "background: #2A7B9B;\nbackground: linear-gradient(90deg,rgba(42, 123, 155, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
@@ -96,10 +96,11 @@
           "opacity": "1"
         }
       ],
+      "initialShot": "shots/gradient-backgrounds-grabient.png",
       "afterUiGradients": {
         "frameUrls": [
           "https://cssgradient.io/gradient-backgrounds/",
-          "about:blank"
+          "https://uigradients.com/#Instagram"
         ],
         "bodyExcerpt": "‹ Back to CSS Gradient BACKGROUNDS uiGradients Grabient Gradient Hunt WebGradients CoolHue GradientButtons GRADIENT BACKGROUNDS As a curated list of the best gradient websites across the internet, Gradient Backgrounds allows you to explore, try and choose from hundreds of beautiful blended color palettes. The project merges two ideas developed while building a gradient color picker CSS Gradient and a background image tool Cool Backgrounds. ABOUT We’re a group of makers with a mission to build a better internet, one digital project at a time. This free web tool is created by Moe Amaya a product designer based in San Francisco who creates resources for the design and development community."
       },
@@ -137,10 +138,15 @@
       "relatedLinks": [
         {
           "text": "Shades of Red",
-          "href": "https://cssgradient.io/shades-of-red/"
+          "href": "https://cssgradient.io/shades-of-red/",
+          "target": ""
         }
       ],
-      "shot": "shots/shades-blue-intro.png"
+      "shot": "shots/shades-blue-intro.png",
+      "redDestination": {
+        "url": "https://cssgradient.io/shades-of-red/",
+        "intro": "CSS Gradient COLOR SHADES BACKGROUNDS GRADIENTS BLOG HOME › SHADES › RED Shades of Red Shades of red include crimson, maroon, salmon, tomato, fire brick, coral, and orange red. The base red color's hex value in HTML is #FF0000. 103 results FILTER All HTML Brand Sport Indian Red Light Coral Salmon Dark Salmon Light Salmon Crimson Red Fire Brick Dark Red Maroon Youtube Red Alabama Crimson Cincinnati Red Red Sox Red Airbnb Pigment Red Crayola Red Munsell Red NCS Red Pantone Red Barn Red Blood Red C"
+      }
     },
     "pink": {
       "sportCount": 1,
