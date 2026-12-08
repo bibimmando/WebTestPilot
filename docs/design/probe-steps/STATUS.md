@@ -20,3 +20,5 @@
 - 밤 실행 시작(`qa/runs/night-probe.sh`, 전부 Codex 구독): A = cssgradient(종류 전부) → Maison(쓰기+초기화) → Agora, B = RedKetchup → Adminator → 집터(쓰기+초기화). 로그: scratchpad/night.log, <이름>.log.
 - 다음: 실행이 끝나는 대로 eval/BRIEF_probe.md로 Codex(gpt-5.6-sol medium) 재현 검증 → 이전 결과·dogfood와 비교 → 일반 원인 분석.
 - 03:30 cssgradient 전체(css-full) 끝: 22분, API $0, 대화 13(10 계획, 3 턴 한도), 버그 1·보류 2·화면 판정 5·화면 점검 9·결함 후보 8·미완료 5·통과 54. 재현 검증 시작(eval/cssgradient, gpt-5.6-sol medium).
+- 04:0x cssgradient 재현 검증 결과(eval/cssgradient): 고유 실제 결함 4(이전 WTP 5 중 Grabient는 이번 재검증에서 FP, dogfood 14). 새로 찾음 Blue 페이지 Red 소개·튜토리얼 자리표시자, 놓침 Radial 호환성·알파 불일치. 오탐 4(형제 페이지 링크 실패 2, Grabient, Green 목록).
+- 원인 후보: (1) turnTier가 form 안 필드만 세서 생성기 홈이 20턴, (2) 같은 골격 shades-of-* 7쪽이 각각 종류로 140턴, (3) 형제 페이지 대상 없음(not_applicable)을 보류로 둠. Codex astra와 논의 중(round3-q.md).
