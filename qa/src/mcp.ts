@@ -29,7 +29,7 @@ const policy = { origins: a.origins ? a.origins.split(',') : [new URL(startUrl).
 const task = { policy, startUrl, requirements };
 // 템플릿별 대화 하나(개발용): 확인 스크립트가 사이트 지도·이번 템플릿·이어 쓸 번호를 파일로 준다.
 const scope = a.scope ? JSON.parse(readFileSync(a.scope, 'utf8')) as Scope & { taken: string[]; nextT: number; nextQ: number } : undefined;
-const part: Part | undefined = scope ? { taken: new Set(scope.taken), next: { T: scope.nextT, Q: scope.nextQ }, questions: [], urls: new Set() } : undefined;
+const part: Part | undefined = scope ? { taken: new Set(scope.taken), next: { T: scope.nextT, Q: scope.nextQ }, questions: [], urls: new Set(), issues: [] } : undefined;
 assertStartAllowed(task);
 if (a['print-prompt']) {
   console.log(`${SYSTEM}\n\n${taskMessage(task, scope)}`);

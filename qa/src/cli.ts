@@ -166,7 +166,7 @@ try {
     maxPages: Number(a['max-pages']), maxTemplates: Number(a['max-templates']), turnsPerTemplate: Number(a['turns-per-template']), pagesPerTemplate: Number(a['pages-per-template']), concurrency: Number(a.concurrency), sessions: a.sessions as 'template' | 'cluster', fixedTurns: a['fixed-turns'], ...(a['ai-structure'] ? { structureModel: a['triage-model'] } : {}),
     // 분류·재현·제목 몫. 30%를 남겼더니 실제 분류는 $0.09~0.35만 써(Maison·Adminator·Agora 11/14, 예산 $6) 약 $1.5가 매번 남고 탐색은 7~8종에서 멈췄다.
     // 15%(최소 $0.5)로 줄인다. 분류가 모자라면 남은 항목은 판정 못 함으로 남는다(오류가 아니다).
-    keepUsd: Math.max(0.5, budget.limitUsd * 0.15), deadline: t0 + Number(a['explore-minutes']) * 60_000, storageState });
+    keepUsd: Math.max(0.5, budget.limitUsd * 0.15), deadline: t0 + Number(a['explore-minutes']) * 60_000, storageState, outDir: out });
   timing.explore = Date.now() - t0;
   save('explore.json', { stop: e.stop, detail: e.detail, blocked: e.blocked, violations: e.violations, sitemap: e.sitemap, conversations: e.conversations,
     complete: e.complete, exploredUrls: e.exploredUrls, turns: e.turns });

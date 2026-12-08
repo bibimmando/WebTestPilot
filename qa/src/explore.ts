@@ -1,6 +1,7 @@
 // ① 탐색·계획. 모델은 ref로 페이지를 보고 행동하며, pin으로 대상을 고정한 뒤 submit_plan으로 계획을 낸다.
 import { announce, emit, point, quiet, watch } from './live.ts';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
@@ -118,7 +119,9 @@ export function turnTier(map: SiteMap, template: Template, base: number): { tier
 /** status: 매 턴 도구 결과 뒤에 붙일 진행 현황(받아 둔 시나리오·시나리오 없는 기능·다음 할 일) */
 /** pending: 아직 남은 일(시나리오 없는 기능·적어 둔 다음 할 일) 요약. 없으면 undefined. 턴 연장 여부를 정한다 */
 export type Held = { make?: () => Plan; ids?: string[]; partial?: () => Plan | undefined; status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined;
-  pending?: () => string | undefined };
+  pending?: () => string | undefined;
+  /** part 없이 연 대화(사이트 하나·개발용 MCP)가 report_issue로 남긴 이상. 호출한 쪽이 모은다 */
+  issues?: Observation[] };
 
 /** 검사 깊이 종류. 하네스가 계획 형식에서 기계적으로 센다(사이트 무관) */
 const BOUNDARY_RULES = new Set(['required-input', 'invalid-input-feedback', 'quantity-bounds']);
@@ -147,11 +150,12 @@ function shallow(depth: Map<string, Set<string>>, only?: Set<string>): string[] 
   return [...depth].filter(([f, k]) => (!only || only.has(f)) && !['경계·오류', '앞뒤 일치', '다른 화면'].some(x => k.has(x)))
     .map(([f, k]) => `${f}(${k.size ? [...k].join('·') + '만' : '행동 뒤 검사 없음'})`);
 }
-export type Part = { taken: Set<string>; next: { T: number; Q: number }; questions: Question[]; urls: Set<string> };
+export type Part = { taken: Set<string>; next: { T: number; Q: number }; questions: Question[]; urls: Set<string>; issues: Observation[] };
 /** reviewEarly: 턴의 절반도 쓰지 않고 통과한 계획에 한 번 "더 볼 것"을 묻는다(A/B로 효과를 확인하기 전까지 기본 끔) */
 /** storageState: 대화가 시작하는 브라우저 상태(로그인). restart 도구가 이 상태로 되돌린다 */
 /** serverReset: 실행 전에 등록된 초기화로 서버 데이터를 처음 상태로 되돌린다(탐색 중 만든 데이터는 실행 때 없다) */
-type Task = { policy: Policy; startUrl: string; requirements: Requirement[]; reviewEarly?: boolean; storageState?: StorageState; serverReset?: boolean };
+/** outDir: 실행 폴더. report_issue 스크린샷을 explore-shots/에 둔다(없으면 스크린샷 없이 남긴다) */
+type Task = { policy: Policy; startUrl: string; requirements: Requirement[]; reviewEarly?: boolean; storageState?: StorageState; serverReset?: boolean; outDir?: string };
 /** 템플릿별 대화의 범위: 사이트 지도 요약, 이번 템플릿, 이어 쓸 ID 번호 */
 /** retry: 같은 템플릿의 앞선 대화가 턴 한도로 계획 없이 끝났을 때 그 대화의 턴 수 */
 /** group: 묶음 대화가 함께 맡은 페이지 종류(첫째가 template)와 각 종류의 구조 요약 줄 */
@@ -233,7 +237,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const templates = groups ? groups.flat() : ordered.slice(0, o.maxTemplates ?? 8);
     const single = groups ? templates.length <= 1 : templates.length <= 1;
     const concurrency = single ? 1 : Math.max(1, o.concurrency ?? 1);
-    const part: Part = { taken: new Set(), next: { T: 1, Q: 1 }, questions: [], urls: new Set() };
+    const part: Part = { taken: new Set(), next: { T: 1, Q: 1 }, questions: [], urls: new Set(), issues: [] };
     /** confirm: 확인 대화가 다시 볼 버그 후보 관찰 메모(이 종류에서 나온 것) */
     type Job = { template: Template; group?: Template[]; retryOf?: number; confirm?: { notes: string[]; planned: string[] } };
     type Done = { job: Job; url: string; result: AgentResult; limit?: ReturnType<typeof turnTier>; log?: Log };
@@ -281,6 +285,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         const result = await (o.agent ?? runAgent)({ send: o.send, model: o.model, system: SYSTEM, tools, user, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}),
           maxTurns: limit.maxTurns, status: held.status, ...(extend ? { extend } : {}) });
         if (result.stop === 'budget') stopped = '예산 소진';
+        if (held.issues) part.issues.push(...held.issues);
         // "한 번 더 묻기" 뒤 다시 제출하지 않고 끝났으면 그때 통과한 계획을 쓴다(이메일 사이트 11/3: 통과한 계획이 버려짐).
         if (!result.result) {
           const kept = held.make?.(), partial = kept ? undefined : held.partial?.();
@@ -368,6 +373,8 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const submitted = new Set(plans.flatMap(p => p.questions.map(q => q.id)));
     const questions = part.questions.map(q => submitted.has(q.id) || !q.feature ? q : (({ feature: _, ...rest }) => rest)(q));
     const merged = plans.length ? (single ? plans[0] : { ...mergePlans(plans, o.requirements), questions }) : undefined;
+    // report_issue로 본 순간 보고한 이상은 그 대화가 계획 없이 끝났어도 합친 계획의 관찰에 넣는다(질문과 같다).
+    if (merged) merged.observations = [...merged.observations, ...part.issues.filter(x => !merged.observations.some(y => y.note === x.note))];
     const tainted = !!merged && violations.length > 0;
     const cloned = tainted ? undefined : merged && cloneScenarios(merged, otherPages(merged, map, o.pagesPerTemplate ?? 3), u => map.heads?.[u]?.heading);
     // 계획한 종류뿐 아니라 사이트 지도의 모든 종류에 기본 화면 판정을 넣는다(종류 수 한도로 대화를 열지 못한 종류도 화면은 본다).
@@ -624,6 +631,28 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       questions.push(q);
       part?.questions.push(q);
       return { text: `${id}로 남겼습니다${overLimit ? ` (질문 한도 ${MAX_QUESTIONS}개를 넘어 사용자에게 묻지 않고 "규칙 미확인"으로 기록)` : ''}. 답은 이번 실행 중에 오지 않습니다. 이 규칙에 의존하는 기대값은 쓰지 말고 다른 기능을 계속 탐색하세요.` };
+    },
+  }, {
+    // 관찰 메모는 나중에 글자만 제출돼 근거가 사라지고 부록에 묻혔다(Agora 12/5: 버그 후보 13건 중 9건이 검사가 되지 못함). 본 순간 근거를 남긴다.
+    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력을 받아들임, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 방금 받은 화면(snapshot·행동 결과)에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL과 스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote'], properties: {
+        note: { type: 'string', description: '무엇을 했고, 무엇을 기대했고, 실제로 무엇이 보였는지 한두 문장' },
+        quote: { type: 'string', description: '어긋남을 보여 주는 화면 글자(값·문구·카운터 등). 받은 화면에 있는 그대로' } } } },
+    run: async ({ note, quote }: { note: string; quote: string }) => {
+      const norm = (t: string) => t.replace(/\s+/g, ' ').trim();
+      if (!note.trim() || norm(quote).length < 2) return { text: 'note와 2자 이상의 quote가 필요합니다.', isError: true };
+      if (!norm(seen.join(' ')).includes(norm(quote))) return { text: `"${quote}"는 지금까지 받은 화면에 없습니다. snapshot이나 행동 결과에 나온 글자를 그대로 인용하세요.`, isError: true };
+      // shortcut: 개발용 MCP(mcp.ts)는 held.issues를 계획에 합치지 않는다, MCP 경로로 평가할 때 합친다.
+      const list = part?.issues ?? (held.issues ??= []);
+      const name = `issue-${Date.now().toString(36)}-${list.length + 1}.png`;
+      let shot: string | undefined;
+      if (o.outDir) try {
+        mkdirSync(join(o.outDir, 'explore-shots'), { recursive: true });
+        writeFileSync(join(o.outDir, 'explore-shots', name), await quiet(page, () => page.screenshot({ mask: [page.locator('input[type=password]')] })));
+        shot = `explore-shots/${name}`;
+      } catch { /* 스크린샷이 실패해도 인용·URL 근거로 남긴다 */ }
+      list.push({ page: page.url(), note: note.trim(), kind: 'bug', evidence: { url: page.url(), quote: norm(quote), ...(shot ? { shot } : {}) } });
+      return { text: `보고했습니다(${list.length}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.` };
     },
   }, {
     def: { name: 'add_scenarios', description: '기능 하나를 확인하면 그 자리에서 시나리오를 추가한다. 바로 검사해 통과한 시나리오는 받아 두고 오류는 돌려준다. 대화는 끝나지 않는다. 새로 찾은 기능은 features에, 이 기능에서 다음에 확인할 것은 next에 적는다.', input_schema: ADD_SCHEMA },

@@ -341,7 +341,8 @@ async function visual(page: Page, c: Check): Promise<void> {
 class Stopped extends Error {}
 
 /** raw: pick으로 뽑기 전에 읽은 글자(증거용) */
-type Reading = { status: 'passed' | 'mismatch' | 'unresolved'; actual?: string; count?: number; reason?: string; raw?: string };
+/** fieldInvalid: 값을 읽은 입력칸이 잘못된 값으로 표시돼 있었다(브라우저 검증 메시지 또는 aria-invalid). 값이 남아도 앱이 막았을 수 있다 */
+type Reading = { status: 'passed' | 'mismatch' | 'unresolved'; actual?: string; count?: number; reason?: string; raw?: string; fieldInvalid?: string };
 
 async function read(page: Page, loc: Locator | undefined, c: Check, expected: string): Promise<Reading> {
   const done = (read: string, count?: number): Reading => {
@@ -374,9 +375,13 @@ async function read(page: Page, loc: Locator | undefined, c: Check, expected: st
   // 선택 상자는 화면(snapshot)과 select 동작이 쓰는 옵션 라벨로 읽는다. 내부 value는 모델이 볼 수 없다.
   if (c.read === 'value') {
     // 다중 선택은 라벨 배열(JSON)로 남겨 "A, B" 같은 라벨끼리 섞이지 않게 한다.
-    const label = await loc.evaluate(e => e instanceof HTMLSelectElement ? (e.multiple ? JSON.stringify([...e.selectedOptions].map(o => o.label)) : e.selectedOptions[0]?.label ?? '')
-      : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? e.value : null);
-    if (label !== null) return done(label, count);
+    const { label, invalid } = await loc.evaluate(e => {
+      // 범위 밖 숫자 등이 칸에 남아 있어도 칸이 잘못됐다고 표시돼 있으면 앱이 막은 것일 수 있다(RedKetchup 12/6: 오탐 12건). 값과 함께 남긴다.
+      const f = e as HTMLInputElement, bad = ('validity' in f && f.validity && !f.validity.valid) ? f.validationMessage || '브라우저 검증 실패' : e.getAttribute('aria-invalid') === 'true' ? 'aria-invalid' : undefined;
+      return { invalid: bad, label: e instanceof HTMLSelectElement ? (e.multiple ? JSON.stringify([...e.selectedOptions].map(o => o.label)) : e.selectedOptions[0]?.label ?? '')
+        : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? e.value : null };
+    });
+    if (label !== null) { const r = done(label, count); return invalid && r.status === 'mismatch' ? { ...r, fieldInvalid: invalid } : r; }
     // 폼 요소가 아닌 콤보박스(role=combobox인 div·button)는 inputValue가 오류다. snapshot이 이름 뒤에 보여 주는 값(모델이 본 것)으로 읽는다.
     // shortcut: 콤보박스만 읽는다. listbox(선택 항목)·slider·spinbutton(aria-valuenow)은 읽는 규칙이 없어 값을 못 읽음으로 둔다. 실측에서 필요해지면 역할별로 추가.
     const [n] = await loc.ariaSnapshotJSON({ mode: 'ai' }) as AriaNode[];

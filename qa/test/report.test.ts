@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { buildReport, mergeNotes, noticesIn, renderHtml, writeReport } from '../src/report.ts';
+import { buildReport, groundNote, mergeNotes, noticesIn, renderHtml, writeReport } from '../src/report.ts';
 import type { Plan } from '../src/plan.ts';
 
 const browser = await chromium.launch();
@@ -308,4 +308,18 @@ test('관찰 메모 합치기: 같은 관찰을 다시 적은 메모는 하나�
   assert.deepEqual([out[0].merged, out[0].bug, out[0].checkedBy], [1, true, ['S2301']]);
   assert.match(out[0].note, /템플릿 문제라 관찰로 남김/, '긴 글을 남긴다');
   assert.deepEqual(out.slice(1).map(x => x.merged), [0, 0]);
+});
+
+test('관찰 근거: 메모를 낸 탐색 턴을 찾아, 메모가 인용한 글자 중 그 대화가 받은 화면에 있던 것을 남긴다', () => {
+  const note = "자기소개 201자가 받아들여지고 카운터가 201/200, 안내 '최대 200자'인데 저장(PATCH /api/me)됨";
+  const turns = [
+    { request: { messages: [{ role: 'user', content: '시작' }] }, response: { content: [{ type: 'text', text: '다른 말' }] } },
+    { request: { messages: [{ role: 'user', content: [{ type: 'tool_result', content: '입력함. 현재 URL: http://x/settings\n- generic [ref=e9]: 201/200\n- text: 최대 200자' }] }] },
+      response: { content: [{ type: 'tool_use', name: 'submit_plan', input: { observations: [{ page: 'http://x/settings', note }] } }] } },
+  ];
+  const g = groundNote(note, turns)!;
+  assert.deepEqual(g.quotes, ['최대 200자', '201/200']);
+  assert.equal(g.total, 3, 'PATCH /api/me는 화면 기록에 없다');
+  assert.equal(g.url, 'http://x/settings');
+  assert.equal(groundNote('어디에도 없는 메모', turns), undefined);
 });

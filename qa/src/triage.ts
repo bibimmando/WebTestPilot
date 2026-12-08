@@ -47,6 +47,8 @@ export type Verdict = {
   triageSharedFrom?: string;
   /** 이 항목의 실패 시점 증거 수집 실패(aria·screenshot). 실패 시점 snapshot이 없으면 AI 분류를 증거로 확인할 수 없다 */
   captureErrors?: string[];
+  /** 값을 읽은 입력칸이 잘못된 값으로 표시돼 있었음(reconcile CheckResult.fieldInvalid) */
+  fieldInvalid?: string;
   /** 시각 검사의 조건·촬영·모델 응답·코드 판정·재현 비교 */
   visual?: VisualRecord;
   reproduction?: 'reproduced' | 'flaky' | 'reproduction_inconclusive';
@@ -120,7 +122,7 @@ export function preclassify(plan: Plan, run: RunResult): Verdict[] {
         // record(뒤 검사의 기준값 읽기)는 판정 항목이 아니다. 읽지 못하면 그 값을 쓰는 뒤 검사가 판정·분류되므로 같은 원인을 AI로 두 번 분류하지 않는다
         // (집터 12/1: record 실패 6건이 따로 AI 분류됨). 통과도 검사 통과로 세지 않는다. 뒤 not_run의 원인으로는 남긴다.
         if (c.op === 'record') { if (res.status !== 'passed') cause ??= c.id; continue; }
-        const base = { id: c.id, scenario: s.id, kind: 'check' as const, ...origin(c), ...(res.error ? { error: res.error } : {}), ...(res.captureErrors ? { captureErrors: res.captureErrors } : {}) };
+        const base = { id: c.id, scenario: s.id, kind: 'check' as const, ...origin(c), ...(res.error ? { error: res.error } : {}), ...(res.captureErrors ? { captureErrors: res.captureErrors } : {}), ...(res.fieldInvalid ? { fieldInvalid: res.fieldInvalid } : {}) };
         // 근거가 약한 통과는 따로 센다. 관찰값 근거의 통과는 시작 상태 확인이지 기능 검사 통과가 아니다.
         if (res.status === 'visual_pending') out.push({ ...base, observed: 'visual_pending', class: 'needs_visual' });
         else if (res.status === 'passed') out.push({ ...base, observed: 'passed', class: c.source.kind === 'inferred' ? 'passed_inferred' : c.source.kind === 'observed' ? 'passed_observed' : 'passed' });
@@ -519,7 +521,12 @@ export function systemVerdict(plan: Plan, v: Verdict): NonNullable<Verdict['syst
   // 값을 읽어 비교한 불일치만 판정한다. 대상 미해결·오류는 같은 실패가 재현돼도 결함 근거가 아니다.
   if (v.kind === 'check' && v.observed !== 'mismatch') return incomplete(`실제 값을 읽지 못함(${v.observed})`);
   if (v.reproduction === 'flaky') return { level: 'hold', reason: `재실행에서 재현 안 됨${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` };
-  if (v.reproduction !== 'reproduced') return incomplete(`재현 판단 불가${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}`);
+  // 처음 실행에서 값을 읽어 불일치였고 AI가 앱 결함 후보로 봤는데 재실행만 끝나지 않았으면, 묻지 않고 사람이 볼 보류로 올린다(집터 12/5: 명세 결함이 재실행 not_run으로 미완료에 묻힘).
+  if (v.reproduction !== 'reproduced') return v.kind === 'check' && v.source !== 'observed'
+    ? { level: 'hold', reason: `값 불일치를 읽었고 AI가 앱 결함 후보로 봤지만 재현을 확인하지 못함${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` }
+    : incomplete(`재현 판단 불가${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}`);
+  // 입력칸이 잘못된 값으로 표시돼 있으면 값이 남는 것만으로 결함이 아니다(앱이 표시로 막고 제출·결과에서 거를 수 있다). 요구사항이 보정을 정했으면 그대로 판정한다.
+  if (v.kind === 'check' && v.fieldInvalid && v.source !== 'requirement') return { level: 'hold', reason: `입력칸이 잘못된 값으로 표시됨(${v.fieldInvalid}): 앱이 값을 막았을 수 있어 값이 남는 것만으로는 결함이 아님. 제출·결과에서 걸러지는지 사람이 확인` };
   if (v.reproducedWithoutReset && v.source !== 'observed') return { level: 'bug_medium',
     reason: `${v.source === 'requirement' ? '요구사항' : v.source === 'constraint' ? '화면 제약 문구' : `일반 규칙 ${plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id)?.source.rule ?? '?'}`} 근거 위반, 초기화 없이 같은 시나리오 안 앞뒤 비교로 재현됨 (서버 상태가 달랐을 수 있어 확신 중간 상한)` };
   if (v.source === 'requirement') return { level: 'bug_high', reason: '요구사항 위반, 재현됨, 증거 인용으로 자동화 실패 아님' };

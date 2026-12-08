@@ -216,7 +216,9 @@ test('시스템 판정: 끝난 항목은 반드시 판정하고, 끝나지 않�
   assert.equal(level({ class: 'app_defect_candidate', source: 'constraint', reproduction: 'reproduced' }), 'bug_medium', '화면 제약 근거는 확신 중간까지');
   assert.equal(level({ class: 'app_defect_candidate', source: 'inferred', reproduction: 'reproduced' }), 'bug_medium', '일반 규칙은 최대 확신 중간');
   assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'flaky' }), 'hold');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'reproduction_inconclusive' }), 'incomplete');
+  // 값 불일치를 읽고 AI가 결함 후보로 봤는데 재현만 못 끝냈으면 사람이 볼 보류다(미완료에 묻지 않는다). 관찰값 근거는 그대로 미완료.
+  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'reproduction_inconclusive' }), 'hold');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'observed', reproduction: 'reproduction_inconclusive' }), 'incomplete');
   assert.equal(level({ class: 'app_defect_candidate', source: 'observed', reproduction: 'reproduced' }), 'incomplete');
   // 실패 시점 snapshot을 못 남긴 항목의 AI 결함 분류는 증거로 확인할 수 없다. 스크린샷만 빠진 것은 판정을 막지 않는다.
   const triaged = { class: 'app_defect_candidate' as const, source: 'requirement', reproduction: 'reproduced' as const, triage: { reason: '안 늘어남', quotes: [] } };
@@ -435,4 +437,14 @@ test('증거 줄이기: 첫 파일은 그대로, 뒤 파일은 앞에 없던 줄
   // 줄인 파일에서 보이는 줄을 인용해도, 생략된 줄을 앞 파일에서 인용해도 원래 파일 기준으로 통과한다.
   const own = new Set(['evidence/S1.C2.aria.txt']);
   assert.deepEqual(checkQuotes({ class: 'app_defect_candidate', quotes: [{ file: 'evidence/S1.C2.aria.txt', text: 'text: 합계 3개' }, { file: 'evidence/S1.start.aria.txt', text: 'text: 합계 0개' }] }, files, own), []);
+});
+
+test('시스템 판정: 값을 읽은 입력칸이 잘못된 값으로 표시돼 있으면 일반 규칙 위반도 판단 보류, 요구사항 위반은 그대로', () => {
+  const p = plan();
+  const v = (extra: Partial<Verdict>): Verdict => ({ id: 'S1.C1', scenario: 'S1', kind: 'check', requirements: [], observed: 'mismatch', class: 'app_defect_candidate', reproduction: 'reproduced', ...extra });
+  const r = systemVerdict(p, v({ source: 'inferred', fieldInvalid: '값은 0 이상이어야 합니다.' }));
+  assert.equal(r.level, 'hold');
+  assert.match(r.reason, /잘못된 값으로 표시됨/);
+  assert.equal(systemVerdict(p, v({ source: 'requirement', fieldInvalid: 'aria-invalid' })).level, 'bug_high');
+  assert.equal(systemVerdict(p, v({ source: 'inferred' })).level, 'bug_medium');
 });

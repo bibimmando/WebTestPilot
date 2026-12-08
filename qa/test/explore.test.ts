@@ -1073,3 +1073,20 @@ test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡�
   assert.match(msg(join), /시작 페이지 대화가 맡습니다/);
   assert.ok(msg(join).includes(GUIDES.form));
 });
+
+test('report_issue: 받은 화면에 있는 글자를 인용하면 URL·인용·스크린샷 근거와 함께 버그 후보 관찰로 남고, 없는 글자는 거부한다', async () => {
+  let out = '';
+  const r = await run('/list.html', [], [
+    () => [{ name: 'snapshot', input: {} }],
+    () => [{ name: 'report_issue', input: { note: '담기 전인데 개수가 0으로 보임', quote: '장바구니 (0)' } },
+      { name: 'report_issue', input: { note: '없는 문구', quote: '화면에 없는 글자' } }],
+    o => { out = o; return [{ name: 'submit_plan', input: { scenarios: [], unplanned: [] } satisfies Draft }]; },
+  ]);
+  assert.match(out, /보고했습니다\(1건째\)/);
+  assert.match(out, /지금까지 받은 화면에 없습니다/);
+  const issues = r.plan!.observations.filter(x => x.evidence);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].kind, 'bug');
+  assert.equal(issues[0].evidence!.quote, '장바구니 (0)');
+  assert.equal(issues[0].evidence!.url, origin + '/list.html');
+});
