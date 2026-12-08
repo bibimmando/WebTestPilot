@@ -1,0 +1,277 @@
+{
+  "site": "cssgradient",
+  "checked_at": "2026-12-09T03:46:04.7105406+09:00",
+  "source_run": "C:/Users/lsc05/Documents/ChatGPT/WebTeste-probe/qa/runs/css-full-2026-12-08T18-08-11-696Z/report.json",
+  "items": [
+    {
+      "id": "S3.C2",
+      "section": "2장 버그",
+      "group": "bug",
+      "title": "Hex에 #GGGGGG 입력 시 생성 CSS와 첫 색상 정지점이 잘못 바뀜",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "invalid_hex_corrupts_color",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/ 열기",
+        "현재 선택된 첫 색상의 HEX 입력에 #123456 입력",
+        "생성 CSS가 #123456 및 rgba(18, 52, 86, 1)을 쓰는지 확인",
+        "같은 입력에 #GGGGGG 입력",
+        "입력값, 생성 CSS, 첫 정지점 색상 확인"
+      ],
+      "observed": "#GGGGGG가 입력에 남고 생성 CSS가 `background: #GGGGGG` 및 `rgba(0, 0, 0, 1)`로 바뀌었다. 오류 안내나 마지막 유효 값 유지가 없었다.",
+      "screenshot": "shots/invalid-hex.png",
+      "note": "재현됨. 이전 WTP W2와 dogfood B4에서 사용한 defect_key를 재사용했다."
+    },
+    {
+      "id": "SC-FOCUS",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "생성기와 색상 필터 버튼에 보이는 키보드 포커스가 없음",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "keyboard_focus_invisible",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/ 에서 Tab으로 Linear와 Radial 버튼까지 이동",
+        "포커스 전후의 outline, box-shadow, 테두리와 배경을 비교",
+        "https://cssgradient.io/shades-of-blue/ 의 HTML 필터 버튼에 Playwright focus()로 포커스를 부여해 :focus-visible 및 같은 스타일을 비교"
+      ],
+      "observed": "Radial과 HTML 버튼은 `:focus-visible` 상태였지만 outline은 none, box-shadow는 none이었고 테두리와 배경도 포커스 전과 같았다. 입력칸에는 1px ring이 보여 버튼과 대조됐다.",
+      "screenshot": "shots/focus-radial.png",
+      "note": "재현됨. 보고서가 묶은 7개 페이지는 같은 스타일 원인으로 보고 대표 생성기와 색상 페이지 한 곳을 확인했다. 이전 WTP WS1의 defect_key를 재사용했다."
+    },
+    {
+      "id": "SC-CONTRAST",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "Gradient Backgrounds의 Grabient 제목 대비가 1.0:1",
+      "verdict": "FP",
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [
+        "데스크톱 1440x900에서 https://cssgradient.io/gradient-backgrounds/ 열기",
+        "모바일 390x844에서 같은 페이지 다시 열기",
+        "두 화면에서 Grabient 항목과 제목의 전경·배경 확인"
+      ],
+      "observed": "데스크톱과 모바일 모두 Grabient 항목은 파란색-보라색 그라디언트 배경 위에 흰색 `Grabient` 글자로 표시되어 읽을 수 있었다. 보고서의 1.0:1 계산은 화면과 일치하지 않았다.",
+      "screenshot": "shots/grabient.png",
+      "note": "FP. 현재 모바일 증거는 shots/grabient-mobile.png. 이전 검증 JSON은 grabient_zero_contrast를 TP_EXTRA로 판정했지만 당시 데스크톱·모바일 캡처도 같은 파랑-보라 배경 위 흰 글자를 보여 판정과 증거가 충돌한다. 과거 오판의 정확한 계산 원인은 확정하지 않았다."
+    },
+    {
+      "id": "S25.A1",
+      "section": "6장 판단 보류",
+      "group": "pending",
+      "title": "css-gradient-examples에서 'linear gradient color stops' 링크 누르기 실패",
+      "verdict": "FP",
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/blog/css-gradient-examples/ 열기",
+        "본문과 모든 링크에서 'linear gradient color stops' 문구 확인"
+      ],
+      "observed": "본문에는 일반 문장 속 `color stops` 언급이 두 곳 있었지만 `linear gradient color stops`라는 링크는 없었다. 관련 글 카드는 `Linear Gradient CSS`라는 별도 이름이었다.",
+      "screenshot": null,
+      "note": "실제 존재하지 않는 현재 값으로 대상을 찾으려 한 자동화 실패다. 링크 누락을 요구사항 결함으로 볼 근거가 없다."
+    },
+    {
+      "id": "S26.A1",
+      "section": "6장 판단 보류",
+      "group": "pending",
+      "title": "linear-gradient-css에서 'linear gradient color stops' 링크 누르기 실패",
+      "verdict": "FP",
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": "S25.A1",
+      "steps": [
+        "https://cssgradient.io/blog/linear-gradient-css/ 열기",
+        "본문과 모든 링크에서 'linear gradient color stops' 문구 확인"
+      ],
+      "observed": "해당 문구의 링크도, `color stops`를 포함한 본문 문구도 없었다. 관련 글 카드 이름은 페이지마다 달랐다.",
+      "screenshot": null,
+      "note": "S25.A1과 같은 현재 값 의존 대상 식별 실패다."
+    },
+    {
+      "id": "OBS-HEX",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "잘못된 Hex가 검증 안내 없이 생성 CSS에 포함됨",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "invalid_hex_corrupts_color",
+      "dup_of": "S3.C2",
+      "steps": [
+        "https://cssgradient.io/ 열기",
+        "첫 색상 HEX를 #123456에서 #GGGGGG로 변경",
+        "생성 CSS와 첫 정지점 확인"
+      ],
+      "observed": "#GGGGGG 선언과 검정 rgba 정지점이 생성됐다.",
+      "screenshot": null,
+      "note": "2장 S3.C2와 같은 관측·원인의 중복 후보다."
+    },
+    {
+      "id": "OBS-BLUE-CARD",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "Color Shades에서 Blue 카드로 간 페이지가 Red 소개를 표시함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/shades-of-blue/ 열기",
+        "제목과 바로 아래 소개 문단 대조"
+      ],
+      "observed": "제목은 `Shades of Blue`지만 소개는 red, crimson 등 빨간 계열과 기본값 #FF0000을 안내했다.",
+      "screenshot": "shots/blue-description.png",
+      "note": "재현됨. 이전 dogfood B15와 base C5의 defect_key를 재사용했다."
+    },
+    {
+      "id": "OBS-TUTORIAL",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "튜토리얼 예제의 color2와 color3 자리표시자에 잘못된 공백이 들어감",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "tutorial_color_placeholder_spacing",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/blog/how-to-create-a-gradient-background/ 열기",
+        "기본 예제와 방향·모양을 추가한 마지막 코드 예제 비교"
+      ],
+      "observed": "앞 예제는 `color2`, `color3`를 쓰지만 마지막 linear/radial 예제는 `color 2`, `color 3`으로 분리해 그대로 치환하거나 유효 CSS 식별자로 사용할 수 없었다.",
+      "screenshot": "shots/tutorial-code.png",
+      "note": "재현됨. dogfood B20의 `tutorial_invalid_stop_order`와 같은 코드 블록이지만, B20은 30%-50%-20% 순서와 모순 표현을 지적했고 이 항목은 별도의 자리표시자 공백 오류이므로 새 키를 부여했다."
+    },
+    {
+      "id": "OBS-BLUE-DIRECT",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "Shades of Blue 직접 진입 시 Red 소개를 표시함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": "OBS-BLUE-CARD",
+      "steps": [
+        "https://cssgradient.io/shades-of-blue/ 직접 열기",
+        "제목과 소개 확인"
+      ],
+      "observed": "직접 진입해도 Blue 제목 아래에 Red 소개와 #FF0000이 표시됐다.",
+      "screenshot": null,
+      "note": "OBS-BLUE-CARD와 같은 페이지 콘텐츠 결함이다."
+    },
+    {
+      "id": "OBS-GREEN-SPRING",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "Green 소개에 포함된 Spring Green이 HTML 필터 목록에는 없음",
+      "verdict": "FP",
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/shades-of-green/ 열기",
+        "HTML 필터 선택",
+        "22개 결과에서 Spring Green과 Medium Spring Green을 각각 확인"
+      ],
+      "observed": "소개는 `spring green`을 포함한다고 안내하지만 HTML 결과에는 `Medium Spring Green`만 있고 별도 `Spring Green` 카드는 없었다.",
+      "screenshot": "shots/green-html.png",
+      "note": "Spring Green 카드가 없는 사실은 재현됐지만, 소개는 초록 계열의 예를 들 뿐 HTML 필터가 모든 예나 모든 표준 색상을 포함한다고 약속하지 않는다. 목록 완전성 기대의 근거가 부족해 FP다."
+    },
+    {
+      "id": "OBS-PRIVACY-DATE",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "Privacy Policy가 Last updated 날짜의 위치를 잘못 안내함",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "privacy_last_updated_location_mismatch",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/privacy-policy/ 열기",
+        "상단의 갱신일과 본문의 위치 안내 확인",
+        "문서 끝 Contact Us까지 내려가 날짜 유무 확인"
+      ],
+      "observed": "상단에는 `Last updated on April 1, 2025`가 있지만 본문은 날짜가 정책 끝에 있다고 적고, 실제 끝은 Contact Us와 주소로 끝났다.",
+      "screenshot": "shots/privacy-policy.png",
+      "note": "문구 불일치는 재현되지만 날짜 자체는 제목 바로 아래에서 쉽게 찾을 수 있어 영향이 작은 콘텐츠 오류로 판정했다. 이전 WP1은 Contact Us 문단 자체에 날짜를 요구해 FP였고, 이번 항목은 위치 안내 문구의 사실 불일치를 좁게 판정했다."
+    },
+    {
+      "id": "OBS-BLUE-RELATED",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "Pink의 Related Shades에서 Blue로 이동해도 Red 소개를 표시함",
+      "verdict": "TP_EXTRA",
+      "spec_id": null,
+      "defect_key": "blue_page_has_red_description",
+      "dup_of": "OBS-BLUE-CARD",
+      "steps": [
+        "같은 고정 콘텐츠 원인의 대표 항목 OBS-BLUE-CARD에서 https://cssgradient.io/shades-of-blue/ 직접 열기",
+        "Blue 제목과 소개 확인",
+        "원보고서의 Pink → Related Shades 이동 경로는 별도로 반복하지 않음"
+      ],
+      "observed": "도착 제목은 Blue지만 소개는 Red 계열과 #FF0000을 설명했다.",
+      "screenshot": null,
+      "note": "OBS-BLUE-CARD와 같은 고정 콘텐츠 결함이다. 같은 원인 묶음은 대표 하나만 깊게 재현한다는 지침에 따라 이 진입 경로는 대표 재현 결과를 공유했다."
+    },
+    {
+      "id": "OBS-YELLOW-PLURAL",
+      "section": "6장 판단 보류",
+      "group": "pending_candidate",
+      "title": "Yellow의 Brand 결과 한 건을 '1 results'로 표시함",
+      "verdict": "MINOR",
+      "spec_id": null,
+      "defect_key": "singular_result_pluralized",
+      "dup_of": null,
+      "steps": [
+        "https://cssgradient.io/shades-of-yellow/ 열기",
+        "HTML 필터 선택",
+        "Brand 필터 선택",
+        "결과 수와 카드 수 확인"
+      ],
+      "observed": "카드는 McDonald's Yellow 한 개뿐인데 제목은 `1 results`로 표시됐다.",
+      "screenshot": "shots/yellow-brand.png",
+      "note": "재현되지만 의미 전달과 조작에는 영향이 없는 작은 문법 오류다."
+    },
+    {
+      "id": "EXCLUDED-8A",
+      "section": "8장 및 부록 A",
+      "group": "excluded",
+      "count": 5,
+      "title": "판정하지 못한 항목",
+      "verdict": null,
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": "자동화 실패 2건, 앞 항목 중단으로 미실행 2건, AI 판단 불가 1건.",
+      "screenshot": null,
+      "note": "BRIEF_probe 지침에 따라 검증하지 않고 개수만 셌다. 8장과 부록 A는 같은 5개 항목이다."
+    },
+    {
+      "id": "EXCLUDED-C",
+      "section": "부록 C",
+      "group": "excluded",
+      "count": 17,
+      "title": "탐색 중 관찰한 이상",
+      "verdict": null,
+      "spec_id": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": "보고서가 참고 관찰로 분류한 17건.",
+      "screenshot": null,
+      "note": "BRIEF_probe 지침에 따라 검증하지 않고 개수만 셌다. 6장으로 승격된 결함 후보 8건은 이 17건과 별도이며 위에서 검증했다."
+    }
+  ],
+  "summary": {
+    "unique_real": 4,
+    "unique_spec": 0,
+    "fp": 4,
+    "minor": 2,
+    "unverifiable": 0,
+    "excluded": 22
+  }
+}

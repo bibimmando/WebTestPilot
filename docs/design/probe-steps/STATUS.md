@@ -24,3 +24,5 @@
 - 원인 후보: (1) turnTier가 form 안 필드만 세서 생성기 홈이 20턴, (2) 같은 골격 shades-of-* 7쪽이 각각 종류로 140턴, (3) 형제 페이지 대상 없음(not_applicable)을 보류로 둠. Codex astra와 논의 중(round3-q.md).
 - Codex astra 3차 의견(round3-a.md): ③ 형제 페이지 미실행 클릭만 incomplete, ① turnTier에 form 밖 입력 승급(저장 지도 기준 cssgradient 홈만 승급), 두 모드 대조 안내 추가, ② 형제 묶기는 선택 실험으로 미룸. Claude 동의.
 - 7단계는 밤 실행과 코드가 섞이지 않게 별도 폴더 WebTeste-probe-dev(브랜치 feat/explore-probe-dev)에서 Codex가 작성 중. 밤 실행 6곳은 커밋 35562ae 이전 코드(6단계까지)로 돈다.
+- 04:15 사고와 조치: 첫 밤 실행에서 자체 사이트 로그인이 실패(계정 변수를 .env에서 환경으로 넘기지 않음). Maison·Adminator 결과는 로그인 없는 실행이라 비교에서 제외. 진행 중이던 Agora·집터 실행을 PID 확인 후 종료하고, night-probe.sh를 이전 최종 실행 조건(.env 적재·API 키 제거, --explore-minutes 90 --concurrency 2 --ai-structure)으로 고쳐 자체 4곳 재실행.
+- RedKetchup 전체(red-full) 끝: 46분, API $0, 대화 29(25 계획, 4 턴 한도), 버그 1·화면 판정 1·화면 점검 40·결함 후보 15·미완료 6·통과 118. 재현 검증 시작(eval/redketchup).
