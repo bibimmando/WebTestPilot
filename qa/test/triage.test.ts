@@ -269,6 +269,35 @@ test('Q22 제한: 결정적 관계 규칙 위반만 확신 높음, 다른 일반
   assert.equal(systemVerdict(p, v('S1.C11')).level, 'ui_defect');
 });
 
+test('시스템 판정: 근거 없이 이름으로 고정한 형제 페이지 클릭이 0건이면 판정 못 함', () => {
+  const p = plan();
+  const click = { id: 'S9.A1', op: 'click' as const, target: 'T4' };
+  const check = { ...p.scenarios[1].checks[0], id: 'S9.C1', after: click.id };
+  const sibling: Plan['scenarios'][number] = { ...p.scenarios[1], id: 'S9', variantOf: 'S2', covers: [], steps: [click], checks: [] };
+  p.scenarios.push(sibling);
+  const v: Verdict = { id: click.id, scenario: sibling.id, kind: 'act', requirements: [], observed: 'not_executed:target_changed:0', class: 'not_applicable' };
+
+  assert.deepEqual(systemVerdict(p, v), { level: 'incomplete', reason: '형제 페이지에 같은 이름의 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' });
+  assert.equal(systemVerdict(p, { ...v, id: 'S2.A1', scenario: 'S2' }).level, 'hold');
+  assert.equal(systemVerdict(p, { ...v, id: check.id, kind: 'check', observed: 'mismatch' }).level, 'hold');
+  assert.equal(systemVerdict(p, { ...v, observed: 'not_executed:target_changed:2' }).level, 'hold');
+  const unclear = { ...v, observed: 'uncertain_execution:target_changed:0' };
+  assert.equal(systemVerdict(p, unclear).level, 'hold', '저장된 분류가 not_applicable인 경우');
+  assert.deepEqual(systemVerdict(p, { ...unclear, class: 'uncertain_execution' }), { level: 'incomplete', reason: '실행 여부 불명확' });
+  sibling.steps = [{ ...click, op: 'fill' }];
+  assert.equal(systemVerdict(p, v).level, 'hold');
+  sibling.steps = [click];
+
+  for (const source of [check.source, { kind: 'constraint', quote: '확인 버튼을 사용할 수 있습니다' }] satisfies Source[]) {
+    sibling.checks = [{ ...check, source }];
+    assert.equal(systemVerdict(p, v).level, 'hold', source.kind);
+    sibling.checks = [{ ...check, source, expected: 'false' }];
+    assert.equal(systemVerdict(p, v).level, 'incomplete', '안 보일 것을 기대하는 검사는 존재 근거가 아니다');
+    sibling.checks = [{ ...check, source, target: 'T5' }];
+    assert.equal(systemVerdict(p, v).level, 'incomplete', '다른 대상의 기대는 해당 클릭의 존재 근거가 아니다');
+  }
+});
+
 test('분류: 같은 검사의 복제본은 원본 분류를 공유하고, 불일치를 먼저·원본을 복제본보다 먼저 분류한다', async () => {
   const p = plan();
   const orig = p.scenarios[0];

@@ -11,7 +11,7 @@ import { deniedLink, openContext, pressKey, snapshot, resolveRef, resolveGroup, 
 import { autoFix, validate, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
 import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './sitemap.ts';
-import { siteStructure, type SiteStructure } from './structure.ts';
+import { formKey, repeatedFormKeys, siteStructure, type SiteStructure } from './structure.ts';
 import { reviewStructure } from './structure-ai.ts';
 import { runAgent, type AgentResult, type Budget, type Send, type Tool, type ToolOutcome } from './agent.ts';
 
@@ -185,10 +185,14 @@ export function turnTier(map: SiteMap, template: Template, base: number): { tier
   const all = Object.values(map.structure ?? {});
   const common = (k: string) => all.filter(s => s.api.includes(k)).length >= Math.max(2, all.length * 0.6);
   const ownApi = infos.some(i => i.api.some(k => k.startsWith('GET ') && !common(k)));
+  // form 밖 입력이 layout으로 묶여도 화면 골격에 입력칸이 많으면, 여러 페이지에서 반복된 폼만 빼고 다시 센다.
+  const large = map.visited.length >= 3 ? infos.filter(i => i.shape.split(' ').includes('field:5+')) : [];
+  const repeated = large.length ? repeatedFormKeys(map.structure ?? {}, [...new Set(map.visited)]) : undefined;
+  const manyOwnFields = repeated && large.some(i => i.forms.filter(f => !repeated.has(formKey(f))).reduce((n, f) => n + f.fields.length, 0) >= 5);
   // 본문 링크가 하나라도 있으면 줄이지 않는다. 빈 장바구니·위시리스트처럼 안내 링크 하나만 있는 빈 상태 화면은 상태를 만들어 와 확인해야 한다
   // (Maison 11/16: 비로그인 장바구니·위시리스트는 데이터를 브라우저에 두어 전용 요청도 없다).
-  if (fields === 0 && controls <= 2 && !table && links === 0 && !ownApi) return { tier: 'simple', maxTurns: Math.min(10, base) };
-  if (fields >= 5 || forms >= 2 || (table && fields + controls >= 3)) return { tier: 'complex', maxTurns: Math.round(base * 1.2) };
+  if (!manyOwnFields && fields === 0 && controls <= 2 && !table && links === 0 && !ownApi) return { tier: 'simple', maxTurns: Math.min(10, base) };
+  if (manyOwnFields || fields >= 5 || forms >= 2 || (table && fields + controls >= 3)) return { tier: 'complex', maxTurns: Math.round(base * 1.2) };
   return { tier: 'normal', maxTurns: base };
 }
 /** 템플릿별 대화가 함께 쓰는 번호·기록. 도구는 대화마다 새로 만들어 이전 대화의 대상·인용·행동 상태가 새지 않게 한다. */

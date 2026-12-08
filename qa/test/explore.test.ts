@@ -1023,6 +1023,38 @@ test('턴 등급: 조작할 것이 없는 화면은 짧게, 입력칸이 많거�
   assert.equal(withApi(false), 'simple');
 });
 
+test('턴 등급: 입력 묶음이 layout이어도 고유 입력이 5개면 승급하고 반복 머리말 검색은 제외한다', () => {
+  type Map = Parameters<typeof turnTier>[0];
+  type Info = NonNullable<Map['structure']>[string];
+  const group = (name: string, size: number) => ({ action: '', method: '', submit: '', layout: true,
+    fields: Array.from({ length: size }, (_, i) => ({ type: 'text', name: `${name}-${i}`, required: false })) });
+  const search = group('머리말 검색', 5);
+  const local = [group('기준 입력', 3), group('추가 입력', 2)];
+  const urls = ['settings', 'history', 'help', 'profile', 'intro', 'legal'].map(path => `http://x/${path}`);
+  const [key] = urls;
+  const page = (forms: Info['forms'], controls = 1, shape = 'h1:1 form:0 field:5+ table:0 dialog:0'): Info => ({
+    links: [], api: [], search: false, forms, controls, shape,
+  });
+  const tier = (info: Info, visits = 5) => {
+    const visited = urls.slice(0, visits);
+    const structure = Object.fromEntries(visited.map((url, i) => [url, i === 0 ? info : page(i < 3 ? [search] : [])]));
+    return turnTier({ visited, structure, templates: [], failed: [], unvisited: [] }, { key, pages: [key] }, 20);
+  };
+  assert.deepEqual(tier(page([search, ...local])), { tier: 'complex', maxTurns: 24 });
+  assert.deepEqual(tier(page([search], 0)), { tier: 'simple', maxTurns: 10 }, '3/5쪽의 같은 서명은 공통 영역');
+  assert.equal(tier(page([search], 0), 6).tier, 'complex', '3/6쪽의 서명은 60%에 못 미침');
+  assert.equal(tier(page(local), 2).tier, 'simple', '방문 3쪽 미만');
+  assert.equal(tier(page([search, local[0]])).tier, 'simple', '공통 입력을 빼면 5개 미만');
+  assert.equal(tier(page(local, 1, 'h1:1 form:0 field:1-4 table:0 dialog:0')).tier, 'simple', '화면 골격에 필드 5+가 없음');
+  assert.equal(tier(page(local, 1, '')).tier, 'normal', '수집 실패');
+});
+
+test('계산 안내: 유효한 입력을 복원하고 두 모드에서 같은 출력 전후 값을 읽는다', () => {
+  assert.match(GUIDES.calc, /유효한 기준 입력을 복원한 뒤[\s\S]*모드 A와 B 각각에서 같은 옵션을[\s\S]*같은 출력의 실제 값 네 개/);
+  assert.match(GUIDES.calc, /잘못된 입력이 남은 상태에서는 다른 조건을 비교하지 않습니다/);
+  assert.match(GUIDES.calc, /화면 안내나 요구사항이 뒷받침하는 관계만 판정[\s\S]*report_issue[\s\S]*inference[\s\S]*출력을 읽지 못하면 미완료/);
+});
+
 test('snapshot 접기: 접두가 붙은 ref(f1e12)도 접는다', () => {
   const nav = ['  - navigation [ref=f1e2]:', ...[3, 4, 5, 6, 7].map(i => `    - link "L${i}" [ref=f1e${i}]`)];
   const sent = new Set<string>();
