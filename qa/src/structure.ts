@@ -18,6 +18,16 @@ export type SiteStructure = { scheme?: UrlScheme; templates: TemplateInfo[]; clu
 /** 방문한 페이지 중 이 비율 이상(최소 3페이지)에 나온 링크는 공통 영역 표시가 없어도 공통 링크로 본다. */
 const COMMON = 0.6;
 const LIST = 3;
+const commonMin = (pageCount: number) => Math.max(3, pageCount * COMMON);
+
+export const formKey = (f: PageInfo['forms'][number]) => `${f.action}|${f.fields.map(x => `${x.type}:${x.name}`).join()}`;
+
+/** 같은 서명이 여러 번 나와도 한 페이지에서 한 번만 센다. */
+export function repeatedFormKeys(structure: NonNullable<SiteMap['structure']>, pages: readonly string[]): Set<string> {
+  const formOn = new Map<string, number>();
+  for (const p of pages) for (const k of new Set(structure[p]?.forms.map(formKey))) formOn.set(k, (formOn.get(k) ?? 0) + 1);
+  return new Set([...formOn].filter(([, n]) => n >= commonMin(pages.length)).map(([key]) => key));
+}
 
 export function siteStructure(map: SiteMap, startUrl: string, maxPerCluster = 3): SiteStructure {
   const st = map.structure ?? {};
@@ -29,17 +39,15 @@ export function siteStructure(map: SiteMap, startUrl: string, maxPerCluster = 3)
   const pair = (l: Link) => `${l.to}|${l.region ?? ''}`;
   const seenOn = new Map<string, number>();
   for (const p of pages) for (const k of new Set(st[p].links.map(pair))) seenOn.set(k, (seenOn.get(k) ?? 0) + 1);
-  const many = (n: number) => pages.length >= 3 && n >= Math.max(3, pages.length * COMMON);
+  const many = (n: number) => n >= commonMin(pages.length);
   const repeated = (l: Link) => many(seenOn.get(pair(l)) ?? 0);
   // 공통 영역 안 링크는 목적지가 페이지마다 달라도 공통이다(현재 주소를 담은 헤더 로그인 링크가 본문으로 바뀌어 안내 문서가 가짜 중심 노드가 됐다,
   // Test Store, Codex 2차 11/13). 그래서 링크 쌍이 아니라 영역 자체가 여러 페이지에 반복되는지를 본다. 그 페이지에만 있는 랜드마크(섹션별 목차)는 본문이다.
   const regionOn = new Map<string, number>();
   for (const p of pages) for (const r of new Set(st[p].links.filter(l => l.layout && l.region).map(l => l.region!))) regionOn.set(r, (regionOn.get(r) ?? 0) + 1);
   const isLayout = (l: Link) => repeated(l) || (l.layout && (l.region === undefined || pages.length < 3 || many(regionOn.get(l.region) ?? 0)));
-  const formKey = (f: PageInfo['forms'][number]) => `${f.action}|${f.fields.map(x => `${x.type}:${x.name}`).join()}`;
-  const formOn = new Map<string, number>();
-  for (const p of pages) for (const k of new Set(st[p].forms.map(formKey))) formOn.set(k, (formOn.get(k) ?? 0) + 1);
-  const commonForm = (f: PageInfo['forms'][number]) => f.layout || (pages.length >= 3 && formOn.get(formKey(f))! >= Math.max(3, pages.length * COMMON));
+  const repeatedForms = repeatedFormKeys(st, pages);
+  const commonForm = (f: PageInfo['forms'][number]) => f.layout || repeatedForms.has(formKey(f));
   const commonForms = pages.flatMap(p => st[p].forms).filter(commonForm).filter((f, i, a) => a.findIndex(g => formKey(g) === formKey(f)) === i);
   const layoutLinks = [...new Set(pages.flatMap(p => st[p].links.filter(isLayout).map(l => l.to)))];
 

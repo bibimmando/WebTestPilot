@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { test as base, expect, type ElementHandle, type Page, type Locator } from '@playwright/test';
 import { absentEverywhere, auditPage, BROKEN, areaOf, ariaText, pressKey, whyNot, ariaTextV1, deniedLink, goneFromArea, guardContext, settle, shapeChanged, toLocator, VIEWPORTS, MOBILE, type AriaNode, type AuditFinding, type Policy, type Signal } from './browser.ts';
 import { compareValues, expectedOf, extract, unreadable, type Plan, type Check } from './plan.ts';
-import { emit, mark, point, quiet, watch } from './live.ts';
+import { emit, mark, point, watch } from './live.ts';
+import { maskedScreenshot } from './screenshot.ts';
 
 const dir = process.env.QA_RUN_DIR;
 if (!dir) throw new Error('QA_RUN_DIR가 없다. spec은 run.ts로 실행한다.');
@@ -62,7 +63,7 @@ async function capture(page: Page, id: string): Promise<{ evidence: string[]; ca
   try { mkdirSync(join(dir!, 'evidence'), { recursive: true }); } catch (e) { return { evidence, captureErrors: [`aria: 증거 폴더 ${brief(e)}`, `screenshot: 증거 폴더 ${brief(e)}`] }; }
   try { writeFileSync(join(dir!, 'evidence', `${id}.aria.txt`), await page.locator('body').ariaSnapshot()); evidence.push(`evidence/${id}.aria.txt`); }
   catch (e) { captureErrors.push(`aria: ${brief(e)}`); }
-  try { await quiet(page, () => page.screenshot({ path: join(dir!, 'evidence', `${id}.png`), mask: [page.locator('input[type=password]')] })); evidence.push(`evidence/${id}.png`); }
+  try { await maskedScreenshot(page, { path: join(dir!, 'evidence', `${id}.png`) }); evidence.push(`evidence/${id}.png`); }
   catch (e) { captureErrors.push(`screenshot: ${brief(e)}`); }
   return { evidence, ...(captureErrors.length ? { captureErrors } : {}) };
 }
@@ -323,11 +324,11 @@ async function visual(page: Page, c: Check): Promise<void> {
       }
       const image = `evidence/${c.id}.visual.png`;
       mkdirSync(join(dir!, 'evidence'), { recursive: true });
-      await quiet(page, () => page.screenshot({ path: join(dir!, image), mask: [page.locator('input[type=password]')] }));
+      const { maskBoxes } = await maskedScreenshot(page, { path: join(dir!, image), locateMasks: true });
       const scroll = await page.evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY) }));
       const box = loc ? await loc.boundingBox() : null;
       // ready=false: 기한 안에 화면이 멈추지 않았다(로딩·전환 중일 수 있음). 판정은 이 촬영으로 결함을 만들지 않는다.
-      r = { status: 'visual_pending', count, visual: { viewport: page.viewportSize(), scroll, box, image, ready }, evidence: [image] };
+      r = { status: 'visual_pending', count, visual: { viewport: page.viewportSize(), scroll, box, image, ready, maskBoxes }, evidence: [image] };
     }
   } catch (e) {
     log({ kind: 'check', id: c.id, status: 'error', error: brief(e), read: c.read, url: page.url(), ...(await capture(page, c.id)) }, page);

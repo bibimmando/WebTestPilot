@@ -122,7 +122,7 @@ export async function retryFailedStart(run: RunResult, o: { plan: Plan; policy: 
   return { retried: ids, recovered };
 }
 
-const RUNTIME_SOURCES = ['fixture.ts', 'browser.ts', 'plan.ts', 'rules.ts', 'live.ts', 'values.ts'];
+const RUNTIME_SOURCES = ['fixture.ts', 'browser.ts', 'plan.ts', 'rules.ts', 'live.ts', 'values.ts', 'screenshot.ts'];
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** 실행 코드에 키·토큰을 넘기지 않는다. */

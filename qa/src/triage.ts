@@ -4,7 +4,7 @@ import { emit } from './live.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { blockedSummary, hashRoute, type Policy, type Signal } from './browser.ts';
-import type { Check, Plan, Scenario } from './plan.ts';
+import { compareValues, type Check, type Plan, type Scenario } from './plan.ts';
 import { quantities } from './values.ts';
 import { ruleOf } from './rules.ts';
 import { sequence } from './generate.ts';
@@ -12,6 +12,7 @@ import { runPlan, type RunResult } from './run.ts';
 import { inputBeforeCheck, type ScenarioResult } from './reconcile.ts';
 import { runAgent, type Budget, type Send, type Tool } from './agent.ts';
 import { judgeVisual, replayVisual, type VisualRecord } from './visual.ts';
+import { maskGuidance } from './screenshot.ts';
 import type { StorageState } from './login.ts';
 import type { ResetResult } from './reset.ts';
 
@@ -110,7 +111,7 @@ export function preclassify(plan: Plan, run: RunResult): Verdict[] {
         const st = r.steps.find(y => y.id === x.id)!;
         if (st.status === 'not_executed' || st.status === 'uncertain_execution') {
           cause ??= st.id;
-          // 복제 실행(C4)에서 이름으로 고정한 대상이 없으면, 페이지마다 다른 이름인지 요소 누락인지 모른다. 숨기지 않고 판단 보류로 둔다(AI 분류는 하지 않음).
+          // 복제 실행(C4)에서 이름으로 고정한 대상이 없으면, 페이지마다 다른 이름인지 요소 누락인지 모른다. AI 분류 없이 기록하고 시스템 판정에서 가른다.
           const missing = s.variantOf && st.reason === 'target_changed' && st.count === 0 && byName(plan, st.id && s.steps.find(y => y.id === st.id)?.target);
           out.push({ id: st.id, scenario: s.id, kind: 'act', requirements: s.covers, observed: [st.status, st.reason, st.count].filter(v => v !== undefined).join(':'),
             ...(st.error ? { error: st.error } : {}), ...(st.captureErrors ? { captureErrors: st.captureErrors } : {}), class: st.reason === 'denied_by_app_config' ? 'policy_blocked' : missing ? 'not_applicable' : st.status === 'uncertain_execution' ? 'uncertain_execution'
@@ -246,7 +247,8 @@ export async function triage(o: { plan: Plan; run: RunResult; verdicts: Verdict[
     };
     const result = await runAgent({ send: o.send, model: o.model, system: o.system ?? SYSTEM, tools: [classify],
       user: image ? [{ type: 'text', text: `${triageMessage(o.plan, s, v, files, r, allowWrites)}
-첨부 이미지: ${image} (실패 시점 화면. 이미지에서 본 것은 reason에 적고, 인용은 텍스트 증거 파일에서만 한다)` },
+첨부 이미지: ${image} (실패 시점 화면. 이미지에서 본 것은 reason에 적고, 인용은 텍스트 증거 파일에서만 한다)
+${maskGuidance()}` },
         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: readFileSync(join(o.run.runDir, image)).toString('base64') } }]
         : triageMessage(o.plan, s, v, files, r, allowWrites), budget: o.budget, maxTurns: 3, maxTokens: 8000, nudge: true, cacheTail: false });
     mkdirSync(join(o.run.runDir, logDir), { recursive: true });
@@ -508,7 +510,21 @@ export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): 
       : { level: 'improvement', reason: `${basis} 근거 시각 위반(${v.visual.decision}), 조작은 막지 않음, 재현됨` };
   }
   if (v.class === 'automation_failure') return { level: 'not_bug', reason: '자동화 실패로 분류(원래 결과는 보존)' };
-  if (v.class === 'not_applicable') return { level: 'hold', reason: '같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음: 페이지마다 다른 이름인지 요소 누락인지 사람이 확인' };
+  if (v.class === 'not_applicable') {
+    if (v.kind === 'act' && v.observed === 'not_executed:target_changed:0') {
+      const s = plan.scenarios.find(x => x.id === v.scenario);
+      const step = s?.steps.find(x => x.id === v.id);
+      if (s?.variantOf && step?.op === 'click') {
+        // 시나리오가 다루는 기능 전체보다 클릭 대상에 직접 연결된 명시 근거를 본다.
+        const explicit = v.source === 'requirement' || v.source === 'constraint' || s.checks.some(c =>
+          c.target === step.target && (c.source.kind === 'requirement' || c.source.kind === 'constraint') &&
+          // 0건이나 보이지 않음이 통과하는 기대는 대상의 존재를 요구하지 않는다.
+          (c.expected === undefined || (c.read !== 'count' && c.read !== 'visible') || !compareValues(c.op, c.read === 'count' ? '0' : 'false', c.expected)));
+        if (!explicit) return incomplete('형제 페이지에 같은 이름의 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음');
+      }
+    }
+    return { level: 'hold', reason: '같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음: 페이지마다 다른 이름인지 요소 누락인지 사람이 확인' };
+  }
   // 값을 읽어 비교한 불일치가 재현됐는데 AI가 원인을 가르지 못했으면 부록(판정 못 함)에 묻지 않고 사람이 볼 보류로 올린다.
   // 판정 AI가 기대값의 설계 의도까지 따지다 uncertain을 고른 경우가 실제 결함이었다(집터 11/17 기간 40→30, Maison 11/16 담은 뒤 빈 장바구니).
   if (v.class === 'uncertain' && v.kind === 'check' && v.observed === 'mismatch' && v.reproduction === 'reproduced')

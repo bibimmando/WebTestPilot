@@ -11,15 +11,18 @@ import type { RunResult } from './run.ts';
 import type { VisualShot } from './reconcile.ts';
 import { runAgent, type Budget, type Send, type Tool } from './agent.ts';
 import type { ReproReason, Verdict } from './triage.ts';
+import { maskGuidance, type ScreenBox } from './screenshot.ts';
 
 const SYSTEM = readFileSync(new URL('../prompts/visual.md', import.meta.url), 'utf8');
 const MIN_EVIDENCE = 6;
+const MASKED_EVIDENCE = '가림 영역 밖에서 판정할 수 있는 근거 위치를 확인하지 못함';
 
 export type CriterionStatus = 'met' | 'unmet' | 'unknown';
-export type VisualAssessment = { criteria: { n: number; status: CriterionStatus; evidence: string }[]; blocks_use: boolean; summary: string };
-/** 판정 기록: 조건 문장, 모델 응답 원문, 코드가 낸 결과와 낮춘 사유, 재현 비교 */
+type LocatedEvidence = { n: number; evidence: string; evidence_box?: ScreenBox | null };
+export type VisualAssessment = { criteria: (LocatedEvidence & { status: CriterionStatus; blocks_use?: boolean })[]; blocks_use: boolean; summary: string };
+/** 판정에 쓴 조건·근거와 재현 비교. 모델 원문은 각 대화 로그에 남긴다. */
 export type VisualRecord = { criteria: string[]; shot: VisualShot; assessment?: VisualAssessment; decision?: string;
-  replay?: { shot?: VisualShot; criteria?: { n: number; same: 'yes' | 'no' | 'unknown'; evidence: string }[]; log?: string } };
+  replay?: { shot?: VisualShot; criteria?: Replay['criteria']; log?: string } };
 
 /** 모델 응답 → 분류. 조건 하나라도 판단 불가면 증거 부족이고, 위반 근거가 있을 때만 후보다. */
 export function decide(a: VisualAssessment): { class: Verdict['class']; decision: string } {
@@ -41,22 +44,47 @@ export function checkAssessment(a: VisualAssessment, count: number): string[] {
   return errors;
 }
 
+const EVIDENCE_BOX = { description: '가림 밖에서 판단을 뒷받침하는 최소 사각형(화면 왼쪽 위 기준 CSS px). 가림 영역이 없거나 판단 불가면 null.',
+  anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, required: ['x', 'y', 'width', 'height'],
+    properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' } } }] };
 const ASSESS: Anthropic.Tool = { name: 'visual_assessment', strict: true, description: '조건마다 판단과 근거를 제출한다.', input_schema: {
   type: 'object', additionalProperties: false, required: ['criteria', 'blocks_use', 'summary'], properties: {
-    criteria: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'status', 'evidence'], properties: {
+    criteria: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'status', 'evidence', 'evidence_box', 'blocks_use'], properties: {
       n: { type: 'integer', description: '조건 번호(1부터)' }, status: { enum: ['met', 'unmet', 'unknown'] },
-      evidence: { type: 'string', description: '이미지에서 본 사실(위치·글자·겹친 요소). 볼 수 없으면 그 이유' } } } },
-    blocks_use: { type: 'boolean', description: '위반이 정보 확인이나 조작을 실제로 막는가' },
+      evidence: { type: 'string', description: '이미지에서 본 사실(위치·글자·겹친 요소). 볼 수 없으면 그 이유' }, evidence_box: EVIDENCE_BOX,
+      blocks_use: { type: 'boolean', description: '이 조건의 위반이 정보 확인이나 조작을 실제로 막는가. met·unknown이면 false.' } } } },
+    blocks_use: { type: 'boolean', description: '정보 확인이나 조작을 실제로 막는 위반 조건이 하나라도 있는가' },
     summary: { type: 'string' } } } };
 
 type Same = 'yes' | 'no' | 'unknown';
-type Replay = { criteria: { n: number; same: Same; evidence: string }[] };
+type Replay = { criteria: (LocatedEvidence & { same: Same })[] };
 const REPLAY: Anthropic.Tool = { name: 'replay_assessment', strict: true, description: '최초 화면의 위반 조건마다 재현 화면에도 보이는지 제출한다.', input_schema: {
   type: 'object', additionalProperties: false, required: ['criteria'], properties: {
-    criteria: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'same', 'evidence'], properties: {
+    criteria: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'same', 'evidence', 'evidence_box'], properties: {
       n: { type: 'integer', description: '위반 조건 번호' },
       same: { enum: ['yes', 'no', 'unknown'], description: 'yes: 같은 위반이 다시 보임, no: 재현 화면에서는 위반이 없음, unknown: 판단 불가' },
-      evidence: { type: 'string' } } } } } } };
+      evidence: { type: 'string' }, evidence_box: EVIDENCE_BOX } } } } } };
+
+/** 가림이 있는 촬영은 화면 안의 가림과 겹치지 않는 위치를 근거로 요구한다. 이전 촬영에는 위치 안내만 적용한다. */
+function visibleEvidence(shot: VisualShot, box?: ScreenBox | null): boolean {
+  const masks = shot.maskBoxes;
+  if (masks === undefined || masks?.length === 0) return true;
+  if (!masks || !box) return false;
+  const { x, y, width, height } = box;
+  if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0) return false;
+  const right = x + width;
+  const bottom = y + height;
+  if (shot.viewport && (right > shot.viewport.width || bottom > shot.viewport.height)) return false;
+  return !masks.some(m => x < m.x + m.width && right > m.x && y < m.y + m.height && bottom > m.y);
+}
+
+function withVisibleViolations(a: VisualAssessment, shot: VisualShot): VisualAssessment {
+  const criteria = a.criteria.map(c => c.status === 'unmet' && !visibleEvidence(shot, c.evidence_box)
+    ? { ...c, status: 'unknown' as const, evidence: MASKED_EVIDENCE, evidence_box: null, blocks_use: false } : c);
+  if (criteria.every((c, i) => c === a.criteria[i])) return a;
+  const unmet = criteria.filter(c => c.status === 'unmet');
+  return { criteria, blocks_use: unmet.some(c => c.blocks_use === true), summary: unmet.map(c => c.evidence).join(' ') || MASKED_EVIDENCE };
+}
 
 /** 위반 조건마다의 재현 답 → 재현 결과. 모든 조건이 다시 보여야 재현됨, 모두 사라져야 재현 안 됨, 섞이거나 판단 불가면 판단 불가. */
 export function replayResult(r: Replay): { reproduction: NonNullable<Verdict['reproduction']>; detail: string; reason?: ReproReason } {
@@ -117,6 +145,7 @@ export async function judgeVisual(o: { plan: Plan; run: RunResult; verdicts: Ver
       ...(rule ? [`일반 규칙 ${rule.id}: ${rule.rule}. 정상 예외: ${rule.exceptions ?? '없음'}`] : []),
       `화면 크기 ${JSON.stringify(shot.viewport)}, 스크롤 ${JSON.stringify(shot.scroll)}${shot.box ? `, 검사 대상 위치(화면 기준 px) ${JSON.stringify(shot.box)}` : ', 대상 없음(화면 전체)'}`,
       '이미지는 그 시점의 보이는 영역 스크린샷입니다.',
+      maskGuidance(shot.maskBoxes),
       // 정책이 막은 다른 서버 요청(스크립트 등)이 있으면 알린다. 그 때문에 비거나 깨진 부분은 앱 결함의 근거가 아니다.
       ...(blockedNote ? [`테스트 정책이 이 시나리오에서 다른 서버 요청을 막았습니다(${blockedNote}). 그 때문일 수 있는 빈 영역·깨진 요소는 위반 근거로 삼지 말고 unknown으로 두세요.`] : []),
     ].join('\n') }, image(join(o.run.runDir, shot.image))];
@@ -127,10 +156,11 @@ export async function judgeVisual(o: { plan: Plan; run: RunResult; verdicts: Ver
       v.triage = { error: `시각 판정 미완료: ${result.stop}${result.detail ? ` (${result.detail})` : ''}` };
       return;
     }
-    const d = decide(accepted);
+    const assessment = withVisibleViolations(accepted, shot);
+    const d = decide(assessment);
     v.class = d.class;
-    v.visual = { criteria, shot, assessment: accepted, decision: d.decision };
-    v.triage = { reason: `${d.decision}. ${accepted.summary}`, quotes: [] };
+    v.visual = { criteria, shot, assessment, decision: d.decision };
+    v.triage = { reason: `${d.decision}. ${assessment.summary}`, quotes: [] };
   }
 }
 
@@ -163,15 +193,21 @@ export async function replayVisual(o: { plan: Plan; first: RunResult; again: Run
     } };
     const user: Anthropic.ContentBlockParam[] = [{ type: 'text', text: [
       `검사 ${v.id}. 첫 이미지는 최초 실행, 둘째 이미지는 같은 시작 조건·같은 화면 크기·같은 스크롤 위치에서 다시 실행한 화면입니다.`,
+      `최초 이미지. ${maskGuidance(first.maskBoxes)}`,
+      `재현 이미지. ${maskGuidance(second.visual.maskBoxes)}`,
       '최초 실행에서 판단한 위반:',
       ...unmet.map(c => `${c.n}. ${v.visual!.criteria[c.n - 1]} — ${c.evidence}`),
       '위반 조건마다 재현 화면에도 같은 위반이 보이는지 답하세요. 표시된 내용(이름·숫자)이 달라도 같은 위반이면 yes입니다.',
+      'evidence_box에는 둘째 이미지에서 확인한 근거 위치만 적으세요.',
     ].join('\n') }, image(join(o.first.runDir, first.image)), image(join(o.again.runDir, second.visual.image))];
     const result = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools: [tool], user, budget: o.budget, maxTurns: 3, maxTokens: 2000, nudge: true, cacheTail: false });
     v.visual.replay.log = log(o.first.runDir, o.logDir, `${v.id}.replay`, result);
     if (!answer) { inconclusive(`재현 비교 미완료: ${result.stop}`); continue; }
-    v.visual.replay.criteria = answer.criteria;
-    const res = replayResult(answer);
+    const replayShot = second.visual;
+    const replayCriteria = answer.criteria.map(c => c.same !== 'unknown' && !visibleEvidence(replayShot, c.evidence_box)
+      ? { ...c, same: 'unknown' as const, evidence: MASKED_EVIDENCE, evidence_box: null } : c);
+    v.visual.replay.criteria = replayCriteria;
+    const res = replayResult({ criteria: replayCriteria });
     v.reproduction = res.reproduction;
     v.reproductionDetail = res.detail;
     if (res.reason) v.reproductionReason = res.reason;
