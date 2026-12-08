@@ -1,0 +1,232 @@
+{
+  "checkedAt": "2026-12-08T19:44:56.175Z",
+  "base": "http://13.124.7.113:8083",
+  "blockedWrites": [
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ced8b57c-9f6e-495d-a263-64402584f729/read"
+    }
+  ],
+  "checks": {
+    "identity": {
+      "title": "Dashboard · 2026 Redesign Preview",
+      "heading": "Welcome, testuser",
+      "body": "Adminator\n          Internal collaboration\n        \n      \n      \n    \n      Work\n      \n    \n      \n      Home\n      \n    \n    \n      \n      My tasks\n      \n    \n    \n      \n      Calendar\n      \n    \n    \n      \n      Work report\n      \n    \n    \n    \n      Collaboration\n      \n    \n      \n      Email\n      \n    \n    \n      \n      Chat\n      \n    \n    \n      \n      People\n      \n    \n    \n      \n      Needs attention\n      \n    \n    \n      \n        \n          T\n          \n            testuser\n"
+    },
+    "oneCharSearch": {
+      "afterValid": [
+        "Preferences recovered. Your account settings are applied. Retry preferences",
+        "Search complete.",
+        ""
+      ],
+      "afterOneChar": [
+        "Preferences recovered. Your account settings are applied. Retry preferences",
+        "Search complete.",
+        ""
+      ],
+      "validity": {
+        "valid": false,
+        "tooShort": true,
+        "message": "Please lengthen this text to 2 characters or more (you are currently using 1 character).",
+        "minLength": 2
+      }
+    },
+    "mobileHeader": {
+      "heading": "Chat — team",
+      "searchWork": {
+        "count": 0,
+        "box": null
+      },
+      "headerText": "CommunicationsChat\n      \n      \n        Search workNew mail\n          \n          Go to page...\n          ⌘K\n        \n\n        \n          \n            \n            3\n          \n          \n            Needs attention\n            3팀 배포1 unread messages2팀 잡담1 unread messages1팀 공지1 unread messages\n     "
+    },
+    "calendarNew": {
+      "statuses": [],
+      "today": {
+        "count": 1,
+        "box": {
+          "x": 742.359375,
+          "y": 308.5196228027344,
+          "width": 59.703125,
+          "height": 30
+        }
+      },
+      "next": {
+        "count": 1,
+        "box": {
+          "x": 806.0625,
+          "y": 247.3813018798828,
+          "width": 30,
+          "height": 29.999984741210938
+        }
+      },
+      "day": {
+        "count": 1,
+        "box": {
+          "x": 919.046875,
+          "y": 247.0844268798828,
+          "width": 45.890625,
+          "height": 30.593734741210938
+        }
+      },
+      "week": {
+        "count": 1,
+        "box": {
+          "x": 966.9375,
+          "y": 246.069091796875,
+          "width": 55.640625,
+          "height": 30.59375
+        }
+      },
+      "newEvent": {
+        "count": 1,
+        "box": {
+          "x": 1289.53125,
+          "y": 161.32540893554688,
+          "width": 118.46875,
+          "height": 40.140625
+        }
+      },
+      "quickAdd": {
+        "count": 0,
+        "box": null
+      },
+      "afterQuickAdd": {
+        "statuses": [
+          "Preferences recovered. Your account settings are applied. Retry preferences",
+          "crypto.randomUUID is not a function",
+          ""
+        ],
+        "dialogs": 0
+      }
+    },
+    "chat": {
+      "newChat": {
+        "text": "New chat",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(255, 255, 255)",
+        "opacity": "1"
+      },
+      "avatarAL": null,
+      "bodyHasSquares": false,
+      "bodySample": "ConversationsChat — teamMock chat · Messages are saved to your account only and are not delivered to other users. Search  New chatLoading conversations…",
+      "secondRoom": {
+        "main": "ConversationsChat — teamReal account messaging · Persisted messages, live updates and participant read receipts. Search  New chat☆ Favorite roomFind messagesSearch messagesSwitch to preserved mock chatConversations LIVESearch rooms3팀3팀 배포No messages yet12팀2팀 잡담오후 10:292팀 잡담 방의 첫 메시지11팀1팀 공지오후 10:291팀 공지 방의 첫 메시지1QAQA룸301No messages yetNew shared roomCreate roomReset my chat samples3팀 배포 · Real account conversationNo messages yet.Message · Enter sends, Shift+Enter adds a lineOperation interrupted. Reload to check stored changes before retrying.Account server is unavailable. Start the backend and retry."
+      }
+    },
+    "peopleEmail": {
+      "href": "compose.html",
+      "url": "http://13.124.7.113:8083/compose.html",
+      "toValue": ""
+    },
+    "calendarNav": {
+      "href": "chat.html",
+      "url": "http://13.124.7.113:8083/chat.html"
+    },
+    "signupPasswordsDesktop": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 880,
+          "y": 441.28125,
+          "width": 400,
+          "height": 40.140625,
+          "top": 441.28125,
+          "right": 1280,
+          "bottom": 481.421875,
+          "left": 880
+        }
+      },
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 880,
+          "y": 542.6875,
+          "width": 400,
+          "height": 40.140625,
+          "top": 542.6875,
+          "right": 1280,
+          "bottom": 582.828125,
+          "left": 880
+        }
+      }
+    ],
+    "signupPasswordsMobile": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 20,
+          "y": 428.515625,
+          "width": 350,
+          "height": 40.140625,
+          "top": 428.515625,
+          "right": 370,
+          "bottom": 468.65625,
+          "left": 20
+        }
+      },
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 20,
+          "y": 529.921875,
+          "width": 350,
+          "height": 40.140625,
+          "top": 529.921875,
+          "right": 370,
+          "bottom": 570.0625,
+          "left": 20
+        }
+      }
+    ],
+    "signinPasswordsDesktop": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 880,
+          "y": 419.875,
+          "width": 400,
+          "height": 40.140625,
+          "top": 419.875,
+          "right": 1280,
+          "bottom": 460.015625,
+          "left": 880
+        }
+      }
+    ],
+    "signinPasswordsMobile": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 20,
+          "y": 342.5,
+          "width": 350,
+          "height": 40.140625,
+          "top": 342.5,
+          "right": 370,
+          "bottom": 382.640625,
+          "left": 20
+        }
+      }
+    ]
+  }
+}

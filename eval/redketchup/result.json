@@ -1,0 +1,1105 @@
+{
+  "site": "RedKetchup",
+  "checked_at": "2026-12-08T19:19:24.032Z",
+  "source_run": "C:/Users/lsc05/Documents/ChatGPT/WebTeste-probe/qa/runs/red-full-2026-12-08T18-08-11-704Z/report.json",
+  "previous_result": "C:/Users/lsc05/Documents/ChatGPT/WebTeste/docs/presentation/2026-12-final/verify/redketchup/result.json",
+  "cost_usd": 0,
+  "source_minutes": 46,
+  "items": [
+    {
+      "spec_id": null,
+      "screenshot": "shots/color-range-256.png",
+      "note": "이전 검증의 defect_key를 재사용했다. 범위 밖 색상 성분을 중간값으로 바꾸는 기존 결함과 같다.",
+      "id": "S20.C2",
+      "section": "2장 버그",
+      "group": "bug",
+      "title": "Red 숫자 입력칸에 256을 입력하면 128로 바뀜",
+      "verdict": "TP_EXTRA",
+      "defect_key": "color-range-midpoint",
+      "dup_of": null,
+      "steps": [
+        "https://redketchup.io/color-picker 열기",
+        "Green과 Blue를 0, Red를 255로 입력",
+        "Red를 256으로 입력하고 Tab으로 이동"
+      ],
+      "observed": "Red 255에서는 #FF0000이었으나 256 입력 뒤 Red 128, #800000으로 바뀌었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/mobile-help-table-overflow.png",
+      "note": "조작을 막지는 않아 MINOR로 판정했다. 이전 검증의 defect_key를 재사용했다.",
+      "id": "S75.C1",
+      "section": "2장 버그",
+      "group": "bug",
+      "title": "390px 모바일 도움말에서 Usage 열이 잘림",
+      "verdict": "MINOR",
+      "defect_key": "mobile-help-table-overflow",
+      "dup_of": null,
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/background-remover/help 열기",
+        "하단 Model 표까지 스크롤"
+      ],
+      "observed": "표 폭은 417.17px이고 문서 scrollWidth는 447px로 390px 뷰포트를 넘었다. Usage 열 오른쪽이 화면 경계에서 잘렸다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/desktop-focus-indicator.png",
+      "note": "같은 종류의 12개 페이지 항목을 대표 재현했다. 이전 defect_key를 재사용했다.",
+      "id": "UI-01",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/ — Tab으로 포커스한 조작 요소 15개 중 13개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", a \"Background RemoverRemove the b\", a \"Image ResizerResize an image i\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": null,
+      "steps": [
+        "데스크톱으로 https://redketchup.io/ 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/mobile-heading-clipped.png",
+      "note": "같은 종류의 28개 페이지 항목을 대표 재현했다. 이전 defect_key를 재사용했다.",
+      "id": "UI-02",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/ — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Online Tools\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": null,
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/ 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-03",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/background-remover — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/background-remover 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-04",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/background-remover — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Background Remover\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/background-remover 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-05",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-resizer — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/image-resizer 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-06",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-resizer — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Image Resizer\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/image-resizer 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-07",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/bulk-image-resizer — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/bulk-image-resizer 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-08",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/bulk-image-resizer — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Bulk Image Resizer\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/bulk-image-resizer 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-09",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-compressor — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Image Compressor\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/image-compressor 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-10",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-converter — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/image-converter 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-11",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-converter — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Image Converter\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/image-converter 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-12",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/gif-resizer — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/gif-resizer 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-13",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/gif-resizer — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"GIF Resizer\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/gif-resizer 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-14",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/gif-converter — Tab으로 포커스한 조작 요소 14개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/gif-converter 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-15",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/gif-converter — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"GIF Converter\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/gif-converter 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-16",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/icon-editor — Tab으로 포커스한 조작 요소 15개 중 3개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", a \"Icon ConverterConvert a PNG, J\", a \"Favicon GeneratorCustomize the\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/icon-editor 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-17",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/icon-editor — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Icon Editor\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/icon-editor 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-18",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/icon-converter — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/icon-converter 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-19",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/icon-converter — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Icon Converter\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/icon-converter 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-20",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/favicon-generator — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/favicon-generator 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-21",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/favicon-generator — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Favicon Generator\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/favicon-generator 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-22",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/color-picker — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/color-picker 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-23",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/color-picker — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Color Picker\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/color-picker 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-24",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/pdf-converter — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"PDF Converter\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/pdf-converter 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-25",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/about — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"About\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/about 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-01와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-26",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/account — Tab으로 포커스한 조작 요소 15개 중 2개가 포커스를 받아도 모양이 바뀌지 않음, 예: a \"RedKetchup\", input \"\"",
+      "verdict": "TP_EXTRA",
+      "defect_key": "focus-indicator-missing",
+      "dup_of": "UI-01",
+      "steps": [
+        "데스크톱으로 https://redketchup.io/account 열기",
+        "Tab으로 첫 조작 요소들을 순서대로 포커스"
+      ],
+      "observed": "대표 페이지에서 첫 15개 포커스 대상 모두 outline style이 none이고 box-shadow도 none이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-27",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/account — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Account\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/account 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-28",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/background-remover/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Background Remover - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/background-remover/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-29",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-resizer/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Image Resizer - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/image-resizer/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-30",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/bulk-image-resizer/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Bulk Image Resizer - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/bulk-image-resizer/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-31",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-compressor/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Image Compressor - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/image-compressor/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-32",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/image-converter/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Image Converter - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/image-converter/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-33",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/gif-resizer/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"GIF Resizer - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/gif-resizer/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-34",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/gif-converter/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"GIF Converter - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/gif-converter/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-35",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/icon-editor/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Icon Editor - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/icon-editor/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-36",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/icon-converter/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Icon Converter - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/icon-converter/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-37",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/favicon-generator/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Favicon Generator - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/favicon-generator/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-38",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/color-picker/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Color Picker - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/color-picker/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-39",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/pdf-converter/help — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"PDF Converter - Help\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/pdf-converter/help 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "UI-02와 같은 종류·같은 공통 원인이라 대표 재현에 묶었다.",
+      "id": "UI-40",
+      "section": "5장 화면 점검 결함",
+      "group": "screen_check",
+      "title": "/upgrade — 글자 1곳이 말줄임 표시 없이 잘림, 예: h1 \"Upgrade\" (세로로 잘림)",
+      "verdict": "MINOR",
+      "defect_key": "mobile-heading-clip",
+      "dup_of": "UI-02",
+      "steps": [
+        "390×844 뷰포트로 https://redketchup.io/upgrade 열기",
+        "상단 h1의 표시와 높이 확인"
+      ],
+      "observed": "대표 페이지 h1은 clientHeight 22px, scrollHeight 24px이고 overflow-y가 hidden이었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/favicon-empty-text.png",
+      "note": "보고서의 보류 후보를 직접 재현해 판정했다.",
+      "id": "P-01",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "‘QA’와 빈 값 모두 다운로드 카운트다운을 표시했다. 빈 입력 검증 문제를 별도로 보고했다. 실제 다운로드 파일과 텍스트 미리보기의 렌더링은 확인하지 못했다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "favicon-text-length",
+      "dup_of": null,
+      "steps": [
+        "Favicon Generator 열기",
+        "Text 값을 모두 지우기",
+        "Generate Favicon 누르기"
+      ],
+      "observed": "텍스트를 비워도 redketchup.zip 다운로드가 즉시 시작됐고 1~2자 안내는 표시되지 않았다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/copy-image-resizer.png",
+      "note": "보고서의 보류 후보를 직접 재현해 판정했다.",
+      "id": "P-02",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "Rotate or Flip 영역의 가로 뒤집기 조작 이름에 철자 오류가 있다.",
+      "verdict": "MINOR",
+      "defect_key": "copy-errors",
+      "dup_of": null,
+      "steps": [
+        "https://redketchup.io/image-resizer 열기",
+        "generic 누르기",
+        "Escape 키 누르기",
+        "generic 누르기",
+        "generic 누르기"
+      ],
+      "observed": "가로 뒤집기 링크의 title이 “Flip horizontaly”로 확인됐다. 같은 화면 도움말에는 “horizontally”가 올바르게 쓰였다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "P-02와 같은 원인으로 묶었다.",
+      "id": "P-03",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "Rotate or Flip 영역의 가로 뒤집기 조작 이름에 영어 철자 오류가 있습니다.",
+      "verdict": "MINOR",
+      "defect_key": "copy-errors",
+      "dup_of": "P-02",
+      "steps": [
+        "https://redketchup.io/gif-resizer 열기",
+        "generic 누르기"
+      ],
+      "observed": "가로 뒤집기 링크의 title이 “Flip horizontaly”였다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "P-02와 같은 원인으로 묶었다.",
+      "id": "P-04",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "가로 뒤집기 조작의 라벨에서 영어 철자 오류를 확인했습니다.",
+      "verdict": "MINOR",
+      "defect_key": "copy-errors",
+      "dup_of": "P-02",
+      "steps": [
+        "https://redketchup.io/icon-converter 열기"
+      ],
+      "observed": "가로 뒤집기 링크의 title이 “Flip horizontaly”였다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "P-01와 같은 원인으로 묶었다.",
+      "id": "P-05",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "텍스트를 모두 지운 뒤 Generate Favicon을 누르면 입력 오류 대신 다운로드 카운트다운이 열린다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "favicon-text-length",
+      "dup_of": "P-01",
+      "steps": [
+        "https://redketchup.io/favicon-generator 열기",
+        "text에 \"QA\" 입력",
+        "generic 누르기",
+        "generic 누르기",
+        "text에 \"\" 입력",
+        "generic 누르기",
+        "generic 누르기",
+        "How to generate the favicon from text? 누르기",
+        "generic 누르기"
+      ],
+      "observed": "빈 텍스트에서도 다운로드 모달이 열리고 redketchup.zip 다운로드가 시작됐다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/invalid-css-name.png",
+      "note": "보고서의 보류 후보를 직접 재현해 판정했다.",
+      "id": "P-06",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "CSS 색상 이름의 마지막 글자를 빼고 Tab을 누르면 오류 안내 없이 현재 색상이 검정으로 바뀐다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "invalid-color-coercion",
+      "dup_of": null,
+      "steps": [
+        "Color Picker 열기",
+        "CSS 입력에 turquoise 입력 후 Tab",
+        "turquois 입력 후 Tab"
+      ],
+      "observed": "turquoise는 #40E0D0이었으나 존재하지 않는 turquois 입력 뒤 오류 없이 rgb(0, 0, 0), #000000으로 바뀌었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "S20.C2와 같은 원인으로 묶었다.",
+      "id": "P-07",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "Red를 255에서 256으로 바꾸면 상한에 머무르지 않고 128로 내려가며 HEX가 #800000이 된다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "color-range-midpoint",
+      "dup_of": "S20.C2",
+      "steps": [
+        "https://redketchup.io/color-picker 열기",
+        "textbox에 \"turquoise\" 입력",
+        "Tab 키 누르기",
+        "textbox에 \"turquois\" 입력",
+        "Tab 키 누르기",
+        "spinbutton에 \"200\" 입력",
+        "Tab 키 누르기",
+        "textbox에 \"turquois\" 입력",
+        "Tab 키 누르기",
+        "spinbutton에 \"256\" 입력",
+        "spinbutton에 \"255\" 입력",
+        "spinbutton에 \"256\" 입력"
+      ],
+      "observed": "Red 255 → 256에서 Red 128, #800000으로 바뀌었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/copy-account.png",
+      "note": "보고서의 보류 후보를 직접 재현해 판정했다.",
+      "id": "P-08",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "The Single Sign-On overview shows the label ‘Signin in with’.",
+      "verdict": "MINOR",
+      "defect_key": "sso-label-typo",
+      "dup_of": null,
+      "steps": [
+        "https://redketchup.io/account 열기"
+      ],
+      "observed": "Account 화면의 Single Sign-On 요약에 “Signin in with”가 그대로 표시됐다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/icon-editor-aspect-lock.png",
+      "note": "보고서의 보류 후보를 직접 재현해 판정했다.",
+      "id": "P-09",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "잠금을 켠 상태에서 너비를 32에서 257로 변경하면 높이가 32에 머물러 257×32가 됩니다. Tab으로 입력칸을 벗어나도 그대로입니다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "icon-editor-aspect-lock",
+      "dup_of": null,
+      "steps": [
+        "Icon Editor 열기",
+        "Add a New Image Entry → Custom size and format 선택",
+        "잠금 상태에서 Width를 32, 이어서 257로 변경하고 Tab"
+      ],
+      "observed": "Lock aspect ratio가 켜진 상태에서 Width 32일 때 Height 32였지만 Width를 257로 바꾸자 Height는 32에 머물렀다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/copy-background-remover-help.png",
+      "note": "P-02와 같은 원인으로 묶었다.",
+      "id": "P-10",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "Save Image 목차로 이동해 Quality 설명을 읽으면 값과 파일 크기의 관계를 나타내는 영어 문장에 최상급이 쓰입니다.",
+      "verdict": "MINOR",
+      "defect_key": "copy-errors",
+      "dup_of": "P-02",
+      "steps": [
+        "https://redketchup.io/background-remover/help 열기",
+        "generic 누르기",
+        "generic 누르기"
+      ],
+      "observed": "도움말에 “The lower the value, the smallest the file size.”가 표시됐다. 상관 비교 구문에는 smaller가 맞다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/help-toc-background-remover.png",
+      "note": "보고서의 보류 후보를 직접 재현해 판정했다.",
+      "id": "P-11",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "마우스로 목차의 Select Image와 Save Image를 각각 누르면 해당 절로 이동합니다. 키보드 Tab을 누르면 머리말 RedKetchup 링크에서 본문의 RedKetchup - Background Remover 링크로 이동하며 중간의 목차 항목을 건너뜁니다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "help-toc-keyboard-inaccessible",
+      "dup_of": null,
+      "steps": [
+        "https://redketchup.io/background-remover/help 열기",
+        "generic 누르기",
+        "generic 누르기",
+        "RedKetchup - Background Remover 누르기",
+        "Alt+ArrowLeft 키 누르기",
+        "화면 크기를 mobile로 변경",
+        "화면 크기를 desktop로 변경",
+        "Tab 키 누르기",
+        "Tab 키 누르기"
+      ],
+      "observed": "Select Image는 마우스 클릭 시 scrollY 0→153으로 이동했지만 Tab은 RedKetchup 링크 다음에 본문 링크로 이동해 목차를 건너뛰었다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": "shots/help-toc-image-compressor.png",
+      "note": "P-11와 같은 원인으로 묶었다.",
+      "id": "P-12",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "마우스로 ‘Compress Image’와 ‘Image Viewer’를 누르면 각각 해당 본문 섹션으로 이동합니다. Tab으로는 머리말의 ‘RedKetchup’ 링크에서 본문의 ‘RedKetchup - Image Compressor’ 링크로 바로 이동해, 사이에 있는 목차 항목을 모두 건너뜁니다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "help-toc-keyboard-inaccessible",
+      "dup_of": "P-11",
+      "steps": [
+        "https://redketchup.io/image-compressor/help 열기",
+        "generic 누르기",
+        "generic 누르기",
+        "RedKetchup - Image Compressor 누르기",
+        "Alt+ArrowLeft 키 누르기",
+        "화면 크기를 mobile로 변경",
+        "화면 크기를 desktop로 변경",
+        "Tab 키 누르기",
+        "Tab 키 누르기"
+      ],
+      "observed": "Compress Image는 마우스로 scrollY 0→298 이동했지만 Tab 순서에서는 목차가 모두 빠졌다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "P-11와 같은 원인으로 묶었다.",
+      "id": "P-13",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "마우스로 목차의 Convert Image와 Image Viewer를 누르면 해당 제목으로 스크롤됩니다. 페이지로 돌아와 Tab을 두 번 누르자 헤더의 RedKetchup 링크에서 본문의 RedKetchup - Image Converter 링크로 바로 이동해 목차 항목을 모두 건너뛰었습니다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "help-toc-keyboard-inaccessible",
+      "dup_of": "P-11",
+      "steps": [
+        "https://redketchup.io/image-converter/help 열기",
+        "generic 누르기",
+        "generic 누르기",
+        "RedKetchup - Image Converter 누르기",
+        "Alt+ArrowLeft 키 누르기",
+        "Tab 키 누르기",
+        "Tab 키 누르기"
+      ],
+      "observed": "동일한 클릭 가능 목차가 Tab 순서에서 빠지는 공통 구현이다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "P-11와 같은 원인으로 묶었다.",
+      "id": "P-14",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "도움말 목차의 Select Image와 Edit & Convert Color를 마우스로 누르면 본문이 각각 해당 절로 스크롤됩니다. Select Image를 누른 뒤 Tab을 눌렀을 때 목차 항목이 포커스를 받지 않고 본문의 HTML names 링크로 건너뛰었습니다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "help-toc-keyboard-inaccessible",
+      "dup_of": "P-11",
+      "steps": [
+        "https://redketchup.io/color-picker/help 열기",
+        "generic 누르기",
+        "generic 누르기",
+        "generic 누르기",
+        "Tab 키 누르기"
+      ],
+      "observed": "동일한 클릭 가능 목차가 Tab 순서에서 빠지는 공통 구현이다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": "P-11와 같은 원인으로 묶었다.",
+      "id": "P-15",
+      "section": "6장 판단 보류 — 탐색 중 본 결함 후보",
+      "group": "pending",
+      "title": "마우스로 목차의 Select PDF와 Image Viewer를 각각 누르면 해당 본문으로 스크롤됩니다. 페이지를 다시 연 뒤 Tab을 누르면 머리말의 RedKetchup 링크에서 본문의 변환기 링크로 바로 넘어가며, 그 사이의 목차 항목을 모두 건너뜁니다.",
+      "verdict": "TP_EXTRA",
+      "defect_key": "help-toc-keyboard-inaccessible",
+      "dup_of": "P-11",
+      "steps": [
+        "https://redketchup.io/pdf-converter/help 열기",
+        "generic 누르기",
+        "generic 누르기",
+        "generic 누르기",
+        "RedKetchup - PDF Converter 누르기",
+        " 누르기",
+        "https://redketchup.io/pdf-converter/help 열기",
+        "Tab 키 누르기",
+        "Tab 키 누르기"
+      ],
+      "observed": "동일한 클릭 가능 목차가 Tab 순서에서 빠지는 공통 구현이다."
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": null,
+      "id": "X-01",
+      "section": "검증 제외",
+      "group": "excluded",
+      "title": "8장·부록 A 판정하지 못한 항목",
+      "verdict": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": "지침에 따라 재현하지 않고 6건으로만 집계했다.",
+      "excluded_count": 6
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": null,
+      "id": "X-02",
+      "section": "검증 제외",
+      "group": "excluded",
+      "title": "부록 C 관찰(결함 후보 15건 제외)",
+      "verdict": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": "지침에 따라 재현하지 않고 37건으로만 집계했다.",
+      "excluded_count": 37
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": null,
+      "id": "X-03",
+      "section": "검증 제외",
+      "group": "excluded",
+      "title": "개선 제안",
+      "verdict": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": "지침에 따라 재현하지 않고 29건으로만 집계했다.",
+      "excluded_count": 29
+    },
+    {
+      "spec_id": null,
+      "screenshot": null,
+      "note": null,
+      "id": "X-04",
+      "section": "검증 제외",
+      "group": "excluded",
+      "title": "7장 오류 신호",
+      "verdict": null,
+      "defect_key": null,
+      "dup_of": null,
+      "steps": [],
+      "observed": "지침에 따라 재현하지 않고 3건으로만 집계했다.",
+      "excluded_count": 3
+    }
+  ],
+  "summary": {
+    "checked_items": 57,
+    "tp_spec": 0,
+    "tp_extra": 23,
+    "minor": 34,
+    "fp": 0,
+    "unverifiable": 0,
+    "unique_real": 10,
+    "unique_spec": 0,
+    "excluded": 75,
+    "pending_items": 15,
+    "pending_unique_real": 7,
+    "precision": 1
+  }
+}

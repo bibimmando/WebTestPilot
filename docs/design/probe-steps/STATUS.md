@@ -22,3 +22,15 @@
 - 03:30 cssgradient 전체(css-full) 끝: 22분, API $0, 대화 13(10 계획, 3 턴 한도), 버그 1·보류 2·화면 판정 5·화면 점검 9·결함 후보 8·미완료 5·통과 54. 재현 검증 시작(eval/cssgradient, gpt-5.6-sol medium).
 - 04:0x cssgradient 재현 검증 결과(eval/cssgradient): 고유 실제 결함 4(이전 WTP 5 중 Grabient는 이번 재검증에서 FP, dogfood 14). 새로 찾음 Blue 페이지 Red 소개·튜토리얼 자리표시자, 놓침 Radial 호환성·알파 불일치. 오탐 4(형제 페이지 링크 실패 2, Grabient, Green 목록).
 - 원인 후보: (1) turnTier가 form 안 필드만 세서 생성기 홈이 20턴, (2) 같은 골격 shades-of-* 7쪽이 각각 종류로 140턴, (3) 형제 페이지 대상 없음(not_applicable)을 보류로 둠. Codex astra와 논의 중(round3-q.md).
+- Codex astra 3차 의견(round3-a.md): ③ 형제 페이지 미실행 클릭만 incomplete, ① turnTier에 form 밖 입력 승급(저장 지도 기준 cssgradient 홈만 승급), 두 모드 대조 안내 추가, ② 형제 묶기는 선택 실험으로 미룸. Claude 동의.
+- 7단계는 밤 실행과 코드가 섞이지 않게 별도 폴더 WebTeste-probe-dev(브랜치 feat/explore-probe-dev)에서 Codex가 작성 중. 밤 실행 6곳은 커밋 35562ae 이전 코드(6단계까지)로 돈다.
+- 04:15 사고와 조치: 첫 밤 실행에서 자체 사이트 로그인이 실패(계정 변수를 .env에서 환경으로 넘기지 않음). Maison·Adminator 결과는 로그인 없는 실행이라 비교에서 제외. 진행 중이던 Agora·집터 실행을 PID 확인 후 종료하고, night-probe.sh를 이전 최종 실행 조건(.env 적재·API 키 제거, --explore-minutes 90 --concurrency 2 --ai-structure)으로 고쳐 자체 4곳 재실행.
+- RedKetchup 전체(red-full) 끝: 46분, API $0, 대화 29(25 계획, 4 턴 한도), 버그 1·화면 판정 1·화면 점검 40·결함 후보 15·미완료 6·통과 118. 재현 검증 시작(eval/redketchup).
+- 7단계 커밋 90fd614(브랜치 feat/explore-probe-dev, 폴더 WebTeste-probe-dev). 전체 테스트 279 통과. 저장 실행: cssgradient 보류 2→0(형제 페이지 미실행 클릭 → 판정 못 함), 턴 승급은 cssgradient 홈 1종만. 밤 실행이 끝난 뒤 실행 브랜치에 합치고 cssgradient를 7단계 코드로 다시 돌려 비교할 예정.
+- RedKetchup 재현 검증(eval/redketchup): 57건 중 TP_EXTRA 23·MINOR 34·**FP 0**. 고유 TP_EXTRA 6(color-range-midpoint, invalid-color-coercion, favicon-text-length, icon-editor-aspect-lock, help-toc-keyboard-inaccessible, focus-indicator-missing) + MINOR 4. 이전 WTP: 실제 3·오탐 13, dogfood: 실제 6·오탐 3 → 이번 실제 6·오탐 0으로 dogfood와 같은 수, 오탐은 0. dogfood만 찾은 것: compressor-target-overrun, derived-dimension-overflow, gif-single-frame-duration, short-hex-misparse(파일 업로드·생성기 깊은 대조).
+- 04:35 로그인 성공으로 다시 돈 Maison(26분: 버그 3·보류 1·화면 판정 18·화면 점검 26·후보 13·미완료 15)과 Adminator(26분: 버그 1·화면 판정 16·화면 점검 15·후보 13·미완료 4) 끝. 둘 다 재현 검증 시작(명세는 사후 채점에만). Agora·집터 실행 중, cssgradient 7단계 비교 실행 중.
+- 7단계 코드 cssgradient(css-step7, WebTeste-probe-dev/qa/runs): 24분, 홈 24턴. 버그 1(호환성 옵션 반영 안 됨)·보류 0·화면 판정 8·화면 점검 9·후보 15·미완료 10. 후보에 nulldeg(dogfood 결함)·Radial 호환성 무효·잘못된 HEX·링크 대상 오류·문단 붙음 등. 재현 검증 시작(eval/cssgradient-step7).
+- Adminator 재현 검증(eval/adminator): 22건 중 TP_SPEC 1·TP_EXTRA 5·FP 9·확인 불가 7(쓰기 금지). 고유 실제 4(이전 WTP 기준 일부 재현 안 됨·N2·U1 놓침), dogfood 6.
+  - 오탐 4건이 **비밀번호 가림 표시(자홍색 사각형)를 시각 판정 AI가 화면 요소로 오인**한 것. 로그인·가입 폼이 있는 모든 앱에 생기는 공통 버그 → 다음 수정 묶음(8단계) 1순위.
+  - 달력 툴바 겹침은 현재 재현 안 됨(FP 3).
+- 7단계 cssgradient 재현 검증(eval/cssgradient-step7): 고유 실제 **6**(6단계 4 → 7단계 6), 오탐 **2**(4 → 2), 정밀도 85%. dogfood와 겹침 4(Radial 호환성·nulldeg·잘못된 HEX·Blue 소개), WTP만 2. dogfood만: 알파 상태·8자리 HEX·알파 범위·구형 접두사 각도·IE 필터·소수 각도·S3 404 등 생성기 출력 정확성 계열이 대부분.
