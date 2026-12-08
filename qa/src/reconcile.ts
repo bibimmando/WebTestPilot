@@ -4,6 +4,7 @@
 import { compareValues, unreadable, expectedOf as expectedFor, type Plan, type Check, type Scenario } from './plan.ts';
 import { sequence } from './generate.ts';
 import type { AuditFinding, Signal } from './browser.ts';
+import type { ScreenBox } from './screenshot.ts';
 
 export type Entry = { kind: 'start' | 'act' | 'check' | 'policy'; at: string; scenario?: string; id?: string; status?: string;
   actual?: string; raw?: string; expected?: string; count?: number; reason?: string; error?: string; fieldInvalid?: string; blocked?: string[]; violations?: string[]; signals?: Signal[]; signalsDropped?: number;
@@ -24,7 +25,9 @@ export type Entry = { kind: 'start' | 'act' | 'check' | 'policy'; at: string; sc
   reads?: number; waitedMs?: number; first?: { status: string; actual?: string };
   /** check(visual): 촬영 때 화면 크기·스크롤 위치·대상 위치. 재현은 같은 크기·스크롤일 때만 비교한다 */
   visual?: VisualShot };
-export type VisualShot = { viewport: { width: number; height: number } | null; scroll: { x: number; y: number }; box: { x: number; y: number; width: number; height: number } | null; image: string; ready?: boolean };
+// maskBoxes는 이전 실행에 없을 수 있다. null은 이번 촬영에서 가림 위치를 읽지 못했다는 뜻이다.
+export type VisualShot = { viewport: { width: number; height: number } | null; scroll: { x: number; y: number }; box: ScreenBox | null;
+  image: string; ready?: boolean; maskBoxes?: ScreenBox[] | null };
 
 export type StepResult = { id: string; status: 'ok' | 'not_executed' | 'uncertain_execution' | 'not_run'; reason?: string; error?: string;
   count?: number; evidence?: string[]; pressed?: Entry['pressed']; urlBefore?: string; url?: string; before?: string[]; captureErrors?: string[] };

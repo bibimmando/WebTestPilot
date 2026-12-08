@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>로그인</title></head>
+<body>
+  <h1 style="position:absolute;left:20px;top:18px;margin:0">로그인</h1>
+  <!-- 머리말이 제목의 위쪽을 덮는다. 아래의 비밀번호 입력과 별개로 생긴 겹침이다. -->
+  <header style="position:absolute;left:0;top:0;width:100%;height:30px;background:#222">계정</header>
+  <form>
+    <input aria-label="접근 코드" type="password" value="fixture-password"
+           style="position:absolute;left:20px;top:100px;width:160px;height:24px;box-sizing:border-box">
+    <iframe title="코드 확인" style="position:absolute;left:10px;top:150px;width:200px;height:60px;border:0"
+            srcdoc='<input aria-label="비밀번호 확인" value="fixture-confirmation" style="position:absolute;left:12px;top:6px;width:140px;height:24px;box-sizing:border-box">'></iframe>
+    <button style="position:absolute;left:20px;top:230px">로그인</button>
+  </form>
+</body>
+</html>

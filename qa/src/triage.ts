@@ -12,6 +12,7 @@ import { runPlan, type RunResult } from './run.ts';
 import { inputBeforeCheck, type ScenarioResult } from './reconcile.ts';
 import { runAgent, type Budget, type Send, type Tool } from './agent.ts';
 import { judgeVisual, replayVisual, type VisualRecord } from './visual.ts';
+import { maskGuidance } from './screenshot.ts';
 import type { StorageState } from './login.ts';
 import type { ResetResult } from './reset.ts';
 
@@ -246,7 +247,8 @@ export async function triage(o: { plan: Plan; run: RunResult; verdicts: Verdict[
     };
     const result = await runAgent({ send: o.send, model: o.model, system: o.system ?? SYSTEM, tools: [classify],
       user: image ? [{ type: 'text', text: `${triageMessage(o.plan, s, v, files, r, allowWrites)}
-첨부 이미지: ${image} (실패 시점 화면. 이미지에서 본 것은 reason에 적고, 인용은 텍스트 증거 파일에서만 한다)` },
+첨부 이미지: ${image} (실패 시점 화면. 이미지에서 본 것은 reason에 적고, 인용은 텍스트 증거 파일에서만 한다)
+${maskGuidance()}` },
         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: readFileSync(join(o.run.runDir, image)).toString('base64') } }]
         : triageMessage(o.plan, s, v, files, r, allowWrites), budget: o.budget, maxTurns: 3, maxTokens: 8000, nudge: true, cacheTail: false });
     mkdirSync(join(o.run.runDir, logDir), { recursive: true });

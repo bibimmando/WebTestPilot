@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import { runPlan } from '../src/run.ts';
 import { judge } from '../src/triage.ts';
@@ -110,12 +111,83 @@ function fakeVisual(o: { verdict: 'unmet' | 'met' | 'unknown'; replay: 'yes' | '
   return Object.assign(send, { seen });
 }
 
-const overlapPlan = (): Plan => ({
+const overlapPlan = (path = '/overlap.html', heading = '공지 제목'): Plan => ({
   version: 1, textRead: 'name+content', requirements: [], observations: [], questions: [], unplanned: [],
-  features: [{ id: 'F1', name: '공지 보기', page: `${origin}/overlap.html` }],
-  targets: { T1: { target: { role: 'heading', name: '^공지 제목$' }, group: false, url: `${origin}/overlap.html` } },
-  scenarios: [{ id: 'S1', title: '공지 제목', covers: ['F1'], start: { url: `${origin}/overlap.html` }, steps: [],
+  features: [{ id: 'F1', name: '공지 보기', page: `${origin}${path}` }],
+  targets: { T1: { target: { role: 'heading', name: `^${heading}$` }, group: false, url: `${origin}${path}` } },
+  scenarios: [{ id: 'S1', title: heading, covers: ['F1'], start: { url: `${origin}${path}` }, steps: [],
     checks: [{ id: 'S1.C1', after: 'start', target: 'T1', read: 'visual', op: 'satisfies', expected: '1. 제목 글자 전체가 다른 요소에 가려지지 않고 보인다', source: rule }] }],
+});
+
+test('비밀번호 가림 사진에서 최초·재현 증거를 걸러도 가림 밖의 제목 겹침은 UI 결함으로 남는다', async () => {
+  const plan = overlapPlan('/login-visual.html', '로그인');
+  plan.scenarios[0].checks[0].expected += '\n2. 비밀번호 입력칸을 다른 요소가 덮지 않는다';
+  const out = fileURLToPath(new URL(`../runs/test-visual-mask-${Date.now()}`, import.meta.url));
+  const runDir = join(out, 'run');
+  const run = await runPlan({ plan, policy: { origins: [origin] }, runDir, timeoutMs: 1500 });
+  const check = run.scenarios[0].checks[0];
+  assert.ok(check.visual, JSON.stringify(check));
+  const shot = check.visual;
+  const masks = [{ x: 20, y: 100, width: 160, height: 24 }, { x: 22, y: 156, width: 140, height: 24 }];
+  assert.deepEqual(shot.maskBoxes, masks);
+  const outside = { x: 20, y: 18, width: 70, height: 13 };
+  const inside = { x: 30, y: 102, width: 20, height: 10 };
+  const intersects = { x: 15, y: 104, width: 15, height: 10 };
+  for (const [mode, firstBox, replayBox, level] of [
+    ['mask-only', null, null, 'incomplete'],
+    ['missing-box', undefined, null, 'incomplete'],
+    ['mask-on-replay', outside, intersects, 'incomplete'],
+    ['real-overlap', outside, outside, 'ui_defect'],
+    ['nonblocking-overlap', outside, outside, 'improvement'],
+  ] as const) {
+    const requests: Anthropic.MessageCreateParamsNonStreaming[] = [];
+    const send = async (req: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> => {
+      requests.push(req);
+      const name = (req.tools![0] as Anthropic.Tool).name;
+      const masked = { status: 'unmet', evidence: '자홍색 사각형이 비밀번호 칸을 덮고 있음', evidence_box: inside, blocks_use: true };
+      const input = name === 'replay_assessment' ? { criteria: [{ n: 1, same: 'yes', evidence: '재현 화면에도 같은 가림이 보임', evidence_box: replayBox }] }
+        : { criteria: [firstBox === null ? { n: 1, status: 'unknown', evidence: '', evidence_box: null, blocks_use: false }
+          : { n: 1, status: 'unmet', evidence: '제목 윗부분이 머리말에 덮여 있음', evidence_box: firstBox, blocks_use: mode !== 'nonblocking-overlap' },
+        { n: 2, ...masked }], blocks_use: true, summary: '겹침 발생' };
+      return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
+        content: [{ type: 'tool_use', id: 'tu', name, input }], usage: { input_tokens: 100, output_tokens: 100 } } as unknown as Anthropic.Message;
+    };
+    const j = await judge({ plan, run, send, model: 'claude-sonnet-5-5', budget: new Budget(1), reproduceDir: join(out, mode) });
+    const v = j.verdicts.find(x => x.id === 'S1.C1')!;
+    assert.equal(v.system?.level, level, JSON.stringify(v));
+    assert.equal(v.visual?.assessment?.criteria[1].status, 'unknown');
+    assert.equal(requests.length, replayBox ? 2 : 1);
+    for (const request of requests) {
+      const blocks = request.messages[0].content as Anthropic.ContentBlockParam[];
+      const prompt = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n');
+      assert.match(prompt, /#FF00FF.*하네스.*비밀번호/);
+      assert.match(prompt, /가림·겹침·대비/);
+      assert.ok(prompt.includes(JSON.stringify(masks)));
+      if ((request.tools![0] as Anthropic.Tool).name === 'replay_assessment') {
+        assert.equal(blocks.filter(b => b.type === 'image').length, 2);
+        assert.ok(!prompt.includes('사각형이 비밀번호 칸을 덮고 있음'), '제외된 조건은 재현 비교에 넘기지 않는다');
+      }
+    }
+  }
+  const png = await readFile(join(runDir, shot.image), 'base64');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const pixels = await page.evaluate(async ({ png, masks }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      return masks.map(b => [...ctx.getImageData(b.x + 10, b.y + 10, 1, 1).data]);
+    }, { png, masks });
+    assert.deepEqual(pixels, [[255, 0, 255, 255], [255, 0, 255, 255]]);
+  } finally {
+    await browser.close();
+  }
 });
 
 for (const c of [
@@ -136,7 +208,7 @@ for (const c of [
   const v = j.verdicts.find(x => x.id === 'S1.C1')!;
   assert.equal(v.system?.level, c.level, JSON.stringify(v));
   assert.equal(v.reproduction, c.reproduction);
-  assert.equal(v.visual?.assessment?.criteria.length, 1, '모델 응답 원문을 남긴다');
+  assert.equal(v.visual?.assessment?.criteria.length, 1, '판정에 사용한 조건별 응답을 남긴다');
   assert.deepEqual(send.seen.slice(0, 2), [{ tool: 'visual_assessment', images: 1 }, { tool: 'visual_assessment', images: 1 }], '번호가 빠진 답은 거절하고 다시 받는다');
   if (c.verdict === 'unmet') assert.deepEqual(send.seen[2], { tool: 'replay_assessment', images: 2 }, '재현은 최초·재현 이미지 두 장을 함께 본다');
   else assert.equal(send.seen.length, 2, '후보가 아니면 재현하지 않는다');

@@ -1,9 +1,9 @@
 // ① 탐색·계획. 모델은 ref로 페이지를 보고 행동하며, pin으로 대상을 고정한 뒤 submit_plan으로 계획을 낸다.
-import { announce, emit, point, quiet, watch } from './live.ts';
+import { announce, emit, point, watch } from './live.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Frame, Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
 import { ariaText, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
@@ -14,6 +14,7 @@ import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './si
 import { formKey, repeatedFormKeys, siteStructure, type SiteStructure } from './structure.ts';
 import { reviewStructure } from './structure-ai.ts';
 import { runAgent, type AgentResult, type Budget, type Send, type Tool, type ToolOutcome } from './agent.ts';
+import { maskedScreenshot, maskGuidance, PASSWORD_NAME, passwordFields } from './screenshot.ts';
 
 // 규칙 목록은 대화마다 같으므로 시스템 프롬프트(대화 간 공통 캐시 앞부분)에 둔다. 첫 메시지에 두면 대화마다 캐시 쓰기 가격으로 다시 썼다(집터 11/29: 34개 대화).
 export const SYSTEM = `${readFileSync(new URL('../prompts/explore.md', import.meta.url), 'utf8').trimEnd()}
@@ -61,14 +62,8 @@ export type Log = { tools: string[]; rejections: string[] };
  * 행동이 먼저 일어나면 고정하지 못한 요소의 화면을 떠나 되돌아가는 행동이 더 든다. 응답 경계는 ctx의 남은 턴 수로 안다(MCP처럼 ctx가 없으면 막지 않는다).
  */
 const CHANGES_PAGE: ReadonlySet<string> = new Set<ObservationOp>(['click', 'fill', 'select', 'press', 'navigate', 'restart', 'viewport']);
-const PASSWORD_NAME = /비밀\s*번호|password|passcode|passwd/i;
 const PASSWORD_MASK = '••••';
 const NON_TEXT_KEY = /^(?:(?:Alt|Control|ControlOrMeta|Meta|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown|BrowserBack|BrowserForward)$/;
-function passwordFields(page: Page | Frame) {
-  const named = page.getByLabel(PASSWORD_NAME).or(page.getByPlaceholder(PASSWORD_NAME)).or(page.getByTitle(PASSWORD_NAME))
-    .or(page.getByRole('textbox', { name: PASSWORD_NAME }));
-  return page.locator('input[type=password]').or(page.locator('input, textarea, [contenteditable]').and(named));
-}
 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 const FIELD_LINE = /^(\s*- ([\w-]+)(?: "((?:\\.|[^"\\])*)")?((?: \[[^\]]*\])*))(?::(.*))?$/;
@@ -763,13 +758,15 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       const history = [...steps];
       let shot: string | undefined;
       let shotError: string | undefined;
+      let shotNote: string | undefined;
       if (o.outDir) try {
         const name = `issue-${randomUUID()}.png`;
         mkdirSync(join(o.outDir, 'explore-shots'), { recursive: true });
-        const image = await quiet(page, () => page.screenshot({ mask: page.frames().map(passwordFields) }));
+        const { image, maskBoxes } = await maskedScreenshot(page, { locateMasks: true });
         if (page.url() !== url) throw new Error('촬영 중 페이지 주소가 바뀜');
         writeFileSync(join(o.outDir, 'explore-shots', name), image);
         shot = `explore-shots/${name}`;
+        shotNote = maskGuidance(maskBoxes);
       } catch (e) {
         shotError = (e as Error).message.split('\n')[0] || '스크린샷 오류';
       } else shotError = '스크린샷 저장 폴더가 지정되지 않음';
@@ -778,7 +775,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         ...(shot ? { shot } : { shotError }),
       } });
       reportedIssues++;
-      return { text: `보고했습니다(${reportedIssues}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.` };
+      return { text: [`보고했습니다(${reportedIssues}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.`, shotNote].filter(Boolean).join('\n') };
     },
   }, {
     def: { name: 'add_scenarios', description: '기능을 써 보고 분명한 어긋남을 먼저 보고한 뒤, 검사로 쓸 수 있는 시나리오를 골라 그 자리에서 추가한다. 바로 검사해 통과한 시나리오는 받아 두고 오류는 돌려준다. 대화는 끝나지 않는다. 새로 찾은 기능은 features에, 이어서 확인할 것이 있으면 next에 적는다.', input_schema: ADD_SCHEMA },
@@ -1191,7 +1188,10 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
     }),
     // 접근성 트리로는 겹침·잘림이 보이지 않는다. 시각 검사(read visual)를 계획할 근거를 보려고 지금 보이는 영역만 찍는다.
     tool('screenshot', '지금 보이는 화면을 이미지로 본다. 겹침·잘림처럼 접근성 트리로 알 수 없는 화면 상태를 확인할 때만 쓴다(이미지는 비용이 크다).', {}, [],
-      async () => ({ text: `현재 URL: ${page.url()}, 화면 크기 ${JSON.stringify(page.viewportSize())}`, image: (await quiet(page, () => page.screenshot({ mask: page.frames().map(passwordFields) }))).toString('base64') })),
+      async () => {
+        const { image, maskBoxes } = await maskedScreenshot(page, { locateMasks: true });
+        return { text: `현재 URL: ${page.url()}, 화면 크기 ${JSON.stringify(page.viewportSize())}\n${maskGuidance(maskBoxes)}`, image: image.toString('base64') };
+      }),
     tool('viewport', `화면 크기를 바꾼다. desktop ${DESKTOP.width}×${DESKTOP.height}, mobile ${MOBILE.width}×${MOBILE.height}. 모바일 전용 검사(접힌 메뉴·모달·버튼 접근)를 볼 때 쓴다.`,
       { size: { enum: ['desktop', 'mobile'] } }, ['size'], async ({ size }: { size: Viewport }) => {
         const before = await state();

@@ -1255,7 +1255,7 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
       out => {
         afterSave = out;
         return [...rejected.map(quote => ({ name: 'report_issue', input: { ...issue, quote } })),
-          { name: 'report_issue', input: issue }, { name: 'press', input: { key: 'Tab' } }];
+          { name: 'report_issue', input: issue }, { name: 'screenshot', input: {} }, { name: 'press', input: { key: 'Tab' } }];
       },
       out => {
         reports = out;
@@ -1269,6 +1269,10 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
   for (const text of rejected.slice(0, 3)) assert.ok(afterSave.includes(text), `${text}\n${afterSave}`);
   assert.ok(secrets.every(secret => !afterSave.includes(secret)), '행동 결과에서도 비밀번호를 가린다');
   assert.equal(reports.match(/지금 화면에 없는 글자입니다/g)?.length, rejected.length);
+  assert.match(reports, /보고했습니다\(1건째\)[^]*#FF00FF.*하네스.*비밀번호/);
+  const screenshotOutput = r.turns.flatMap(t => t.request.messages).flatMap(m => typeof m.content === 'string' ? [] : m.content)
+    .find(b => b.type === 'tool_result' && Array.isArray(b.content) && b.content.some(c => c.type === 'image'));
+  assert.match(JSON.stringify(screenshotOutput) ?? '', /#FF00FF.*하네스.*비밀번호/);
   assert.equal(r.observations.length, 3);
   const [first, second, third] = r.observations.map(o => o.evidence!);
   assert.equal(first.expected, issue.expected);
