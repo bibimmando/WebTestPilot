@@ -5,3 +5,11 @@
 - 다음: 3단계 step3.md(탐색 순서 변경) → 4단계 step4.md(fieldInvalid 좁히기·집계). 단계마다 사용자에게 보고하고 승인 뒤 진행.
 - Codex 실행: `codex exec -m gpt-6.2-sol -s workspace-write -C <이 폴더> --add-dir <scratchpad> -o <결과.md> "<지시>" < /dev/null` (stdin을 닫지 않으면 입력 대기로 멈춤). 추론은 기본 xhigh 유지, fast(service_tier priority) 켜짐.
 - 유료 실행은 4단계 뒤, 사용자에게 비용·조건을 알리고 승인받은 뒤에만(합의안: cssgradient, 구독 CLI, --budget 2).
+
+## 밤 작업 계획 (2026-12-09 새벽, 사용자 지시)
+- 검증 실행은 구독 CLI(`--provider claude-cli`, API $0)로. 깊은 검사가 필요하면 Codex 구독 경로를 추가해 사용. API 유료 실행은 하지 않음.
+- 오케스트레이션은 Claude(원인 분석·지시서), 코드 작성은 Codex(gpt-6.2-sol xhigh), 커밋은 작업 브랜치에만. 원본 폴더·main 병합·push 안 함.
+- 평가 사이트: 자체 4곳(Maison 13.124.7.113:8081, Adminator :8083, Agora 54.180.42.43:8001, 집터 :8003) + 상용 2곳(cssgradient.io, redketchup.io). 이전 최종 실행과 같은 조건(쓰기 허용은 Maison·집터만, 등록된 초기화 사용), 페이지 종류는 전부(--max-templates 40).
+- 실제 결함 수는 Codex 구독으로 재현 검증(verify/BRIEF.md 기준). 명세 PDF는 사후 채점에만.
+- 이 6곳은 모두 개발·회귀 사례가 된다. 사이트별 규칙 금지(AGENTS.md), 일반 원인으로만 수정.
+- cssgradient-probe(12/9 02:18)는 기본 종류 한도 8로 돌아 5종류를 탐색 안 함 → 종류 전부로 다시 돌려야 공정 비교.
