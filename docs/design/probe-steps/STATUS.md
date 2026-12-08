@@ -19,3 +19,4 @@
 - 6단계(codex-cli) 커밋 6e21e47. 실제 확인: 단발 호출 OK, cssgradient 1종류 탐색 178초·시나리오 7·즉시 보고 2.
 - 밤 실행 시작(`qa/runs/night-probe.sh`, 전부 Codex 구독): A = cssgradient(종류 전부) → Maison(쓰기+초기화) → Agora, B = RedKetchup → Adminator → 집터(쓰기+초기화). 로그: scratchpad/night.log, <이름>.log.
 - 다음: 실행이 끝나는 대로 eval/BRIEF_probe.md로 Codex(gpt-5.6-sol medium) 재현 검증 → 이전 결과·dogfood와 비교 → 일반 원인 분석.
+- 03:30 cssgradient 전체(css-full) 끝: 22분, API $0, 대화 13(10 계획, 3 턴 한도), 버그 1·보류 2·화면 판정 5·화면 점검 9·결함 후보 8·미완료 5·통과 54. 재현 검증 시작(eval/cssgradient, gpt-5.6-sol medium).
