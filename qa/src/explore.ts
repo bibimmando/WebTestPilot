@@ -364,7 +364,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         // 턴 연장: 상한에 다다랐을 때 할 일이 남아 있으면 한 번 상한의 40%를 더 준다. 예산이 분류 몫 + $1보다 적으면 늘리지 않는다.
         const extend = o.extendTurns !== true || job.confirm ? undefined : () => {
           const why = held.pending?.();
-          const free = o.budget.limitUsd - o.budget.spent - o.budget.held - (o.keepUsd ?? 0);
+          const free = o.budget.remainingUsd - (o.keepUsd ?? 0);
           return why && free >= 1 && !(o.deadline !== undefined && Date.now() > o.deadline) ? { turns: Math.max(4, Math.round(limit.maxTurns * 0.4)), why } : undefined;
         };
         const result = await (o.agent ?? runAgent)({ send: o.send, model: o.model, system: SYSTEM, tools, user, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}),
@@ -403,7 +403,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
           for (const job of batch) {
             // 한도에 닿으면 새 대화를 시작하지 않고 남은 템플릿을 미완료로 남긴다(설계 5장 0단계).
             stopped ??= o.deadline !== undefined && Date.now() > o.deadline ? '탐색 시간 한도'
-              : o.keepUsd !== undefined && o.budget.limitUsd - o.budget.spent - o.budget.held < o.keepUsd ? '예산 한도(분류 몫 남김)' : undefined;
+              : o.keepUsd !== undefined && o.budget.remainingUsd < o.keepUsd ? '예산 한도(분류 몫 남김)' : undefined;
             if (stopped) { done.push({ job, url: job.template.pages[0], result: undefined! }); continue; }
             const d = await converse(job, [...previous]);
             done.push(d);

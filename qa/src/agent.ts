@@ -47,20 +47,26 @@ export class Budget {
   /** 이 금액은 예약에 쓰지 않는다(탐색 중 분류·재현 몫을 남길 때). */
   floorUsd = 0;
   readonly limitUsd: number;
+  private readonly billing: 'api' | 'subscription';
   /** 응답을 기다리는 호출 수와, 그 호출이 끝나기를 기다리는 예약 */
   private inflight = 0;
   private waiters: (() => void)[] = [];
-  constructor(limitUsd: number) { this.limitUsd = limitUsd; }
+  constructor(limitUsd: number, billing: 'api' | 'subscription' = 'api') { this.limitUsd = limitUsd; this.billing = billing; }
+
+  /** 구독 호출은 API 예산을 점유하지 않는다. 구독 한도는 CLI가 적용한다. */
+  get remainingUsd(): number { return this.billing === 'subscription' ? Infinity : this.limitUsd - this.spent - this.held; }
 
   /**
    * 요청의 최악 비용(입력 토큰 상한 × 5분 캐시 쓰기 1.25배, 출력은 max_tokens)을 점유한다. 한도를 넘으면 BudgetError.
    * 입력 토큰 상한은 UTF-8 바이트다. 호출한 쪽이 더 좁은 상한(inputTokens, 앞 응답의 실제 토큰 + 그 뒤 더한 내용의 바이트)을 알면 그것을 쓴다.
    */
-  reserve(req: Anthropic.MessageCreateParamsNonStreaming, inputTokens = upperTokens(req)): number {
+  reserve(req: Anthropic.MessageCreateParamsNonStreaming, inputTokens?: number): number {
+    if (this.billing === 'subscription') return 0;
+    inputTokens ??= upperTokens(req);
     if (!PRICES[req.model]) throw new BudgetError(`가격을 모르는 모델: ${req.model}`);
     const price = tier(PRICES[req.model], inputTokens);
     const worst = (inputTokens * 1.25 * price.input + req.max_tokens * price.output) / 1e6;
-    const left = this.limitUsd - this.spent - this.held - this.floorUsd;
+    const left = this.remainingUsd - this.floorUsd;
     if (worst > left) throw new BudgetError(`예약 $${worst.toFixed(4)}가 남은 예산 $${left.toFixed(4)}를 넘음`);
     this.held += worst;
     this.inflight++;
@@ -90,6 +96,7 @@ export class Budget {
 
   /** 실제 사용량으로 정산하고 점유했던 예약액을 놓는다. */
   charge(model: string, u: Anthropic.Usage, reserved = 0): number {
+    if (this.billing === 'subscription') return 0;
     this.held = Math.max(0, this.held - reserved);
     this.settled();
     if (!PRICES[model]) throw new BudgetError(`가격을 모르는 모델의 응답: ${model}`);

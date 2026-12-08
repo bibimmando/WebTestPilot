@@ -1,5 +1,5 @@
-// Claude API로 끝까지 실행: ① 탐색·계획(계획 모델) → ②③ spec 생성·실행·대조 → ④ 분류(분류 모델) → ⑤ 재현.
-// 모든 모델 호출이 하나의 비용 장부(--budget)를 공유하고, 한도를 넘을 호출은 보내지 않는다.
+// ① 탐색·계획(계획 모델) → ②③ spec 생성·실행·대조 → ④ 분류(분류 모델) → ⑤ 재현.
+// API 호출은 하나의 비용 장부(--budget)를 공유하고, 구독 CLI 호출은 API 비용 0으로 기록한다.
 //
 //   node src/cli.ts --url <시작 URL> [--requirements <요구사항.json>] [--app <앱 설정.json>] [--budget 10] [--name maison]
 import { siteStructure } from './structure.ts';
@@ -18,7 +18,7 @@ import { login, loginReturn, readAppConfig, type StorageState } from './login.ts
 import { resetApp, type ResetResult } from './reset.ts';
 import { Budget, type Send } from './agent.ts';
 import { openaiSend } from './openai.ts';
-import { cliConversation } from './claude-cli.ts';
+import { cliConversation, cliSend, confirmCliSubscription } from './claude-cli.ts';
 import type { Requirement } from './plan.ts';
 import { emit } from './live.ts';
 
@@ -29,7 +29,7 @@ const { values: a } = parseArgs({ options: {
   name: { type: 'string', default: 'live' }, origins: { type: 'string' },
   // 앱 설정: 로그인 절차(비밀값은 환경 변수 이름만)와 요청하지 않을 주소
   app: { type: 'string' },
-  // 모델 제공자: anthropic(기본, Opus·Sonnet), openai(GPT-6.2 Astra·Sol, OPENAI_API_KEY), claude-cli(개발용: 탐색 대화만 로그인한 Claude Code CLI 구독으로, 분류 등은 Anthropic API). 모델을 따로 주면 그 모델을 쓴다
+  // 모델 제공자: anthropic(기본, Opus·Sonnet), openai(GPT-6.2 Astra·Sol), claude-cli(개발용 Claude Code 구독). 모델을 따로 주면 그 모델을 쓴다.
   provider: { type: 'string', default: 'anthropic' },
   'plan-model': { type: 'string' }, 'triage-model': { type: 'string' },
   'max-turns': { type: 'string', default: '40' }, 'allow-writes': { type: 'boolean', default: false },
@@ -69,39 +69,39 @@ if (!a.url || !(Number(a.budget) > 0)) {
 
 if (!['anthropic', 'openai', 'claude-cli'].includes(a.provider!)) { console.error(`--provider는 anthropic·openai·claude-cli 중 하나: ${a.provider}`); process.exit(2); }
 const openai = a.provider === 'openai';
+const subscription = a.provider === 'claude-cli';
 // 같은 역할의 모델로 바꾼다: 탐색·계획(Opus ↔ GPT-6.2 Astra), 분류·재현·제목(Sonnet ↔ GPT-6.2 Sol).
 a['plan-model'] ??= openai ? 'gpt-6.2-astra' : 'claude-opus-5-5';
 a['triage-model'] ??= openai ? 'gpt-6.2-sol' : 'claude-sonnet-5-5';
-// 키는 환경변수가 우선이고, 없으면 저장소 루트 .env에서 읽는다. 값은 출력하지 않는다.
-const keyName = openai ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
-const apiKey = process.env[keyName] ?? readDotEnv(join(QA, '..', '.env'))[keyName];
-if (!apiKey) throw new Error(`${keyName}가 없다 (환경변수 또는 루트 .env)`);
-const create: Send = openai ? openaiSend(apiKey) : (client => req => client.messages.create(req))(new Anthropic({ apiKey }));
-const calls: { at: string; model: string; ms: number; usage?: Anthropic.Usage; error?: string }[] = resumed ? JSON.parse(readFileSync(join(resumed, 'calls.json'), 'utf8')) : [];
+// 숫자 옵션은 양의 정수여야 한다(NaN이면 한도가 작동하지 않는다).
+for (const k of ['max-turns', 'max-pages', 'max-templates', 'turns-per-template', 'pages-per-template', 'concurrency', 'workers', 'explore-minutes'] as const) {
+  if (!Number.isInteger(Number(a[k])) || Number(a[k]) < 1) { console.error(`--${k}는 1 이상의 정수여야 한다: ${a[k]}`); process.exit(2); }
+}
+const create = subscription ? cliSend(Number(a.concurrency)) : apiSend();
+if (subscription) await confirmCliSubscription();
+// 이전 실행의 calls.json에는 provider가 없을 수 있다.
+const calls: { at: string; model: string; provider?: string; cliModels?: string[]; ms: number; usage?: Anthropic.Usage; error?: string }[] = resumed ? JSON.parse(readFileSync(join(resumed, 'calls.json'), 'utf8')) : [];
 const send: Send = async req => {
   const started = Date.now();
   // 진행 표시용: 모델 응답을 기다리는 중인지와 지금까지 쓴 비용을 알린다(요청·응답 내용은 보내지 않는다).
   emit({ type: 'model', state: 'start', model: req.model, spent: budget.spent, limit: budget.limitUsd });
   try {
     const res = await create(req);
-    calls.push({ at: new Date().toISOString(), model: req.model, ms: Date.now() - started, usage: res.usage });
+    const cliModels = 'cliModels' in res && Array.isArray(res.cliModels) ? res.cliModels : undefined;
+    calls.push({ at: new Date().toISOString(), model: req.model, provider: a.provider, ms: Date.now() - started, usage: res.usage, cliModels });
     emit({ type: 'model', state: 'end', model: req.model, ms: Date.now() - started });
     return res;
   } catch (e) {
-    calls.push({ at: new Date().toISOString(), model: req.model, ms: Date.now() - started, error: String((e as Error).message).slice(0, 300) });
+    calls.push({ at: new Date().toISOString(), model: req.model, provider: a.provider, ms: Date.now() - started, error: String((e as Error).message).slice(0, 300) });
     emit({ type: 'model', state: 'error', model: req.model, error: String((e as Error).message).slice(0, 200) });
     throw e;
   }
 };
 
-// 숫자 옵션은 양의 정수여야 한다(NaN이면 한도가 작동하지 않는다).
-for (const k of ['max-turns', 'max-pages', 'max-templates', 'turns-per-template', 'pages-per-template', 'concurrency', 'workers', 'explore-minutes'] as const) {
-  if (!Number.isInteger(Number(a[k])) || Number(a[k]) < 1) { console.error(`--${k}는 1 이상의 정수여야 한다: ${a[k]}`); process.exit(2); }
-}
 const requirements: Requirement[] = a.requirements ? JSON.parse(readFileSync(a.requirements, 'utf8').replace(/^﻿/, '')) : [];  // 요구사항은 선택 입력(설계 3.3)
 const app = a.app ? readAppConfig(a.app) : {};
 const policy = { origins: a.origins ? a.origins.split(',') : [new URL(a.url).origin], allowWrites: a['allow-writes'], ...(app.deny ? { deny: app.deny } : {}) };
-const budget = new Budget(Number(a.budget));
+const budget = new Budget(Number(a.budget), subscription ? 'subscription' : 'api');
 // 다시 실행은 앞 실행의 비용을 이어 센다(보고서의 비용이 전체 비용이 되게). 한도도 앞 실행과 합친 금액이다.
 if (prior) budget.spent = Number(prior.spentUsd) || 0;
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -163,11 +163,11 @@ try {
   }
   resetPhase = 'run';
   emit({ type: 'phase', phase: 'sitemap', out });
-  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']), serverReset: !!reset, observationModel: a['triage-model'], extendTurns: a['extend-turns'], autoVisual: a['auto-visual'], confirmObservations: a['confirm-observations'], ...(a.provider === 'claude-cli' ? { agent: cliConversation } : {}),
+  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']), serverReset: !!reset, observationModel: a['triage-model'], extendTurns: a['extend-turns'], autoVisual: a['auto-visual'], confirmObservations: a['confirm-observations'], ...(subscription ? { agent: cliConversation } : {}),
     maxPages: Number(a['max-pages']), maxTemplates: Number(a['max-templates']), turnsPerTemplate: Number(a['turns-per-template']), pagesPerTemplate: Number(a['pages-per-template']), concurrency: Number(a.concurrency), sessions: a.sessions as 'template' | 'cluster', fixedTurns: a['fixed-turns'], ...(a['ai-structure'] ? { structureModel: a['triage-model'] } : {}),
     // 분류·재현·제목 몫. 30%를 남겼더니 실제 분류는 $0.09~0.35만 써(Maison·Adminator·Agora 11/14, 예산 $6) 약 $1.5가 매번 남고 탐색은 7~8종에서 멈췄다.
     // 15%(최소 $0.5)로 줄인다. 분류가 모자라면 남은 항목은 판정 못 함으로 남는다(오류가 아니다).
-    keepUsd: Math.max(0.5, budget.limitUsd * 0.15), deadline: t0 + Number(a['explore-minutes']) * 60_000, storageState, outDir: out });
+    ...(subscription ? {} : { keepUsd: Math.max(0.5, budget.limitUsd * 0.15) }), deadline: t0 + Number(a['explore-minutes']) * 60_000, storageState, outDir: out });
   timing.explore = Date.now() - t0;
   const observations = e.observations ?? e.plan?.observations ?? [];
   const saveExplore = () => save('explore.json', { stop: e.stop, detail: e.detail, blocked: e.blocked, violations: e.violations, sitemap: e.sitemap, conversations: e.conversations,
@@ -241,6 +241,16 @@ try {
   emit({ type: 'done', out, spentUsd: budget.spent, seconds: Math.round((Date.now() - t0) / 1000) });
   console.log(`결과: ${out}`);
   console.log(`비용(토큰 기준 추정): $${budget.spent.toFixed(4)} / 한도 $${budget.limitUsd}  호출 ${calls.length}회  ${((Date.now() - t0) / 1000).toFixed(0)}초`);
+}
+
+function apiSend(): Send {
+  // API 제공자만 환경 변수 또는 저장소 루트 .env에서 키를 읽는다. 값은 출력하지 않는다.
+  const keyName = openai ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+  const apiKey = process.env[keyName] ?? readDotEnv(join(QA, '..', '.env'))[keyName];
+  if (!apiKey) throw new Error(`${keyName}가 없다 (환경변수 또는 루트 .env)`);
+  if (openai) return openaiSend(apiKey);
+  const client = new Anthropic({ apiKey });
+  return req => client.messages.create(req);
 }
 
 function readDotEnv(path: string): Record<string, string> {

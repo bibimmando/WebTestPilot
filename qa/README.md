@@ -156,7 +156,7 @@ npm run typecheck
 | `src/report.ts` | report.json·HTML·PDF |
 | `src/agent.ts` | 비용 예약·정산이 있는 모델 호출 루프 |
 | `src/mcp.ts` | 같은 탐색 도구를 MCP 서버로 노출(개발용) |
-| `src/claude-cli.ts` | 탐색 대화를 로그인한 Claude Code CLI(구독)로 돌리는 개발용 경로(`--provider claude-cli`) |
+| `src/claude-cli.ts` | 탐색 대화와 단발 모델 호출을 로그인한 Claude Code CLI(구독)로 돌리는 개발용 경로(`--provider claude-cli`) |
 | `test/fixtures/` | 개발 fixture(쇼핑 목록·상세, 사내 게시판). 결함 변형·정답표는 `../eval/variants/` |
 
 ### 실행 결과 분석 스크립트 (`scripts/`, 무료·모델 호출 없음)
@@ -173,19 +173,21 @@ npm run typecheck
 | `funnel` | 탐색→실행→판정→보고 단계별 누수 |
 | `prompt-size` | 탐색 대화 시작 문맥 크기(실행 폴더 없이) |
 
-### 구독 CLI로 탐색 대화 돌리기: `--provider claude-cli` (개발용)
+### 로그인한 Claude Code 구독으로 실행 (`--provider claude-cli`, 개발용)
 
-탐색·관찰 확인 대화를 로그인한 Claude Code CLI(Pro/Max 구독)로 돌린다(`src/claude-cli.ts`). 사이트 지도, 페이지 종류별 대화, 턴 상한·연장·마감 안내, 계획 검사, 실행·대조는 API 실행과 같다. 분류·시각 판정·제목·관찰 분류는 그대로 Anthropic API를 쓴다(`ANTHROPIC_API_KEY`, 집터 기준 실행당 약 $1~2).
+탐색·관찰 확인 대화, 실패·재현 분류, 시각 판정·재현 비교, 발견 제목, 관찰 분류, 구조 AI 검토를 로그인한 Claude Code CLI(Pro/Max 구독)로 실행한다. `ANTHROPIC_API_KEY` 없이 실행할 수 있다. 이 모드의 API 비용은 $0이며, `calls.json`에 단발 호출의 제공자와 CLI가 반환한 토큰 및 사용 모델을 남긴다. 이전 API 실행을 `--resume`으로 이어가면 그 실행의 `spentUsd`가 이월된다.
 
 ```powershell
 claude   # 처음 한 번: 터미널에서 실행해 /login으로 구독 계정에 로그인한 뒤 종료
-node src/cli.ts --url http://localhost:8080/ --provider claude-cli --budget 5 --name dev-sub
+node src/cli.ts --url http://localhost:8080/ --provider claude-cli --name dev-sub
 ```
 
-- 도구는 실행 프로세스 안의 로컬 HTTP MCP 서버(127.0.0.1, 대화마다 새 토큰)로 연다. CLI는 빈 임시 폴더에서 `--setting-sources project`로 띄워 프로젝트 CLAUDE.md·사용자 훅·플러그인을 싣지 않는다.
-- 자식 CLI에는 `ANTHROPIC_*`·`CLAUDE_CODE_*` 변수를 넘기지 않는다. API 키가 남아 있으면 CLI가 그 키로 과금하기 때문이다.
-- CLI가 자체 지침·도구 이름(`mcp__qa__…`)·생각 설정을 더하므로 API 실행과 같은 조건이 아니다. 이 경로의 결과는 이 경로끼리만 비교하고, 제품 성능 수치로 쓰지 않는다.
-- 구독 사용 한도에 주의한다. 집터 전체는 Opus 약 380턴이라 Pro로는 모자라고, Max에서도 5시간 한도에 걸릴 수 있다. 한도·로그인 만료로 CLI가 실패하면 그 대화는 `error`로 끝나고 받아 둔 시나리오만 쓴다. 작은 범위(`--max-templates`)부터 쓴다.
+- 탐색 도구는 로컬 HTTP MCP 서버(127.0.0.1, 대화마다 새 토큰)로 연다. 단발 호출은 내장 도구와 MCP 서버를 끄고, JSON Schema 결과를 기존 제출 도구의 응답으로 변환한다. 이미지는 base64 이미지 블록으로 전달한다. 앞선 도구 결과가 있으면 임시 기록에서 대화를 복원해 이어간다.
+- CLI는 별도의 임시 폴더에서 `--setting-sources project`로 실행한다. `--concurrency`가 탐색·분류 대화와 단발 CLI 프로세스의 동시 실행 수를 제한한다.
+- 자식 CLI에는 부모의 `ANTHROPIC_*`·`CLAUDE_CODE_*` 변수를 넘기지 않는다. 시작할 때 `claude auth status`로 Claude 구독 로그인을 확인해 저장된 Console 키로 과금되는 것을 막는다.
+- CLI가 자체 지침·도구 이름(`mcp__qa__…`)·생각 설정을 더하고, 단발 호출은 JSON Schema를 사용한다. 개발 결과는 같은 CLI 버전·설정의 구독 실행끼리 비교한다. 제품 성능 평가는 API 실행을 기준으로 한다.
+- 단발 호출은 제출 도구 하나 또는 `tool_choice`로 이름을 고른 도구 하나를 지원한다. 도구를 자동 선택해야 하는 다중 도구 요청은 오류로 남긴다. API 전용 세부 thinking 설정은 CLI 설정으로 근사한다.
+- 구독 사용량은 CLI의 구독 한도를 따른다. 한도·로그인 만료·출력 형식 오류는 기존 미완료 처리 경로에 남긴다.
 - 데스크톱 앱(제품)에는 넣지 않는다. Anthropic은 제3자 제품이 claude.ai 로그인·구독 한도를 쓰는 것을 허용하지 않는다(Agent SDK 문서).
 
 ### 구독 CLI로 탐색만 돌려 보기 (개발용, 성능 수치로 쓰지 않음)

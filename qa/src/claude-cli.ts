@@ -1,25 +1,30 @@
-// 개발용: 탐색 대화(runAgent와 같은 입력·결과)를 Claude Code CLI(`claude -p`)로 돌린다. API 키 대신 그 CLI에 로그인한 구독 사용량을 쓴다.
+// 개발용: 탐색 대화와 단발 모델 호출을 Claude Code CLI(`claude -p`)로 돌린다. 로그인한 구독 사용량을 쓴다.
 // 도구는 이 프로세스 안의 로컬 HTTP MCP 서버로 열어 브라우저·대상 고정 상태를 그대로 쓴다. 진행 현황·턴 연장·마감 안내는 runAgent와 같은 turnNotes로 붙인다.
 // 제품(데스크톱 앱·배포)에는 쓰지 않는다: Anthropic은 제3자 제품이 claude.ai 로그인·구독 한도를 쓰는 것을 허용하지 않는다(Agent SDK 문서, 2026-12 확인).
 // CLI가 자체 지침·도구 이름(mcp__qa__…)·생각 설정을 더하므로 API 실행과 같은 조건이 아니다. 이 경로의 결과는 이 경로끼리만 비교한다.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { turnNotes, type AgentResult, type runAgent, type ToolOutcome } from './agent.ts';
+import { turnNotes, type AgentResult, type runAgent, type Send, type ToolOutcome } from './agent.ts';
 
 /** QA_CLAUDE_BIN: claude 실행 파일(.js·.mjs·.ts면 node로 실행, 테스트용 가짜 CLI). 없으면 npm 전역 설치의 claude.exe, 그다음 PATH의 claude */
 function bin(): { cmd: string; pre: string[] } {
-  const b = process.env.QA_CLAUDE_BIN ?? join(process.env.APPDATA ?? '', 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
-  if (/\.(m?js|ts)$/.test(b)) return { cmd: process.execPath, pre: [b] };
-  return { cmd: existsSync(b) ? b : 'claude', pre: [] };
+  const override = process.env.QA_CLAUDE_BIN;
+  if (override) {
+    if (/\.(m?js|ts)$/.test(override)) return { cmd: process.execPath, pre: [resolve(override)] };
+    return { cmd: /[\\/]/.test(override) ? resolve(override) : override, pre: [] };
+  }
+  const installed = join(process.env.APPDATA ?? '', 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+  return { cmd: existsSync(installed) ? installed : 'claude', pre: [] };
 }
 
 /**
@@ -27,7 +32,142 @@ function bin(): { cmd: string; pre: string[] } {
  * ANTHROPIC_API_KEY가 남으면 CLI가 그 키로 과금하고, 이 앱 안에서 부를 때는 부모 세션의 설정(프록시 주소 등)이 섞인다.
  */
 export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$|CLAUDE_AGENT_SDK)/.test(k)));
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$|CLAUDE_AGENT_SDK)/i.test(k)));
+}
+
+/** 실행 시작 전에 한 번 확인한다. 환경 변수를 제거해도 CLI에 저장한 Console 키로 과금될 수 있다. */
+export async function confirmCliSubscription(): Promise<void> {
+  const cwd = mkdtempSync(join(tmpdir(), 'qa-cli-auth-'));
+  try {
+    const { cmd, pre } = bin();
+    const { stdout } = await promisify(execFile)(cmd, [...pre, '--setting-sources', 'project', 'auth', 'status', '--json'],
+      { cwd, env: childEnv(process.env), windowsHide: true, timeout: 15_000 });
+    const auth = JSON.parse(stdout);
+    if (auth.loggedIn === true && auth.authMethod === 'claude.ai' && auth.apiProvider === 'firstParty' && !auth.apiKeySource) return;
+  } catch { /* 계정 정보가 들어 있는 인증 출력은 오류에 포함하지 않는다. */ }
+  finally { rmSync(cwd, { recursive: true, force: true }); }
+  throw new Error('claude CLI: Claude 구독 로그인을 확인할 수 없습니다. claude auth status로 로그인 유형을 확인하세요.');
+}
+
+/** 단발 호출의 자식 프로세스 수를 제한한다. 대기자에게 자리를 바로 넘겨 후속 호출이 앞서가지 않게 한다. */
+export function cliSend(concurrency = 1): Send {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('CLI 동시 호출 수는 1 이상의 정수여야 합니다.');
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async req => {
+    if (active < concurrency) active++;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try { return await sendOnce(req); }
+    finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
+type Request = Parameters<Send>[0];
+type PrintResult = { type: 'result'; subtype: string; is_error?: boolean; errors?: string[]; result?: string;
+  stop_reason?: Anthropic.StopReason; terminal_reason?: string; structured_output?: unknown; usage?: Partial<Anthropic.Usage>; modelUsage?: Record<string, unknown> };
+const PRINT_FAILURES = new Set(['turn_setup_failed', 'prompt_too_long', 'image_error', 'model_error', 'api_error', 'malformed_tool_use_exhausted',
+  'budget_exhausted', 'structured_output_retry_exhausted', 'tool_deferred_unavailable']);
+
+function submissionTool(req: Request): Anthropic.Tool | undefined {
+  const choice = req.tool_choice;
+  if (choice?.type === 'none') return undefined;
+  const tools = req.tools ?? [];
+  if (!tools.length && (!choice || choice.type === 'auto')) return undefined;
+  const selected = choice?.type === 'tool' ? tools.find(t => 'name' in t && t.name === choice.name) : tools.length === 1 ? tools[0] : undefined;
+  if (!selected || !('input_schema' in selected)) throw new Error('claude CLI: 단발 구조화 출력에는 제출 도구 하나 또는 이름으로 지정한 제출 도구가 필요합니다.');
+  return selected;
+}
+
+// stream-json의 user 입력은 새 턴을 시작한다. 앞 턴은 --resume 기록으로 주입해 다시 호출하지 않는다.
+// 마지막 입력이 도구 결과인 경우 호출과 결과가 함께 복원되도록 같은 기록에 두고 이어서 답하도록 요청한다.
+function restoreHistory(cwd: string, req: Request, history: Anthropic.MessageParam[]): string[] {
+  if (!history.length) return [];
+  const sessionId = randomUUID();
+  let parentUuid: string | null = null;
+  const rows = history.map(message => {
+    const uuid = randomUUID();
+    const row = { parentUuid, uuid, sessionId, cwd, timestamp: new Date().toISOString(), isSidechain: false, type: message.role,
+      message: message.role === 'user' ? message : { ...message, id: `msg_${uuid.replaceAll('-', '')}`, type: 'message', model: req.model,
+        content: typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content } };
+    parentUuid = uuid;
+    return JSON.stringify(row);
+  });
+  const path = join(cwd, `${sessionId}.jsonl`);
+  writeFileSync(path, rows.join('\n') + '\n');
+  return ['--resume', path];
+}
+
+async function sendOnce(req: Request): Promise<Anthropic.Message> {
+  const tool = submissionTool(req);
+  const last = req.messages.at(-1);
+  if (last?.role !== 'user') throw new Error('claude CLI: 단발 호출에는 마지막 user 메시지가 필요합니다.');
+  if (req.output_config?.format) throw new Error('claude CLI: output_config.format 대신 제출 도구를 사용해야 합니다.');
+  const hasToolResult = Array.isArray(last.content) && last.content.some(b => b.type === 'tool_result');
+  const message = hasToolResult ? { role: 'user', content: '앞의 도구 결과를 반영해 응답을 이어 가세요.' } : last;
+  const system = typeof req.system === 'string' ? req.system : req.system?.map(b => b.text).join('\n');
+  const effort = req.output_config?.effort;
+  const thinking = req.thinking?.type;
+  const cwd = mkdtempSync(join(tmpdir(), 'qa-cli-send-'));
+  try {
+    const { cmd, pre } = bin();
+    // CLI는 전체 모델 ID와 opus·sonnet 같은 별칭을 받는다. 명시된 모델 버전은 그대로 전달한다.
+    const args = [...pre, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', req.model,
+      '--tools', '', '--strict-mcp-config', '--setting-sources', 'project', '--no-session-persistence', '--disable-slash-commands', '--no-chrome',
+      '--settings', JSON.stringify({ env: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(req.max_tokens) } }),
+      ...(system === undefined ? [] : ['--system-prompt', system]), ...(effort ? ['--effort', effort] : []),
+      ...(thinking && thinking !== 'between_tools' ? ['--thinking', thinking] : []),
+      ...(tool ? ['--json-schema', JSON.stringify({ description: tool.description, ...tool.input_schema }), '--append-system-prompt',
+        `기존 지침에서 ${tool.name} 도구로 제출하라고 하면 CLI의 StructuredOutput 도구로 같은 필드를 제출하세요.`] : []),
+      ...restoreHistory(cwd, req, hasToolResult ? req.messages : req.messages.slice(0, -1))];
+    const child = spawn(cmd, args, { cwd, env: childEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let stdout = '', stderr = '', ioError: Error | undefined;
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
+    child.on('error', e => { ioError = e; });
+    child.stdin.on('error', e => { ioError ??= e; });
+    child.stdin.end(JSON.stringify({ type: 'user', message, session_id: '', parent_tool_use_id: null }) + '\n');
+    const code = await new Promise<number | null>(resolve => child.on('close', resolve));
+    let result: PrintResult | undefined;
+    try {
+      for (const line of stdout.split('\n')) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event?.type === 'result') result = event;
+      }
+    } catch { throw new Error('claude CLI: 출력이 올바른 줄 단위 JSON이 아닙니다.'); }
+    if (code !== 0 || ioError || result?.is_error || result?.subtype !== 'success' || PRINT_FAILURES.has(result.terminal_reason ?? '')) {
+      const detail = result?.errors?.join('; ') || result?.result || stderr.trim().split('\n').at(-1) || ioError?.message || result?.terminal_reason
+        || result?.subtype || `종료 코드 ${code}, 결과 없음`;
+      throw new Error(`claude CLI: ${detail.slice(0, 300)}`);
+    }
+
+    const id = randomUUID();
+    let stop = result.stop_reason ?? 'end_turn';
+    const content: Anthropic.ContentBlock[] = [];
+    if (tool && (stop === 'end_turn' || stop === 'tool_use')) {
+      const input = result.structured_output;
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('claude CLI: 구조화 출력이 없거나 JSON 객체가 아닙니다.');
+      content.push({ type: 'tool_use', id: `toolu_${id.replaceAll('-', '')}`, name: tool.name, input, caller: { type: 'direct' } });
+      stop = 'tool_use';
+    } else {
+      if (typeof result.result !== 'string') throw new Error('claude CLI: 텍스트 결과가 없습니다.');
+      if (result.result) content.push({ type: 'text', text: result.result, citations: null });
+    }
+    const usage: Anthropic.Usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: null,
+      cache_read_input_tokens: null, cache_creation: null, inference_geo: null, output_tokens_details: null, server_tool_use: null, service_tier: null, ...result.usage };
+    // 기존 Send 계약에는 요청 ID를 쓰고, 별칭의 실제 해석 결과는 CLI가 보고한 사용 모델로 기록한다.
+    const cliModels = Object.keys(result.modelUsage ?? {});
+    const response: Anthropic.Message & { cliModels?: string[] } = { id: `msg_${id.replaceAll('-', '')}`, model: req.model, role: 'assistant', type: 'message',
+      content, usage, ...(cliModels.length ? { cliModels } : {}),
+      stop_reason: stop, stop_sequence: null, stop_details: null, container: null, diagnostics: null };
+    return response;
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 type Options = Parameters<typeof runAgent>[0];
