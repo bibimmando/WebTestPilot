@@ -157,6 +157,7 @@ npm run typecheck
 | `src/agent.ts` | 비용 예약·정산이 있는 모델 호출 루프 |
 | `src/mcp.ts` | 같은 탐색 도구를 MCP 서버로 노출(개발용) |
 | `src/claude-cli.ts` | 탐색 대화와 단발 모델 호출을 로그인한 Claude Code CLI(구독)로 돌리는 개발용 경로(`--provider claude-cli`) |
+| `src/codex-cli.ts` | 탐색 대화와 단발 모델 호출을 로그인한 Codex CLI(구독)로 돌리는 개발용 경로(`--provider codex-cli`) |
 | `test/fixtures/` | 개발 fixture(쇼핑 목록·상세, 사내 게시판). 결함 변형·정답표는 `../eval/variants/` |
 
 ### 실행 결과 분석 스크립트 (`scripts/`, 무료·모델 호출 없음)
@@ -189,6 +190,19 @@ node src/cli.ts --url http://localhost:8080/ --provider claude-cli --name dev-su
 - 단발 호출은 제출 도구 하나 또는 `tool_choice`로 이름을 고른 도구 하나를 지원한다. 도구를 자동 선택해야 하는 다중 도구 요청은 오류로 남긴다. API 전용 세부 thinking 설정은 CLI 설정으로 근사한다.
 - 구독 사용량은 CLI의 구독 한도를 따른다. 한도·로그인 만료·출력 형식 오류는 기존 미완료 처리 경로에 남긴다.
 - 데스크톱 앱(제품)에는 넣지 않는다. Anthropic은 제3자 제품이 claude.ai 로그인·구독 한도를 쓰는 것을 허용하지 않는다(Agent SDK 문서).
+
+### 로그인한 Codex 구독으로 실행 (`--provider codex-cli`, 개발용)
+
+Claude Code 구독 한도에 닿았을 때 ChatGPT 구독으로 같은 QA 흐름을 실행할 수 있다. 시작할 때 `codex login status`로 ChatGPT 로그인을 확인한다. 새 실행의 API 비용은 $0이며 `calls.json`에 단발 호출의 제공자와 토큰을 남긴다. 탐색 대화의 합계 사용량은 CLI가 완료 이벤트를 보낸 경우 `explore.json`에 남는다. 기본 모델은 탐색과 단발 호출 모두 `gpt-6.2-sol`이며 `--plan-model`과 `--triage-model`로 지정할 수 있다.
+
+```powershell
+codex login status
+node src/cli.ts --url http://localhost:8080/ --provider codex-cli --name dev-codex
+```
+
+- `--ignore-user-config`를 지원하는 Codex CLI가 필요하다. CLI는 별도 임시 작업 폴더에서 읽기 전용으로 실행한다. 탐색 도구만 인증된 로컬 HTTP MCP(127.0.0.1)로 열고, 단발 호출은 MCP 서버 없이 실행한다.
+- 단발 호출은 텍스트, base64 이미지, 도구 호출·결과 이력을 전달한다. 구조화 출력은 `--output-schema`로 제출 도구 하나의 응답을 받고, 여러 도구 중 하나를 쓸 때는 `tool_choice`로 지정한다. 지원 범위 밖 요청과 CLI 오류는 기존 미완료 처리 경로에 남는다.
+- Codex의 기본 추론 설정과 출력 한도를 쓴다. `--plan-effort`와 API의 `max_tokens`는 이 경로에서 강제되지 않는다. 탐색 턴 상한은 MCP 호출 수로 센다. 내장 지침, 턴 단위, 구조화 출력 방식이 달라 성능 수치는 같은 CLI 버전과 설정에서 비교한다.
 
 ### 구독 CLI로 탐색만 돌려 보기 (개발용, 성능 수치로 쓰지 않음)
 

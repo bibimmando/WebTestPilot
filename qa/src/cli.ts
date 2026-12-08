@@ -19,6 +19,7 @@ import { resetApp, type ResetResult } from './reset.ts';
 import { Budget, type Send } from './agent.ts';
 import { openaiSend } from './openai.ts';
 import { cliConversation, cliSend, confirmCliSubscription } from './claude-cli.ts';
+import { codexConversation, codexSend, confirmCodexSubscription } from './codex-cli.ts';
 import type { Requirement } from './plan.ts';
 import { emit } from './live.ts';
 
@@ -29,7 +30,7 @@ const { values: a } = parseArgs({ options: {
   name: { type: 'string', default: 'live' }, origins: { type: 'string' },
   // 앱 설정: 로그인 절차(비밀값은 환경 변수 이름만)와 요청하지 않을 주소
   app: { type: 'string' },
-  // 모델 제공자: anthropic(기본, Opus·Sonnet), openai(GPT-6.2 Astra·Sol), claude-cli(개발용 Claude Code 구독). 모델을 따로 주면 그 모델을 쓴다.
+  // 모델 제공자: anthropic(기본), openai, 개발용 구독 CLI(claude-cli·codex-cli). 모델을 따로 주면 그 모델을 쓴다.
   provider: { type: 'string', default: 'anthropic' },
   'plan-model': { type: 'string' }, 'triage-model': { type: 'string' },
   'max-turns': { type: 'string', default: '40' }, 'allow-writes': { type: 'boolean', default: false },
@@ -67,18 +68,21 @@ if (!a.url || !(Number(a.budget) > 0)) {
   process.exit(2);
 }
 
-if (!['anthropic', 'openai', 'claude-cli'].includes(a.provider!)) { console.error(`--provider는 anthropic·openai·claude-cli 중 하나: ${a.provider}`); process.exit(2); }
+if (!['anthropic', 'openai', 'claude-cli', 'codex-cli'].includes(a.provider!)) { console.error(`--provider는 anthropic·openai·claude-cli·codex-cli 중 하나: ${a.provider}`); process.exit(2); }
 const openai = a.provider === 'openai';
-const subscription = a.provider === 'claude-cli';
+const codex = a.provider === 'codex-cli';
+const agent = codex ? codexConversation : a.provider === 'claude-cli' ? cliConversation : undefined;
+const subscription = !!agent;
 // 같은 역할의 모델로 바꾼다: 탐색·계획(Opus ↔ GPT-6.2 Astra), 분류·재현·제목(Sonnet ↔ GPT-6.2 Sol).
-a['plan-model'] ??= openai ? 'gpt-6.2-astra' : 'claude-opus-5-5';
-a['triage-model'] ??= openai ? 'gpt-6.2-sol' : 'claude-sonnet-5-5';
+a['plan-model'] ??= codex ? 'gpt-6.2-sol' : openai ? 'gpt-6.2-astra' : 'claude-opus-5-5';
+a['triage-model'] ??= openai || codex ? 'gpt-6.2-sol' : 'claude-sonnet-5-5';
 // 숫자 옵션은 양의 정수여야 한다(NaN이면 한도가 작동하지 않는다).
 for (const k of ['max-turns', 'max-pages', 'max-templates', 'turns-per-template', 'pages-per-template', 'concurrency', 'workers', 'explore-minutes'] as const) {
   if (!Number.isInteger(Number(a[k])) || Number(a[k]) < 1) { console.error(`--${k}는 1 이상의 정수여야 한다: ${a[k]}`); process.exit(2); }
 }
-const create = subscription ? cliSend(Number(a.concurrency)) : apiSend();
-if (subscription) await confirmCliSubscription();
+const create = codex ? codexSend(Number(a.concurrency)) : subscription ? cliSend(Number(a.concurrency)) : apiSend();
+if (codex) await confirmCodexSubscription();
+else if (subscription) await confirmCliSubscription();
 // 이전 실행의 calls.json에는 provider가 없을 수 있다.
 const calls: { at: string; model: string; provider?: string; cliModels?: string[]; ms: number; usage?: Anthropic.Usage; error?: string }[] = resumed ? JSON.parse(readFileSync(join(resumed, 'calls.json'), 'utf8')) : [];
 const send: Send = async req => {
@@ -163,7 +167,7 @@ try {
   }
   resetPhase = 'run';
   emit({ type: 'phase', phase: 'sitemap', out });
-  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']), serverReset: !!reset, observationModel: a['triage-model'], extendTurns: a['extend-turns'], autoVisual: a['auto-visual'], confirmObservations: a['confirm-observations'], ...(subscription ? { agent: cliConversation } : {}),
+  const e = resumed ? { ...JSON.parse(readFileSync(join(out, 'explore.json'), 'utf8')), plan: JSON.parse(readFileSync(join(out, 'plan.json'), 'utf8')) } as Awaited<ReturnType<typeof explore>> : await explore({ browser, policy, startUrl: a.url, requirements, reviewEarly: a['review-early'], ...(a['plan-effort'] ? { effort: a['plan-effort'] as 'low' | 'medium' | 'high' } : {}), send, model: a['plan-model']!, budget, maxTurns: Number(a['max-turns']), serverReset: !!reset, observationModel: a['triage-model'], extendTurns: a['extend-turns'], autoVisual: a['auto-visual'], confirmObservations: a['confirm-observations'], agent,
     maxPages: Number(a['max-pages']), maxTemplates: Number(a['max-templates']), turnsPerTemplate: Number(a['turns-per-template']), pagesPerTemplate: Number(a['pages-per-template']), concurrency: Number(a.concurrency), sessions: a.sessions as 'template' | 'cluster', fixedTurns: a['fixed-turns'], ...(a['ai-structure'] ? { structureModel: a['triage-model'] } : {}),
     // 분류·재현·제목 몫. 30%를 남겼더니 실제 분류는 $0.09~0.35만 써(Maison·Adminator·Agora 11/14, 예산 $6) 약 $1.5가 매번 남고 탐색은 7~8종에서 멈췄다.
     // 15%(최소 $0.5)로 줄인다. 분류가 모자라면 남은 항목은 판정 못 함으로 남는다(오류가 아니다).
