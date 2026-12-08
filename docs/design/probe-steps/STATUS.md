@@ -13,3 +13,4 @@
 - 실제 결함 수는 Codex 구독으로 재현 검증(verify/BRIEF.md 기준). 명세 PDF는 사후 채점에만.
 - 이 6곳은 모두 개발·회귀 사례가 된다. 사이트별 규칙 금지(AGENTS.md), 일반 원인으로만 수정.
 - cssgradient-probe(12/9 02:18)는 기본 종류 한도 8로 돌아 5종류를 탐색 안 함 → 종류 전부로 다시 돌려야 공정 비교.
+- 재현 검증(보고서 항목을 브라우저로 다시 해 보는 일)은 토큰을 아끼려고 `codex exec -m gpt-5.6-sol -c model_reasoning_effort="medium"`(네트워크 허용 workspace-write, 사이트별 작업 폴더)으로 한다. 코드 작성·설계 논의는 gpt-6.2-sol/astra 기본 추론(xhigh) 유지. (사용자 지시 12/9 새벽)
