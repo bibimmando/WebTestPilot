@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
@@ -308,6 +308,95 @@ test('관찰 메모 합치기: 같은 관찰을 다시 적은 메모는 하나�
   assert.deepEqual([out[0].merged, out[0].bug, out[0].checkedBy], [1, true, ['S2301']]);
   assert.match(out[0].note, /템플릿 문제라 관찰로 남김/, '긴 글을 남긴다');
   assert.deepEqual(out.slice(1).map(x => x.merged), [0, 0]);
+});
+
+test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료 상태, 보류 카드가 담긴 보고서를 만든다', async () => {
+  const runs = fileURLToPath(new URL('../runs/', import.meta.url));
+  mkdirSync(runs, { recursive: true });
+  const dir = mkdtempSync(join(runs, 'test-observations-'));
+  const page = 'http://other.test/result';
+  const issue = { page, note: '저장 결과가 0으로 표시됨', kind: 'bug', evidence: { url: page, quote: '저장 결과 0', expected: '저장 결과는 1이어야 한다.',
+    basis: { kind: 'requirement', detail: 'R3' }, shotError: '시간 초과', steps: [
+      { op: 'navigate', url }, { op: 'viewport', value: 'mobile', url }, { op: 'click', target: '옵션 열기', url }, { op: 'click', target: '기록 추가', url },
+      { op: 'navigate', url: page }, { op: 'click', uncertain: true }, { op: 'press', value: 'Enter', url: page },
+    ] } };
+  writeFileSync(join(dir, 'explore.json'), JSON.stringify({ stop: 'no_submit', detail: '계획 제출 없이 탐색 종료', complete: false, observations: [issue],
+    exploredUrls: [url, page], sitemap: { templates: [{ key: url, pages: [url] }, { key: page, pages: [page] }],
+      visited: [url, page], failed: [], unvisited: ['http://app.test/help'] },
+    conversations: [{ template: url, stop: 'no_submit', planned: false, turns: 4 }, { template: page, stop: 'not_attempted', planned: false, turns: 0, detail: '탐색 시간 한도' }] }));
+  writeFileSync(join(dir, 'summary.json'), JSON.stringify({ startUrl: url, spentUsd: 0.12, budgetUsd: 1 }));
+  const r = await writeReport(dir, browser);
+  assert.equal(existsSync(join(dir, 'run')), false);
+  assert.deepEqual(r.report.run.scenarios, { planned: 0, started: 0 });
+  assert.equal(r.report.passed.checks, 0);
+  assert.equal(r.report.bugs.length, 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')).observations, [{ ...issue, held: true }]);
+  assert.ok(r.pdf, r.pdfError ?? 'PDF 파일 없음');
+  assert.equal(readFileSync(r.pdf).subarray(0, 5).toString(), '%PDF-');
+  const html = readFileSync(join(dir, 'report.html'), 'utf8');
+  const card = html.slice(html.indexOf('탐색 중 본 결함 후보 <b>'), html.indexOf('A 판정하지 못한 항목'));
+  for (const text of ['기대 동작', issue.evidence.expected, '요구사항 R3', '실제 동작', issue.note, '근거', '본 순간 보고', '재현 방법',
+    '보고 시점 촬영 실패: 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기']) assert.ok(card.includes(text), text);
+  assert.match(card, /<details[^>]*>[^]*기록 추가[^]*<\/details>/);
+  assert.match(html, /실행 검사 0개/);
+  assert.match(html, /no_submit[^<]*계획 제출 없이 탐색 종료/);
+  assert.match(html, /탐색 시간 한도/);
+  assert.match(html, /방문하지 않은 링크 <b>1개/);
+  assert.match(html, /\$0\.12/);
+});
+
+test('보류 카드: 같은 시나리오의 다른 판정이 있어도 관찰을 유지하고 관련 검사만 표시한다', () => {
+  const dir = savedRun();
+  const path = join(dir, 'plan.json');
+  const plan: Plan = JSON.parse(readFileSync(path, 'utf8'));
+  const note = 'S1, S2 장바구니가 갱신된 뒤 배송비가 두 번 합산됨';
+  plan.observations.push({ page: url, kind: 'bug', note, evidence: { url, quote: '배송비 6,000원' } });
+  plan.scenarios[0].checks.push({ ...plan.scenarios[0].checks[0], id: 'S1.C2' });
+  plan.scenarios[1].checks.push({ ...plan.scenarios[1].checks[0], id: 'S2.C2' });
+  writeFileSync(path, JSON.stringify(plan));
+  const verdictsPath = join(dir, 'run', 'verdicts.json');
+  const judgment = JSON.parse(readFileSync(verdictsPath, 'utf8'));
+  judgment.verdicts.push({ id: 'S1.C2', scenario: 'S1', kind: 'check', observed: 'passed', class: 'passed_inferred',
+    system: { level: 'not_bug', reason: '검사 통과' } });
+  judgment.verdicts.push({ id: 'S2.C2', scenario: 'S2', kind: 'check', observed: 'passed', class: 'passed_inferred' });
+  writeFileSync(verdictsPath, JSON.stringify(judgment));
+  const report = buildReport(dir);
+  assert.equal(report.observations.find(o => o.note === note)?.held, true);
+  const html = renderHtml(report, dir);
+  const card = html.slice(html.indexOf('탐색 중 본 결함 후보 <b>'), html.indexOf('A 판정하지 못한 항목'));
+  assert.match(card, /관련 검사: S1 \(판정: 버그, 통과\), S2 \(판정: 미완료\)/);
+  assert.ok(card.includes(note));
+  assert.match(card, /<th>근거<\/th>/, '기대가 없는 예전 관찰도 근거를 보인다');
+  assert.doesNotMatch(card, /<th>기대 동작<\/th>/);
+  const appendix = html.slice(html.indexOf('C 탐색 중 관찰한 이상'), html.indexOf('D 실행 정보'));
+  assert.ok(!appendix.includes(note));
+});
+
+test('관찰 병합: 대표 메모의 본문·페이지·인용·사진이 한 묶음으로 남는다', () => {
+  const note = '저장 결과의 합계 값이 입력한 수량과 달라 보임';
+  const original = { note, page: url, bug: true, checkedBy: ['S1'], ground: { quotes: ['이전 값'] } };
+  const supported = { ...original, note: note + '. 합계가 7로 표시됨.', page: url + '?after',
+    checkedBy: ['S2'], ground: undefined, evidence: { url: url + '?after', quote: '합계 7', shot: 'explore-shots/result.png' } };
+  const longer = { ...original, note: supported.note + ' 검토 중 다른 메모를 보탰음.', page: url + '?later', checkedBy: [] };
+  assert.deepEqual(mergeNotes([original, supported, longer]), [{ ...supported, merged: 2, checkedBy: ['S1', 'S2'] }]);
+});
+
+test('보류 카드: 같은 도메인의 서로 다른 페이지에서 본 이상은 각각 남긴다', () => {
+  const dir = savedRun();
+  const path = join(dir, 'plan.json');
+  const plan: Plan = JSON.parse(readFileSync(path, 'utf8'));
+  const cart = 'http://app.test/cart';
+  const note = '저장 결과의 합계 값이 입력한 수량과 달라 보임';
+  plan.observations.push(
+    { page: url, kind: 'bug', note: note + '. 목록 합계가 7로 표시됨.', evidence: { url, quote: '목록 합계 7' } },
+    { page: cart, kind: 'bug', note: note + '. 장바구니 합계가 8로 표시됨.', evidence: { url: cart, quote: '장바구니 합계 8' } },
+    { page: '/settings', kind: 'bug', note: '뒤로 이동 후 탭이 유지되지 않음' },
+  );
+  writeFileSync(path, JSON.stringify(plan));
+  const html = renderHtml(buildReport(dir), dir);
+  assert.match(html, /탐색 중 본 결함 후보 <b>3건/);
+  assert.ok(html.includes('목록 합계 7') && html.includes('장바구니 합계 8'));
+  assert.ok(html.includes('뒤로 이동 후 탭이 유지되지 않음'));
 });
 
 test('관찰 근거: 메모를 낸 탐색 턴을 찾아, 메모가 인용한 글자 중 그 대화가 받은 화면에 있던 것을 남긴다', () => {

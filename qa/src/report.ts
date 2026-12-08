@@ -8,11 +8,11 @@ import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright';
-import type { Plan, Check } from './plan.ts';
+import type { Plan, Check, Observation, ObservationStep } from './plan.ts';
 import { REPRO_REASON_TEXT, systemVerdict, type Judgment, type Verdict, type SystemLevel } from './triage.ts';
 import type { RunResult } from './run.ts';
 import type { SiteMap } from './sitemap.ts';
-import { MOBILE, hashRoute, type AuditFinding, type Target } from './browser.ts';
+import { MOBILE, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
 import { lostReturnLinks, pathOf } from './sitemap.ts';
 import { covers } from './explore.ts';
 import { siteStructure } from './structure.ts';
@@ -139,6 +139,8 @@ export type Report = {
     /** 완료 = 발견한 모든 페이지 종류를 계획함. 아니면 미완료 사유를 함께 남긴다 */
     endReason: 'completed' | 'incomplete';
     incompleteReasons: string[];
+    /** 계획 없이 관찰만 남긴 실행의 탐색 종료 정보 */
+    exploreStop?: { stop: string; detail?: string };
     /** 보고서에 쓴 판정 파일과 그 단계(done이 아니면 임시 결과), 그보다 뒤의 끝나지 않았거나 읽을 수 없는 재판정 */
     verdicts: { file: string; stage: string; later: { file: string; stage: string }[] };
     /** 이번 실행이 다루지 않는 범위(M5 전까지 로그인·초기화 없음). 결과를 "사이트 전체 정상"으로 읽지 않게 한다 */
@@ -150,6 +152,7 @@ export type Report = {
   coverage: {
     templates: { template: string; conversations: { stop: string; planned: boolean; turns: number; detail?: string }[]; executedPages: string[] }[];
     unvisitedLinks: string[]; failedUrls: string[];
+    exploredUrls?: string[];
     requirements: Judgment['requirements'];
     features: Judgment['features'];
   };
@@ -158,11 +161,12 @@ export type Report = {
   bugs: ReportItem[];
   hold: ReportItem[];
   questions: Judgment['pendingQuestions'];
-  /** 탐색 중 관찰했지만 검사로 만들지 못한 의심 사항 */
-  /** checkedBy: 메모가 가리키는 계획 시나리오 ID(그 관찰을 검사로 만든 것) */
-  /** held: 버그 후보(kind bug)인데 검사로 만들지 못한 관찰. 6장 판단 보류에 "실행 판정 없음"으로 넣고 부록 C에서 뺀다 */
+  /** checkedBy: 메모가 언급한 관련 시나리오 ID */
+  /** held: 버그 후보(kind bug)는 6장 판단 보류에 "실행 판정 없음"으로 넣고 부록 C에서 뺀다 */
   /** ground: 탐색 기록에서 찾은 근거(그 메모를 낸 대화가 받은 화면에서 확인한 인용). report_issue 근거(evidence)가 있으면 만들지 않는다 */
   observations: (Plan['observations'][number] & { checkedBy?: string[]; held?: boolean; ground?: Ground })[];
+  /** 관련 시나리오에서 나온 판정. 관찰 자체의 판정은 아니다. */
+  scenarioVerdicts?: Record<string, string[]>;
   /** 기대값 없이 잡힌 오류 신호. 판정이 아니라 검토 대상. normal은 정상 거절(401·403·422)일 수 있는 것 */
   errorSignals: NonNullable<Judgment['errorSignals']>;
   normalRejections: number;
@@ -294,15 +298,26 @@ const incompleteKind = (x: ReportItem) => x.classification.class === 'automation
 
 /** 저장된 실행 결과 폴더에서 report.json 내용을 만든다. 새 검사·모델 호출은 하지 않는다. */
 export function buildReport(dir: string): Report {
-  const plan = read<Plan>(join(dir, 'plan.json'));
-  const results = read<RunResult>(join(dir, 'run', 'results.json'));
-  const { path: verdictsFile, later: laterVerdicts } = latestVerdicts(join(dir, 'run'));
-  const judgment = read<Judgment & { stage?: string }>(verdictsFile);
-  const policy = read<{ origins: string[]; allowWrites?: boolean }>(join(dir, 'run', 'policy.json'));
   const explore = existsSync(join(dir, 'explore.json'))
-    ? read<{ sitemap?: SiteMap; conversations?: { template: string; templates?: string[]; stop: string; planned: boolean; turns: number; detail?: string }[]; complete?: boolean; turns?: Turn[] }>(join(dir, 'explore.json')) : {};
+    ? read<{ sitemap?: SiteMap; conversations?: { template: string; templates?: string[]; stop: string; planned: boolean; turns: number; detail?: string }[]; complete?: boolean; turns?: Turn[];
+      stop?: string; detail?: string; observations?: Observation[]; exploredUrls?: string[]; policy?: Policy }>(join(dir, 'explore.json')) : {};
   const summary = existsSync(join(dir, 'summary.json'))
     ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'explore' | 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
+
+  const planPath = join(dir, 'plan.json');
+  const observationOnly = !existsSync(planPath) && !!explore.observations?.length;
+  const plan: Plan = observationOnly
+    ? { version: 1, requirements: [], features: [], scenarios: [], unplanned: [], observations: explore.observations!, questions: [], targets: {} }
+    : read<Plan>(planPath);
+  const runDir = join(dir, 'run');
+  const results = observationOnly ? { scenarios: [] } : read<RunResult>(join(runDir, 'results.json'));
+  const { path: verdictsFile, later: laterVerdicts } = observationOnly ? { path: '', later: [] } : latestVerdicts(runDir);
+  const judgment: Partial<Judgment> & Pick<Judgment, 'verdicts' | 'requirements' | 'system'> & { stage?: string } = observationOnly
+    ? { stage: 'not_run', verdicts: [], requirements: [], system: { requirement: {}, autonomous: {}, preparation: {}, variant: {} } }
+    : read<Judgment & { stage?: string }>(verdictsFile);
+  const policy = observationOnly ? explore.policy ?? { origins: [originOf(summary.startUrl ?? explore.sitemap?.visited[0] ?? plan.observations[0].page)].filter(Boolean) }
+    : read<Policy>(join(runDir, 'policy.json'));
+  const exploreStop = observationOnly ? { stop: explore.stop ?? 'unknown', detail: explore.detail } : undefined;
 
   const scenarioOf = new Map(plan.scenarios.map(s => [s.id, s]));
   let saidCache: string[] | undefined;
@@ -362,8 +377,23 @@ export function buildReport(dir: string): Report {
   const verdicts = judgment.verdicts.filter(v => !isRecord(v));
   const items = verdicts.map(item);
   const of = (...levels: SystemLevel[]) => items.filter(x => levels.includes(x.level));
-  // 버그·보류·화면 판정을 낸 시나리오(복제 실행은 원본 ID로도). 관찰을 검사로 만든 것이 실제로 걸렸는지 본다.
-  const flagged = new Set(items.filter(x => x.level !== 'not_bug' && x.level !== 'incomplete').flatMap(x => [x.scenario, ...(x.variantOf ? [x.variantOf] : [])]));
+  const observations: Report['observations'] = (plan.observations ?? []).map(o => {
+    const ids = [...new Set(o.note.match(/\bS\d+\b/g) ?? [])].filter(id => o.kind === 'bug' || scenarioOf.has(id));
+    const linked = ids.length ? { ...o, checkedBy: ids } : o;
+    if (o.kind !== 'bug') return linked;
+    const ground = o.evidence || !explore.turns ? undefined : groundNote(o.note, explore.turns, said());
+    return { ...linked, held: true, ...(ground ? { ground } : {}) };
+  });
+  // 같은 시나리오의 여러 판정은 관찰과 별개로 모두 표시한다.
+  const relatedIds = new Set(observations.filter(o => o.held).flatMap(o => o.checkedBy ?? []));
+  const scenarioVerdicts = new Map<string, Set<string>>();
+  for (const x of items) {
+    if (!relatedIds.has(x.scenario)) continue;
+    const label = x.level === 'incomplete' || x.classification.class === 'automation_failure' ? '미완료'
+      : x.classification.class.startsWith('passed') ? '통과'
+      : x.level === 'bug_high' || x.level === 'bug_medium' ? '버그' : LEVEL_TEXT[x.level];
+    scenarioVerdicts.set(x.scenario, (scenarioVerdicts.get(x.scenario) ?? new Set()).add(label));
+  }
   const bugs = of('bug_high', 'bug_medium').sort((a, b) => Number(b.level === 'bug_high') - Number(a.level === 'bug_high'));
   // 자동화 실패로 분류된 항목은 판정상 "버그 아님"이지만 검사를 끝낸 것이 아니므로 미완료 구역에 원래 결과와 함께 보인다.
   const incomplete = items.filter(x => x.level === 'incomplete' || x.classification.class === 'automation_failure');
@@ -428,7 +458,7 @@ export function buildReport(dir: string): Report {
 
   // 영역별 결과: 사이트 구조의 묶음마다 페이지 종류별 발견 수. 구조 정보가 없는 예전 실행은 영역 하나(전체)로 둔다.
   const sm = explore.sitemap, scheme = sm?.scheme;
-  const startUrl = summary.startUrl ?? sm?.visited[0] ?? plan.scenarios[0]?.start.url ?? '';
+  const startUrl = summary.startUrl ?? sm?.visited[0] ?? plan.scenarios[0]?.start.url ?? (observationOnly ? plan.observations[0].page : '');
   const templateOf: Record<string, string> = {};
   const keyOfPage = (u: string) => templateOf[u] ??= sm?.templates.find(t => t.pages.some(p => pathOf(p, scheme) === pathOf(u, scheme)))?.key ?? '';
   const commonMin = Math.max(3, (sm?.visited.length ?? 0) * 0.6);
@@ -466,15 +496,17 @@ export function buildReport(dir: string): Report {
       scenarios: { planned: plan.scenarios.length, started: results.scenarios.filter(s => s.start === 'ok').length },
       viewports: [...new Set(['desktop', ...plan.scenarios.map(s => s.viewport ?? 'desktop'), ...audit.map(a => a.viewport)])],
       // complete가 없는 예전 결과는 대화 기록으로 판단한다.
-      endReason: (explore.complete ?? templates.every(t => t.conversations.some(c => c.planned))) && !incompleteReasons.length ? 'completed' : 'incomplete',
+      endReason: !observationOnly && (explore.complete ?? templates.every(t => t.conversations.some(c => c.planned))) && !incompleteReasons.length ? 'completed' : 'incomplete',
       incompleteReasons,
+      ...(exploreStop ? { exploreStop } : {}),
       verdicts: { file: basename(verdictsFile), stage: judgment.stage ?? 'unknown', later: laterVerdicts },
       scope: {
         writes: policy.allowWrites ? '허용' : '차단 — 서버에 저장되는 흐름(등록·주문 등)은 검사하지 않았다',
-        login: summary.login?.status === 'ok' ? '앱 설정의 테스트 계정으로 로그인한 상태에서 검사(로그아웃 등 앱 설정의 금지 주소는 요청하지 않음)'
-          : summary.login?.status === 'failed' ? `로그인 실패 — 로그인하지 않은 상태로 탐색·실행했다. 로그인 이후 기능은 미검사(${summary.login.reason ?? '사유 없음'})`
+        login: summary.login?.status === 'ok' ? `앱 설정의 테스트 계정으로 로그인한 상태에서 ${observationOnly ? '탐색' : '검사'}(로그아웃 등 앱 설정의 금지 주소는 요청하지 않음)`
+          : summary.login?.status === 'failed' ? `로그인 실패 — 로그인하지 않은 상태로 ${observationOnly ? '탐색' : '탐색·실행'}했다. 로그인 이후 기능은 미검사(${summary.login.reason ?? '사유 없음'})`
           : '로그인 안 함 — 로그인 이후 기능은 이번 범위 밖',
-        reset: summary.reset?.registered && !policy.allowWrites ? '등록된 초기화가 있지만 부르지 않음 — 쓰기를 막아 서버 상태를 바꾸지 않으므로 초기화 없이 같은 시작 URL에서 재현'
+        reset: observationOnly && !summary.reset?.calls.length ? '초기화 호출 없음'
+          : summary.reset?.registered && !policy.allowWrites ? '등록된 초기화가 있지만 부르지 않음 — 쓰기를 막아 서버 상태를 바꾸지 않으므로 초기화 없이 같은 시작 URL에서 재현'
           : !summary.reset?.registered
           ? (policy.allowWrites ? '등록된 초기화 없음 — 쓰기 허용 실행이라 재현은 판단 불가(초기화 불가)' : '등록된 초기화 없음 — 쓰기를 막아 서버 상태를 바꾸지 않으므로 초기화 없이 같은 시작 URL에서 재현')
           : summary.reset.calls.every(c => c.ok) ? `등록된 초기화를 호출하고 확인함(${summary.reset.calls.map(c => RESET_AT[c.at]).join('·') || '호출 없음'})`
@@ -486,11 +518,11 @@ export function buildReport(dir: string): Report {
       ...(summary.timingMs?.total !== undefined ? { durationMs: summary.timingMs.total } : {}),
     },
     coverage: { templates, unvisitedLinks: explore.sitemap?.unvisited ?? [], failedUrls: explore.sitemap?.failed ?? [],
+      ...(observationOnly ? { exploredUrls: explore.exploredUrls ?? explore.sitemap?.visited ?? [] } : {}),
       requirements: judgment.requirements, features: judgment.features ?? [] },
     system: judgment.system,
-    bugs, hold: of('hold'), visual: of('ui_defect', 'improvement'), questions: judgment.pendingQuestions ?? [], observations: plan.observations.map(o => { const ids = [...new Set(o.note.match(/\bS\d+\b/g) ?? [])].filter(id => scenarioOf.has(id)); return ids.length ? { ...o, checkedBy: ids } : o; })
-      // 검사로 만들었어도 그 검사가 버그·보류를 내지 못했으면(통과·미완료) 관찰과 검사 결과가 다르다. 사람이 보도록 보류에 둔다(Agora 12/5: 검사로 만든 버그 후보 3건이 실제 결함).
-      .map(o => { if (o.kind !== 'bug' || ('checkedBy' in o && o.checkedBy!.some(id => flagged.has(id)))) return o; const g = o.evidence || !explore.turns ? undefined : groundNote(o.note, explore.turns, said()); return { ...o, held: true, ...(g ? { ground: g } : {}) }; }),
+    bugs, hold: of('hold'), visual: of('ui_defect', 'improvement'), questions: judgment.pendingQuestions ?? [], observations,
+    ...(scenarioVerdicts.size ? { scenarioVerdicts: Object.fromEntries([...scenarioVerdicts].map(([id, labels]) => [id, [...labels]])) } : {}),
     errorSignals: signals, normalRejections: signals.filter(g => g.normal).length,
     signalsDropped: results.scenarios.reduce((n, s) => n + (s.signalsDropped ?? 0), 0),
     ...(commonNotices.length ? { commonNotices } : {}),
@@ -527,24 +559,29 @@ export function findingGroups(rep: Pick<Report, 'bugs' | 'visual'>): ReportItem[
   return [...groups.values()].map(items => items.sort(bySeverity)).sort((a, b) => bySeverity(a[0], b[0]));
 }
 
-type Note = { note: string; bug: boolean; checkedBy: string[] };
+type Note = Pick<Observation, 'note' | 'evidence'> & { bug: boolean; checkedBy: string[] };
 /**
  * 같은 페이지의 비슷한 관찰 메모를 하나로 합친다. 탐색 대화와 확인 대화가 같은 관찰을 다시 적어 부록이 길고 겹쳤다(집터 12/1: 79건).
- * 글자 두 개 묶음의 겹침(Jaccard)이 threshold 이상이면 같은 메모로 보고 긴 쪽 글을 남긴다. 버그 후보·검사 연결은 합친 메모들의 것을 모은다.
+ * 글자 두 개 묶음의 겹침(Jaccard)이 threshold 이상이면 같은 메모로 본다.
+ * 증거가 있는 메모를 우선하고, 증거 유무가 같으면 더 긴 메모의 필드를 통째로 남긴다.
  */
-export function mergeNotes(notes: Note[], threshold = 0.5): (Note & { merged: number })[] {
+export function mergeNotes<T extends Note>(notes: T[], threshold = 0.5): (T & { merged: number })[] {
   const grams = (s: string) => { const t = s.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase(); return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2))); };
-  const out: (Note & { merged: number; g: Set<string> })[] = [];
+  const out: { representative: T; bug: boolean; checkedBy: string[]; merged: number; g: Set<string> }[] = [];
   for (const n of notes) {
     const g = grams(n.note);
     const hit = out.find(o => { let k = 0; for (const x of g) if (o.g.has(x)) k++; return k / ((g.size + o.g.size - k) || 1) >= threshold; });
-    if (!hit) { out.push({ ...n, checkedBy: [...n.checkedBy], merged: 0, g }); continue; }
+    if (!hit) { out.push({ representative: n, bug: n.bug, checkedBy: n.checkedBy, merged: 0, g }); continue; }
     hit.merged++;
     hit.bug ||= n.bug;
     hit.checkedBy = [...new Set([...hit.checkedBy, ...n.checkedBy])];
-    if (n.note.length > hit.note.length) { hit.note = n.note; hit.g = g; }
+    const prior = hit.representative;
+    if ((n.evidence && !prior.evidence) || (!!n.evidence === !!prior.evidence && n.note.length > prior.note.length)) {
+      hit.representative = n;
+      hit.g = g;
+    }
   }
-  return out.map(({ g: _, ...o }) => o);
+  return out.map(({ representative, bug, checkedBy, merged }) => ({ ...representative, bug, checkedBy, merged }));
 }
 
 const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 1)}…` : s;
@@ -753,13 +790,17 @@ export function renderHtml(rep: Report, dir: string): string {
   // 도메인(origin): 허용 origin 순서, 그 밖에 결과에 나온 origin을 뒤에. 4~8은 내용이 있는 도메인마다 반복한다(없으면 첫 도메인 한 번).
   const signalOrigin = (g: Report['errorSignals'][number]) => originOf(g.path) || originOf(r.startUrl);
   const lineOrigin = (line: string) => originOf(line.match(/^(.*?): /)?.[1] ?? line);
+  const heldObservations = rep.observations.filter(o => o.held);
+  // 저장 계획에 상대 경로만 있는 메모도 시작 도메인의 보류에 표시한다.
+  const heldByOrigin = Map.groupBy(heldObservations, o => originOf(o.page) || originOf(r.startUrl) || r.origins[0] || '페이지 주소 미상');
   const domains = [...new Set([...r.origins, ...[...rep.bugs, ...rep.visual, ...rep.hold, ...rep.incomplete.items, ...rep.uiDefects, ...rep.improvements].map(x => originOf(x.page)),
+    ...heldByOrigin.keys(),
     ...rep.errorSignals.map(signalOrigin), ...rep.coverage.failedUrls.map(lineOrigin), ...rep.auditErrors.map(lineOrigin)].filter(Boolean))];
   const dIdx = (u: string) => domains.indexOf(originOf(u));
   // 발견 번호는 도메인 순서 → 심각한 순서(sort는 안정 정렬이라 같은 도메인 안의 심각도 순서가 유지된다).
   const findings = findingGroups(rep).sort((a, b) => dIdx(a[0].page) - dIdx(b[0].page));
   const has = (d: string) => [...rep.bugs, ...rep.visual, ...rep.hold, ...rep.incomplete.items, ...rep.uiDefects, ...rep.improvements].some(x => originOf(x.page) === d)
-    || rep.errorSignals.some(g => signalOrigin(g) === d) || [...rep.coverage.failedUrls, ...rep.auditErrors].some(l => lineOrigin(l) === d);
+    || heldByOrigin.has(d) || rep.errorSignals.some(g => signalOrigin(g) === d) || [...rep.coverage.failedUrls, ...rep.auditErrors].some(l => lineOrigin(l) === d);
   const shown = domains.some(has) ? domains.filter(has) : domains.slice(0, 1);
   const bc = bugCounts(rep, domains);
   const numOf = (g: ReportItem[]) => findings.indexOf(g) + 1;
@@ -805,7 +846,7 @@ export function renderHtml(rep: Report, dir: string): string {
     if (c.read === 'count') return `${esc(c.actual)}개`;
     return esc(max ? clip(c.actual, max) : c.actual);
   };
-  const steps = (xs: string[]) => `<ol class="steps">${xs.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
+  const steps = (xs: string[], start = 1) => `<ol class="steps"${start > 1 ? ` start="${start}" style="counter-reset: s ${start - 1}"` : ''}>${xs.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
 
   // 대상별 기대와 실제: n 대상(등급) | 기대 | 실제. 같은 검사를 다른 페이지에서 실행한 결과는 그 아래 표로.
   const targetRow = (items: ReportItem[], i: number) => {
@@ -865,11 +906,51 @@ export function renderHtml(rep: Report, dir: string): string {
     if (g.quotes.length) return `화면 기록에서 확인: ${g.quotes.map(q => `"${esc(q)}"`).join(', ')}${g.total > g.quotes.length ? ` <span class="small">(인용 ${g.total}개 중 ${g.quotes.length}개)</span>` : ''}${g.line ? `<p class="small">${esc(g.line)}${g.url ? ` — ${esc(host(g.url))}` : ''}</p>` : ''}`;
     return `<span class="muted">${g.total ? `메모가 인용한 글자 ${g.total}개를 화면 기록에서 찾지 못함` : '메모에 인용한 화면 글자가 없어 기록으로 확인하지 못함'}</span>`;
   };
+  const operation: Record<ObservationStep['op'], string> = {
+    navigate: '이동', restart: '브라우저 상태 초기화', click: '클릭', fill: '입력', select: '선택', press: '키 누르기', viewport: '화면 크기 변경',
+  };
+  const observationSteps = (xs: ObservationStep[]) => {
+    const lines = xs.map(s => {
+      if (s.uncertain) return `${operation[s.op]} (실행 여부 불명확)`;
+      switch (s.op) {
+        case 'navigate': return `${s.url} 열기`;
+        case 'restart': return `브라우저를 탐색 시작 상태로 되돌리고 ${s.url} 열기${s.note ? ` (${s.note})` : ''}`;
+        case 'click': return `${s.target || '요소'} 누르기`;
+        case 'fill': return `${s.target || '입력칸'}에 "${s.value}" 입력`;
+        case 'select': return `${s.target || '선택 상자'}에서 "${s.value}" 선택`;
+        case 'press': return s.value === '••••' ? '문자 키 입력 (비밀번호 값 가림)' : `${s.value} 키 누르기`;
+        case 'viewport': return `화면 크기를 ${viewport(s.value ?? 'desktop')}로 바꾸기`;
+      }
+    });
+    const at = xs.findLastIndex(s => !s.uncertain && (s.op === 'navigate' || s.op === 'restart'));
+    if (at < 4) return steps(lines);
+    return `<details class="earlier-steps"><summary>앞 단계 ${at}개</summary>${steps(lines.slice(0, at))}</details>${steps(lines.slice(at), at + 1)}`;
+  };
+  const observationCard = (o: Report['observations'][number] & { merged: number }, index: number) => {
+    const e = o.evidence;
+    let basis = '';
+    if (e?.basis) {
+      const { kind, detail } = e.basis;
+      const prefix = { requirement: '요구사항 ', screen: '화면 안내: ', compare: '비교: ', inference: '상식 추론: ' }[kind];
+      basis = `<br><span class="small">${prefix}${esc(detail)}${kind === 'inference' ? ' (추론이라 사람 확인 필요)' : ''}</span>`;
+    }
+    const related = (o.checkedBy ?? []).map(id => `${esc(id)} (판정: ${(rep.scenarioVerdicts?.[id] ?? ['없음']).map(esc).join(', ')})`).join(', ');
+    const image = e?.shot ? img(e.shot, '보고 시점 화면') : '';
+    const shotError = e?.shotError ?? (e?.shot && !image ? '저장한 사진 파일 없음' : undefined);
+    return `<div class="hold"><p class="hh"><span class="light">${index}</span> <b>${esc(o.note)}</b> <span class="small">${esc(host(o.page))}${o.merged ? `, 비슷한 메모 ${o.merged}개 합침` : ''}</span></p>
+      ${related ? `<p class="small">관련 검사: ${related}</p>` : ''}
+      ${kv([['기대 동작', e?.expected ? esc(e.expected) + basis : ''],
+        ['실제 동작', e?.expected ? `${esc(o.note)}<br><span class="small">“${esc(e.quote)}”</span>` : ''],
+        ['근거', groundText(o)],
+        ['재현 방법', e?.expected && e.steps?.length ? observationSteps(e.steps) : '']])}
+      ${image ? `<figure>${image}<p class="cap">보고 시점 화면</p></figure>` : shotError ? `<p class="small">보고 시점 촬영 실패: ${esc(shotError)}</p>` : ''}</div>`;
+  };
   const domainBlock = (d: string, i: number) => {
     const fs = findings.filter(g => originOf(g[0].page) === d);
     const holds = rep.hold.filter(x => originOf(x.page) === d);
     // 같은 이상을 탐색·확인 대화가 다시 적은 메모는 합친다(부록 C와 같은 기준).
-    const heldObs = mergeNotes(rep.observations.filter(o => o.held && originOf(o.page) === d).map(o => ({ note: o.note, bug: true, checkedBy: [], o }) as Note)) as (Note & { merged: number; o: Report['observations'][number] })[];
+    const byPage = Map.groupBy(heldByOrigin.get(d) ?? [], o => o.page);
+    const heldObs = [...byPage.values()].flatMap(os => mergeNotes(os.map(o => ({ ...o, bug: true, checkedBy: o.checkedBy ?? [] }))));
     const inc =rep.incomplete.items.filter(x => originOf(x.page) === d);
     const ui = rep.uiDefects.filter(a => originOf(a.page) === d), imp = rep.improvements.filter(a => originOf(a.page) === d);
     const defects = mergeAudit(ui);
@@ -908,9 +989,8 @@ export function renderHtml(rep: Report, dir: string): string {
     ${[...holdGroups.values()].map((xs, k) => { const x = xs[0], ps = pagesOf(xs); return `<div class="hold"><p class="hh"><span class="light">${k + 1}</span> <b>${esc(holdTarget(x))}</b> <span class="small">${pageList(ps)} ${ps.length}곳</span></p>
       ${kv([['기대 동작', holdExpected(x)], ['실제 동작', actValue(x)], ['보류 이유', esc(holdText(x.reason))], ['재현 방법', steps(x.steps)]])}${shot(x)}</div>`; }).join('') || (heldObs.length ? '' : '<p class="empty">없음</p>')}
     ${heldObs.length ? `<h3 class="sub">탐색 중 본 결함 후보 <b>${heldObs.length}건</b> <span class="small">실행 판정 없음</span></h3>
-      <p class="small">탐색 AI가 화면에서 기대와 어긋난다고 보고했지만 실행 검사로 판정하지 못한 항목이다. 버그 수(2장)에는 넣지 않는다. "본 순간 보고"는 탐색 AI가 그 자리에서 화면 글자를 인용해 보고한 것(인용은 AI가 받은 화면에 있는지 확인했다)이고, "화면 기록에서 확인"은 메모가 인용한 글자가 그 대화가 받은 화면 기록에 실제로 있었다는 뜻이다.</p>
-      ${heldObs.map(({ o, merged, note }, k) => `<div class="hold"><p class="hh"><span class="light">${holdGroups.size + k + 1}</span> <b>${esc(note)}</b> <span class="small">${esc(host(o.page))}${merged ? `, 비슷한 메모 ${merged}개 합침` : ''}</span></p>
-        ${kv([['근거', groundText(o)]])}${o.evidence?.shot ? `<figure>${img(o.evidence.shot, '보고 시점 화면')}<p class="cap">보고 시점 화면</p></figure>` : ''}</div>`).join('')}` : ''}
+      <p class="small">탐색 AI가 화면에서 기대와 어긋난다고 보고한 항목이다. 관찰 자체는 실행 판정 없이 사람의 확인을 기다린다. "본 순간 보고"는 탐색 도중 화면 글자를 인용한 기록이고, "화면 기록에서 확인"은 메모의 인용이 해당 대화의 화면 기록에서 발견됐다는 뜻이다.</p>
+      ${heldObs.map((o, k) => observationCard(o, holdGroups.size + k + 1)).join('')}` : ''}
     ${qs.length ? `<div class="qbox"><p class="strong">답을 기다리는 업무 규칙 질문</p>${qs.map(q => `<p>${esc(q.question)}${q.overLimit ? ' (질문 한도 초과: 규칙 미확인)' : ''}</p><ul>${q.options.map(o => `<li>${esc(o)}</li>`).join('')}</ul>`).join('')}</div>` : ''}
     </section>
 
@@ -1067,8 +1147,9 @@ export function renderHtml(rep: Report, dir: string): string {
     <h1 class="site">${esc(r.title ?? host(r.startUrl))}</h1>
     <p class="url">${esc(r.startUrl)}</p>
     ${sh('1', '검사 범위', `${r.spentUsd !== undefined ? `<b>$${r.spentUsd.toFixed(2)}</b> ` : ''}${r.durationMs !== undefined ? `${Math.round(r.durationMs / 60000)}분 소요` : ''}`)}
-    <p class="lead"><b>${pagesRun}곳 검사</b> <span class="muted">(페이지 종류 ${rep.coverage.templates.length}개, 도메인 ${domains.length}개)</span><span class="gap"></span><b>${esc(loginShort)}, 쓰기 ${policyWord(r.scope.writes)}</b> 상태로 ${viewportText}에서 검사</p>
-    <p class="small">${rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고 사이트를 탐색해 다른 기능도 검사했다.` : '요구사항 없이 사이트를 탐색해 기대 동작을 정했다.'} 검사 항목 중 <b class="ink">${incompleteRate}%</b>는 판정하지 못했다.${r.endReason === 'completed' ? '' : ' 일부 페이지 종류는 계획하지 못했다(부록 D).'}</p>
+    ${r.exploreStop ? `<p class="lead"><b>실행 검사 0개</b> <span class="muted">(페이지 종류 ${rep.coverage.templates.length}개, 도메인 ${domains.length}개)</span></p>
+    <p class="small">탐색 종료: ${esc(r.exploreStop.stop)}${r.exploreStop.detail ? ` (${esc(r.exploreStop.detail)})` : ''}</p>` : `<p class="lead"><b>${pagesRun}곳 검사</b> <span class="muted">(페이지 종류 ${rep.coverage.templates.length}개, 도메인 ${domains.length}개)</span><span class="gap"></span><b>${esc(loginShort)}, 쓰기 ${policyWord(r.scope.writes)}</b> 상태로 ${viewportText}에서 검사</p>
+    <p class="small">${rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고 사이트를 탐색해 다른 기능도 검사했다.` : '요구사항 없이 사이트를 탐색해 기대 동작을 정했다.'} 검사 항목 중 <b class="ink">${incompleteRate}%</b>는 판정하지 못했다.${r.endReason === 'completed' ? '' : ' 일부 페이지 종류는 계획하지 못했다(부록 D).'}</p>`}
 
     ${sh('2', '버그 개수')}
     <div class="counts">${TYPES.map(t => `<div class="cnt${bc[t] ? '' : ' zero'}"><p class="big">${bc[t]}</p><p>${dot(t)}<b>${BUG_TYPE_TEXT[t]}</b></p></div>`).join('')}
@@ -1095,18 +1176,19 @@ export function renderHtml(rep: Report, dir: string): string {
     ${rep.auditUnconfirmed.length ? `<h3 class="sub">확인하지 못한 점검 발견 <b>${rep.auditUnconfirmed.length}건</b></h3><p class="small">다시 열어 점검했을 때 나오지 않았거나 화면이 안정되지 않았다. 결함 건수에 넣지 않는다.</p>${auditByPage(rep.auditUnconfirmed)}` : ''}
     ${rep.auditErrors.length ? `<p class="small">점검하지 못한 페이지: ${rep.auditErrors.map(esc).join('; ')}</p>` : ''}</section>
   <section class="ap"><h2>C 탐색 중 관찰한 이상 <span class="light">${obsCount}건</span></h2>
-    <p class="small">검사를 만들기 위해 사이트를 탐색하면서 적어 둔 관찰이다. 판정을 거치지 않았으므로 확인이 필요하다.${rep.observations.some(o => o.kind) ? ` "버그 후보"(${rep.observations.filter(o => o.kind === 'bug').length}건)는 분류 AI가 기준과 구체적으로 어긋난다는 주장으로 가른 메모다. 그중 검사로 만든 것은 여기 남고, 검사로 만들지 못한 ${rep.observations.filter(o => o.held).length}건은 6장 판단 보류로 옮겼다.` : ''}</p>
+    <p class="small">사이트를 탐색하며 적어 둔 참고 관찰이다.${heldObservations.length ? ` 버그 후보 관찰 ${heldObservations.length}건의 근거와 절차는 6장 판단 보류에 있다.` : ''}</p>
     ${restObs.length ? obsByPage() : '<p class="empty">없음</p>'}</section>
   <section class="ap"><h2>D 실행 정보</h2>
     ${kv([['실행 ID', esc(r.name)], ['허용 origin', r.origins.map(esc).join(', ')],
       ['모델', r.models ? `계획 ${esc(r.models.plan)}, 분류 ${esc(r.models.triage)}` : ''],
       ['비용(추정)', r.spentUsd !== undefined ? `$${r.spentUsd.toFixed(2)} <span class="small">${r.budgetUsd ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정</span>` : ''],
-      ['판정 파일', `${esc(r.verdicts.file)} <span class="small">${r.verdicts.stage === 'done' ? '판정 완료' : `판정 미완료: ${esc(r.verdicts.stage)} 단계 — 임시 결과`}${r.verdicts.later.length ? `. 이후 재판정: ${r.verdicts.later.map(l => `${esc(l.file)} ${esc(l.stage)}`).join(', ')}` : ''}</span>`],
+      ['판정 파일', r.exploreStop ? '실행 판정 없음' : `${esc(r.verdicts.file)} <span class="small">${r.verdicts.stage === 'done' ? '판정 완료' : `판정 미완료: ${esc(r.verdicts.stage)} 단계 — 임시 결과`}${r.verdicts.later.length ? `. 이후 재판정: ${r.verdicts.later.map(l => `${esc(l.file)} ${esc(l.stage)}`).join(', ')}` : ''}</span>`],
       ['AI 발견 제목', rep.headlines ? `${Object.keys(rep.headlines).length}개 사용${rep.headlinesRejected ? `, ${rep.headlinesRejected}개 버림(판정 데이터가 바뀌었거나 지문 형식이 다르거나 사실 대조 실패)` : ''}` : '']])}
     <h3 class="sub">검사 방식과 범위</h3>
-    ${kv([['검사 방식', rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고, 사이트를 탐색해 찾은 다른 기능도 기대 동작을 정해 실제 브라우저로 실행했다.` : '요구사항 없이 사이트를 탐색해 기능을 찾고, 찾은 기능마다 기대 동작을 정해 실제 브라우저로 실행했다.'],
+    ${kv([['검사 방식', r.exploreStop ? '브라우저 탐색으로 관찰을 수집했다.' : rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고, 사이트를 탐색해 찾은 다른 기능도 기대 동작을 정해 실제 브라우저로 실행했다.` : '요구사항 없이 사이트를 탐색해 기능을 찾고, 찾은 기능마다 기대 동작을 정해 실제 브라우저로 실행했다.'],
       ['범위', `도메인 ${domains.length}개, 페이지 종류 ${rep.coverage.templates.length}개(${r.endReason === 'completed' ? '발견한 종류를 모두 계획함' : `일부 계획 못 함 — ${r.incompleteReasons.map(esc).join('; ') || '사유 없음'}`}), 시나리오 실행 페이지 ${pagesRun}곳`],
       ['실행 경로', execPages.length ? pageList(execPages, 12) : '실행된 페이지 없음'],
+      ['탐색 경로', rep.coverage.exploredUrls?.length ? pageList(rep.coverage.exploredUrls, 12) : ''],
       ['쓰기 요청', `${esc(r.scope.writes.split(' — ')[0])}${tail(r.scope.writes) ? ` <span class="small">${esc(tail(r.scope.writes))}</span>` : ''}`],
       ['로그인', `${esc(loginShort)} <span class="small">${esc(tail(r.scope.login) || r.scope.login)}</span>`],
       ['화면 크기', viewportText], ['초기화', esc(r.scope.reset)], ['검사하지 않은 것', '터치 전용 동작, iframe과 shadow DOM 안, 앱 설정에 없는 로그인 이후 기능']])}
@@ -1151,6 +1233,8 @@ export async function writeReport(dir: string, browser: Browser): Promise<{ repo
   const page = await browser.newPage();
   try {
     await page.setContent(html, { waitUntil: 'load' });
+    // 인쇄본에서도 접힌 선행 행동을 읽을 수 있게 펼친다.
+    await page.locator('details.earlier-steps').evaluateAll(nodes => nodes.forEach(node => { (node as HTMLDetailsElement).open = true; }));
     // PDF에만 디자인 글꼴(Pretendard, OFL, qa/assets/fonts)을 넣는다. report.html은 가볍게 두고 설치된 글꼴로 보인다. 파일이 없으면 다음 글꼴로 만든다.
     if (existsSync(PRETENDARD)) {
       await page.addStyleTag({ content: `@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url(data:font/woff2;base64,${readFileSync(PRETENDARD).toString('base64')}) format("woff2"); }` });

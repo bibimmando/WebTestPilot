@@ -121,6 +121,7 @@ emit({ type: 'run', out, url: a.url, budget: budget.limitUsd, allowWrites: polic
 // QA_CHROMIUM: 브라우저 실행 파일을 직접 지정한다(데스크톱 앱에 함께 넣은 Chromium). 없으면 Playwright가 설치한 것을 쓴다.
 const browser = await chromium.launch(process.env.QA_CHROMIUM ? { executablePath: process.env.QA_CHROMIUM } : {});
 let summary: Record<string, unknown> = {};
+let observationReport = false;
 // 로그인: 실패해도 멈추지 않고 로그인 없이 검사하며, 보고서에 "로그인 이후 기능 미검사"로 남긴다. 사유에 비밀값은 없다.
 let storageState: StorageState | undefined;
 // 계정 비밀값 환경 변수는 실행 프로세스에 넘기지 않는다.
@@ -168,60 +169,67 @@ try {
     // 15%(최소 $0.5)로 줄인다. 분류가 모자라면 남은 항목은 판정 못 함으로 남는다(오류가 아니다).
     keepUsd: Math.max(0.5, budget.limitUsd * 0.15), deadline: t0 + Number(a['explore-minutes']) * 60_000, storageState, outDir: out });
   timing.explore = Date.now() - t0;
-  save('explore.json', { stop: e.stop, detail: e.detail, blocked: e.blocked, violations: e.violations, sitemap: e.sitemap, conversations: e.conversations,
-    complete: e.complete, exploredUrls: e.exploredUrls, turns: e.turns });
+  const observations = e.observations ?? e.plan?.observations ?? [];
+  const saveExplore = () => save('explore.json', { stop: e.stop, detail: e.detail, blocked: e.blocked, violations: e.violations, sitemap: e.sitemap, conversations: e.conversations,
+    complete: e.complete, exploredUrls: e.exploredUrls, turns: e.turns, observations, policy: { origins: policy.origins, allowWrites: policy.allowWrites } });
+  saveExplore();
   if (e.sitemap) save('site-structure.json', siteStructure(e.sitemap, new URL(a.url).href));
   summary = { explore: { stop: e.stop, detail: e.detail, turns: e.turns.length, spentUsd: budget.spent, conversations: e.conversations,
     templates: e.sitemap?.templates.map(t => ({ key: t.key, pages: t.pages.length })), unvisited: e.sitemap?.unvisited.length } };
-  if (!e.plan) { emit({ type: 'stop', stop: e.stop, detail: e.detail, spentUsd: budget.spent }); throw new Error(`계획 없음: ${e.stop} ${e.detail ?? ''}`); }
-  save('plan.json', e.plan);
-  // 계획까지 끝났으면 요약을 한 번 저장해 둔다. 이 뒤에 프로세스가 끊겨도(사용자 중지·전원) --resume으로 실행부터 다시 할 수 있다.
-  // 다시 실행(--resume) 중에는 쓰지 않는다: 앞 실행의 요약을 그대로 두고 끝에서 한 번에 바꾼다.
-  if (!resumed) persist();
-  emit({ type: 'phase', phase: 'plan', scenarios: e.plan.scenarios.map(s => `${s.id} ${s.title}`), spentUsd: budget.spent });
-  // 진행 표시용 계획 요약: 시나리오 제목과 단계(대상 이름·입력값). 원본은 plan.json이다.
-  { const plan = e.plan; const name = (id?: string) => { const t = id ? plan.targets[id]?.target : undefined; return t ? t.name ?? t.text ?? t.role ?? id : undefined; };
-    emit({ type: 'plan', features: plan.features.length, scenarios: plan.scenarios.map(s => ({ id: s.id, title: s.title, url: s.start.url, viewport: s.viewport ?? 'desktop',
-      steps: s.steps.map(st => ({ id: st.id, op: st.op, target: name(st.target), value: st.value })), checks: s.checks.map(c => c.id) })) }); }
+  observationReport = !e.plan && observations.length > 0;
+  if (!e.plan && !observationReport) { emit({ type: 'stop', stop: e.stop, detail: e.detail, spentUsd: budget.spent }); throw new Error(`계획 없음: ${e.stop} ${e.detail ?? ''}`); }
+  if (e.plan) {
+    save('plan.json', e.plan);
+    // 계획까지 끝났으면 요약을 한 번 저장해 둔다. 이 뒤에 프로세스가 끊겨도(사용자 중지·전원) --resume으로 실행부터 다시 할 수 있다.
+    // 다시 실행(--resume) 중에는 쓰지 않는다: 앞 실행의 요약을 그대로 두고 끝에서 한 번에 바꾼다.
+    if (!resumed) persist();
+    emit({ type: 'phase', phase: 'plan', scenarios: e.plan.scenarios.map(s => `${s.id} ${s.title}`), spentUsd: budget.spent });
+    // 진행 표시용 계획 요약: 시나리오 제목과 단계(대상 이름·입력값). 원본은 plan.json이다.
+    { const plan = e.plan; const name = (id?: string) => { const t = id ? plan.targets[id]?.target : undefined; return t ? t.name ?? t.text ?? t.role ?? id : undefined; };
+      emit({ type: 'plan', features: plan.features.length, scenarios: plan.scenarios.map(s => ({ id: s.id, title: s.title, url: s.start.url, viewport: s.viewport ?? 'desktop',
+        steps: s.steps.map(st => ({ id: st.id, op: st.op, target: name(st.target), value: st.value })), checks: s.checks.map(c => c.id) })) }); }
 
-  // 실행 전 초기화가 실패하면 시작 상태를 모른다. 실행은 하되 보고서 범위에 남기고, 재현은 판단하지 않는다(reset_failed).
-  const startReset = reset ? await reset() : undefined;
-  if (startReset) console.log(`초기화: ${startReset.ok ? '확인됨' : `실패 — ${startReset.reason}`}`);
-  // 이동 점검: 로그인해야 열리는 페이지가 로그인 뒤 원래 자리로 돌아오는지(모델 없음). 로그인한 실행에서만, 로그인 화면은 빼고 본다.
-  // 쓰기 허용 탐색이 계정 상태(비밀번호·세션)를 바꿨을 수 있어 초기화 뒤에 본다. 결과는 explore.json의 화면 점검에 더해 다시 저장한다.
-  if (app.login && storageState && e.sitemap) {
-    const map = e.sitemap, wall = new URL(app.login.url).pathname, errors: string[] = [];
-    const pages = map.templates.filter(t => !t.anon).map(t => map.visited.find(v => t.pages.includes(v)) ?? t.pages[0]).filter(u => new URL(u).pathname !== wall);
-    const back = await loginReturn(browser, policy, app.login, pages, undefined, undefined, undefined, errors);
-    if (back.length) map.audit = [...map.audit ?? [], ...back];
-    if (errors.length) map.auditErrors = [...map.auditErrors ?? [], ...errors];
-    if (back.length || errors.length) save('explore.json', { stop: e.stop, detail: e.detail, blocked: e.blocked, violations: e.violations, sitemap: map, conversations: e.conversations,
-      complete: e.complete, exploredUrls: e.exploredUrls, turns: e.turns });
+    // 실행 전 초기화가 실패하면 시작 상태를 모른다. 실행은 하되 보고서 범위에 남기고, 재현은 판단하지 않는다(reset_failed).
+    const startReset = reset ? await reset() : undefined;
+    if (startReset) console.log(`초기화: ${startReset.ok ? '확인됨' : `실패 — ${startReset.reason}`}`);
+    // 이동 점검: 로그인해야 열리는 페이지가 로그인 뒤 원래 자리로 돌아오는지(모델 없음). 로그인한 실행에서만, 로그인 화면은 빼고 본다.
+    // 쓰기 허용 탐색이 계정 상태(비밀번호·세션)를 바꿨을 수 있어 초기화 뒤에 본다. 결과는 explore.json의 화면 점검에 더해 다시 저장한다.
+    if (app.login && storageState && e.sitemap) {
+      const map = e.sitemap, wall = new URL(app.login.url).pathname, errors: string[] = [];
+      const pages = map.templates.filter(t => !t.anon).map(t => map.visited.find(v => t.pages.includes(v)) ?? t.pages[0]).filter(u => new URL(u).pathname !== wall);
+      const back = await loginReturn(browser, policy, app.login, pages, undefined, undefined, undefined, errors);
+      if (back.length) map.audit = [...map.audit ?? [], ...back];
+      if (errors.length) map.auditErrors = [...map.auditErrors ?? [], ...errors];
+      if (back.length || errors.length) saveExplore();
+    }
+    emit({ type: 'phase', phase: 'run', scenarios: e.plan.scenarios.length });
+    const run = await runPlan({ plan: e.plan, policy, runDir: join(out, 'run'), workers: Number(a.workers), storageState, hideEnv });
+    // 시작 조건이 실패한 시나리오는 초기화 뒤 한 번 다시 돌린다(앞 시나리오가 바꾼 서버 상태). 초기화가 등록된 쓰기 허용 실행에서만.
+    resetPhase = 'retry';
+    const retry = reset && startReset?.ok ? await retryFailedStart(run, { plan: e.plan, policy, runDir: join(out, 'run-retry'), reset, storageState, hideEnv, workers: Number(a.workers) }) : undefined;
+    if (retry?.retried.length) console.log(`시작 조건 실패 다시 실행: ${retry.retried.length}개 중 ${retry.recovered.length}개 회복${retry.reason ? ` (${retry.reason})` : ''}`);
+    timing.run = Date.now() - t0 - timing.explore;
+    resetPhase = 'repro';
+    emit({ type: 'phase', phase: 'judge' });
+    const j = await judge({ plan: e.plan, run, send, model: a['triage-model']!, budget, reproduceDir: join(out, 'repro'), concurrency: Number(a.concurrency), storageState, hideEnv, reset, startReset });
+    timing.judge = Date.now() - t0 - timing.explore - timing.run;
+    emit({ type: 'phase', phase: 'verdicts', levels: j.verdicts.reduce<Record<string, number>>((n, v) => (v.system && (n[v.system.level] = (n[v.system.level] ?? 0) + 1), n), {}) });
+    summary = { ...summary, run: { exitCode: run.exitCode, problems: run.problems, ...(retry?.retried.length ? { retry } : {}),
+      scenarios: run.scenarios.map(s => ({ id: s.id, valid: s.valid, start: s.start, ready: s.ready, precondition: s.precondition, ...(s.retriedFrom ? { retriedFrom: s.retriedFrom } : {}), steps: s.steps.map(x => x.status), checks: s.checks.map(c => c.status) })) },
+      verdicts: j.verdicts.map(v => ({ id: v.id, observed: v.observed, class: v.class, reproduction: v.reproduction, system: v.system })), requirements: j.requirements,
+      system: j.system, features: j.features, questions: j.pendingQuestions, observations: e.plan.observations };
   }
-  emit({ type: 'phase', phase: 'run', scenarios: e.plan.scenarios.length });
-  const run = await runPlan({ plan: e.plan, policy, runDir: join(out, 'run'), workers: Number(a.workers), storageState, hideEnv });
-  // 시작 조건이 실패한 시나리오는 초기화 뒤 한 번 다시 돌린다(앞 시나리오가 바꾼 서버 상태). 초기화가 등록된 쓰기 허용 실행에서만.
-  resetPhase = 'retry';
-  const retry = reset && startReset?.ok ? await retryFailedStart(run, { plan: e.plan, policy, runDir: join(out, 'run-retry'), reset, storageState, hideEnv, workers: Number(a.workers) }) : undefined;
-  if (retry?.retried.length) console.log(`시작 조건 실패 다시 실행: ${retry.retried.length}개 중 ${retry.recovered.length}개 회복${retry.reason ? ` (${retry.reason})` : ''}`);
-  timing.run = Date.now() - t0 - timing.explore;
-  resetPhase = 'repro';
-  emit({ type: 'phase', phase: 'judge' });
-  const j = await judge({ plan: e.plan, run, send, model: a['triage-model']!, budget, reproduceDir: join(out, 'repro'), concurrency: Number(a.concurrency), storageState, hideEnv, reset, startReset });
-  timing.judge = Date.now() - t0 - timing.explore - timing.run;
-  emit({ type: 'phase', phase: 'verdicts', levels: j.verdicts.reduce<Record<string, number>>((n, v) => (v.system && (n[v.system.level] = (n[v.system.level] ?? 0) + 1), n), {}) });
-  summary = { ...summary, run: { exitCode: run.exitCode, problems: run.problems, ...(retry?.retried.length ? { retry } : {}),
-    scenarios: run.scenarios.map(s => ({ id: s.id, valid: s.valid, start: s.start, ready: s.ready, precondition: s.precondition, ...(s.retriedFrom ? { retriedFrom: s.retriedFrom } : {}), steps: s.steps.map(x => x.status), checks: s.checks.map(c => c.status) })) },
-    verdicts: j.verdicts.map(v => ({ id: v.id, observed: v.observed, class: v.class, reproduction: v.reproduction, system: v.system })), requirements: j.requirements,
-    system: j.system, features: j.features, questions: j.pendingQuestions, observations: e.plan.observations };
 } finally {
   persist();
-  // 판정까지 끝났으면 저장된 결과로 report.json·PDF를 만든다. 실패해도 실행 결과는 그대로 남고, node src/report.ts <폴더>로 다시 만들 수 있다.
-  if (existsSync(join(out, 'run', 'verdicts.json'))) {
+  // 판정이나 탐색 관찰이 있으면 저장된 결과로 보고서를 만든다. node src/report.ts <폴더>로 다시 만들 수 있다.
+  const hasVerdicts = existsSync(join(out, 'run', 'verdicts.json'));
+  if (hasVerdicts) {
     // 발견 제목(AI): 판정은 바꾸지 않는다. 실패하면 보고서는 기대 동작 + 실제 한 줄로 만든다.
     try { await writeHeadlines({ dir: out, send, model: a['triage-model']!, budget }); } catch (e) { console.error(`발견 제목을 만들지 못함: ${(e as Error).message}`); }
     // 제목 호출까지 비용·호출 기록에 넣는다(보고서의 비용이 콘솔 비용과 같게).
     persist();
+  }
+  if (hasVerdicts || observationReport) {
     emit({ type: 'phase', phase: 'report', state: 'start' });
     try {
       const r = await writeReport(out, browser);

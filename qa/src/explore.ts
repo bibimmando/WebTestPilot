@@ -1,13 +1,14 @@
 // ① 탐색·계획. 모델은 ref로 페이지를 보고 행동하며, pin으로 대상을 고정한 뒤 submit_plan으로 계획을 낸다.
 import { announce, emit, point, quiet, watch } from './live.ts';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
-import { ariaText, toLocator, type AriaNode } from './browser.ts';
+import { ariaText, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
 import { deniedLink, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
-import { autoFix, validate, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationKind, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
+import { autoFix, validate, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
 import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './sitemap.ts';
 import { siteStructure, type SiteStructure } from './structure.ts';
@@ -42,6 +43,7 @@ const STALL_END = 8;
  * exploredUrls: AI 탐색 중 실제로 머문 URL(사이트 지도에 없던 페이지 포함).
  */
 export type ExploreResult = AgentResult & { plan?: Plan; blocked: string[]; violations: string[]; sitemap?: SiteMap; complete: boolean;
+  observations: Observation[];
   exploredUrls: string[];
   /** templates: 묶음 대화(--sessions cluster)가 맡은 페이지 종류 전부. 없으면 template 하나 */
   /** confirm: 관찰 확인 대화면 다시 본 관찰 수 */
@@ -58,15 +60,25 @@ export type Log = { tools: string[]; rejections: string[] };
  * pin을 이어지는 행동과 같은 응답에서 부르게 했으므로(pin만 하는 턴이 19%, Maison 11/28), 같은 응답의 pin이 실패하면 뒤따르는 화면 바꾸는 행동은 하지 않는다.
  * 행동이 먼저 일어나면 고정하지 못한 요소의 화면을 떠나 되돌아가는 행동이 더 든다. 응답 경계는 ctx의 남은 턴 수로 안다(MCP처럼 ctx가 없으면 막지 않는다).
  */
-const CHANGES_PAGE = new Set(['click', 'fill', 'select', 'press', 'navigate', 'restart', 'viewport']);
+const CHANGES_PAGE: ReadonlySet<string> = new Set<ObservationOp>(['click', 'fill', 'select', 'press', 'navigate', 'restart', 'viewport']);
+const PASSWORD_NAME = /비밀\s*번호|password|passcode|passwd/i;
+const PASSWORD_MASK = '••••';
+const NON_TEXT_KEY = /^(?:(?:Alt|Control|ControlOrMeta|Meta|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown|BrowserBack|BrowserForward)$/;
+function passwordFields(page: Page) {
+  const named = page.getByLabel(PASSWORD_NAME).or(page.getByPlaceholder(PASSWORD_NAME)).or(page.getByTitle(PASSWORD_NAME))
+    .or(page.getByRole('textbox', { name: PASSWORD_NAME }));
+  return page.locator('input[type=password]').or(page.locator('input, textarea, [contenteditable]').and(named));
+}
 /** recent: 이 응답에서 고정한 대상의 결과 첫 줄("T51 = {...}"). 같은 응답의 제출이 ID를 짐작해 거부되면 실제 ID를 알려 주는 데 쓴다. */
-function pinFirst(tools: Tool[], recent: string[] = []): Tool[] {
+function pinFirst(tools: Tool[], recent: string[], steps: ObservationStep[]): Tool[] {
   // 응답이 바뀌면(남은 턴 수가 달라지면) 실패 표시를 지운다. 턴 연장 뒤 같은 남은 턴 수가 다시 와도 앞 응답의 실패가 남지 않는다.
   let turn: number | undefined, failed = false;
   return tools.map(t => ({ ...t, run: async (input, ctx) => {
     if (ctx && ctx.turnsLeft !== turn) { turn = ctx.turnsLeft; failed = false; recent.length = 0; }
-    if (ctx && failed && CHANGES_PAGE.has(t.def.name))
+    if (ctx && failed && CHANGES_PAGE.has(t.def.name)) {
+      steps.push({ op: t.def.name as ObservationOp, uncertain: true });
       return { text: '같은 응답의 앞선 pin이 실패해 이 행동은 하지 않았습니다. pin을 고친 뒤 다시 부르세요.', isError: true };
+    }
     // 도구 실패는 오류 결과로도, 예외(runTool이 "도구 오류"로 바꿈)로도 온다.
     const r = await t.run(input, ctx).catch(e => { if (ctx && t.def.name === 'pin') failed = true; throw e; });
     if (ctx && t.def.name === 'pin' && r.isError) failed = true;
@@ -121,7 +133,8 @@ export function turnTier(map: SiteMap, template: Template, base: number): { tier
 export type Held = { make?: () => Plan; ids?: string[]; partial?: () => Plan | undefined; status?: (ctx: { turnsLeft: number; maxTurns: number }) => string | undefined;
   pending?: () => string | undefined;
   /** part 없이 연 대화(사이트 하나·개발용 MCP)가 report_issue로 남긴 이상. 호출한 쪽이 모은다 */
-  issues?: Observation[] };
+  issues?: Observation[];
+  observations?: Observation[] };
 
 /** 검사 깊이 종류. 하네스가 계획 형식에서 기계적으로 센다(사이트 무관) */
 const BOUNDARY_RULES = new Set(['required-input', 'invalid-input-feedback', 'quantity-bounds']);
@@ -240,7 +253,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const part: Part = { taken: new Set(), next: { T: 1, Q: 1 }, questions: [], urls: new Set(), issues: [] };
     /** confirm: 확인 대화가 다시 볼 버그 후보 관찰 메모(이 종류에서 나온 것) */
     type Job = { template: Template; group?: Template[]; retryOf?: number; confirm?: { notes: string[]; planned: string[] } };
-    type Done = { job: Job; url: string; result: AgentResult; limit?: ReturnType<typeof turnTier>; log?: Log };
+    type Done = { job: Job; url: string; result: AgentResult; limit?: ReturnType<typeof turnTier>; log?: Log; observations?: Observation[] };
     const done: Done[] = [];
     let stopped: string | undefined;
     let started = 0;
@@ -261,14 +274,21 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         const page = await guarded.context.newPage();
         emit({ type: 'conversation', id: template.key, url, state: 'start', index, total: jobs.length, retry: job.retryOf !== undefined });
         await watch(page, template.key);
-        await page.goto(url).catch(() => {});
+        const steps: ObservationStep[] = [];
+        try {
+          await page.goto(url);
+          steps.push({ op: 'navigate', url: page.url() });
+          part.urls.add(page.url());
+        } catch {
+          steps.push({ op: 'navigate', uncertain: true });
+        }
         // 동시에 시작한 대화는 S#·F#를 앞 대화의 제출 전에 정하므로, 대화마다 100개씩 번호 구간을 나눈다.
         // 구간을 넘는 ID는 제출에서 거부한다(완료 순서에 따라 어느 대화가 거부될지 달라지지 않게).
         const next = (prefix: string) => concurrency > 1 ? index * 100 + 1
           : Math.max(0, ...[...part.taken].filter(id => id.startsWith(prefix)).map(id => Number(id.slice(1)))) + 1;
         const held: Held = {};
         const log: Log = { tools: [], rejections: [] };
-        const tools = announce(logged(log, exploreTools(page, { ...o, storageState: state }, violations, single ? undefined : part, concurrency > 1 ? [index * 100 + 1, index * 100 + 100] : undefined, held)), template.key, page);
+        const tools = announce(logged(log, exploreTools(page, { ...o, storageState: state }, violations, single ? undefined : part, concurrency > 1 ? [index * 100 + 1, index * 100 + 100] : undefined, held, steps, u => part.urls.add(u))), template.key, page);
         const retry = job.retryOf === undefined ? undefined : done[job.retryOf].result.turns.length;
         const group = job.group && job.group.length > 1 ? { templates: job.group, lines: groupLines(structure!, job.group, map), previous } : undefined;
         const user = taskMessage(o, single ? undefined : { map, template, url, nextScenario: next('S'), nextFeature: next('F'), retry, ...(group ? { group } : {}), ...(job.confirm ? { confirm: job.confirm } : {}) });
@@ -295,13 +315,13 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
             for (const id of [...plan.scenarios.map(s => s.id), ...plan.features.map(f => f.id)]) part.taken.add(id);
             // 한 번 더 묻기 뒤 도구 없이 끝내는 것이 확정 방법이다(같은 계획을 다시 보내는 출력·턴을 쓰지 않게, 11/30).
             const confirmed = !!kept && result.stop === 'no_submit';
-            return { job, url, limit, log, result: { ...result, ...(confirmed ? { stop: 'done' as const } : {}), result: plan, detail: kept ? `${result.stop}: 한 번 더 묻기 뒤 다시 제출하지 않아 앞서 통과한 계획을 씀`
+            return { job, url, limit, log, observations: held.observations, result: { ...result, ...(confirmed ? { stop: 'done' as const } : {}), result: plan, detail: kept ? `${result.stop}: 한 번 더 묻기 뒤 다시 제출하지 않아 앞서 통과한 계획을 씀`
               : `${result.stop}${result.detail ? ` (${result.detail})` : ''}: 계획을 마치지 못해 받아 둔 시나리오 ${plan.scenarios.map(s => s.id).join(', ')}만 씀` } };
           }
         }
         anonPlan(result.result);
         outcome = { stop: result.stop, scenarios: ((result.result as Plan | undefined)?.scenarios ?? []).map(s => ({ id: s.id, title: s.title })) };
-        return { job, url, limit, log, result };
+        return { job, url, limit, log, result, observations: held.observations };
       } finally {
         emit({ type: 'conversation', id: template.key, url, state: 'end', ...outcome });
         blocked.push(...guarded.blocked);
@@ -373,8 +393,15 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const submitted = new Set(plans.flatMap(p => p.questions.map(q => q.id)));
     const questions = part.questions.map(q => submitted.has(q.id) || !q.feature ? q : (({ feature: _, ...rest }) => rest)(q));
     const merged = plans.length ? (single ? plans[0] : { ...mergePlans(plans, o.requirements), questions }) : undefined;
-    // report_issue로 본 순간 보고한 이상은 그 대화가 계획 없이 끝났어도 합친 계획의 관찰에 넣는다(질문과 같다).
-    if (merged) merged.observations = [...merged.observations, ...part.issues.filter(x => !merged.observations.some(y => y.note === x.note))];
+    // 시나리오가 남지 않은 대화의 메모도 모으고, 같은 메모는 본 순간의 근거가 붙은 쪽을 쓴다.
+    const byNote = new Map<string, Observation>();
+    for (const observation of [...plans.flatMap(p => p.observations), ...ran.flatMap(d => d.observations ?? [])]) {
+      const previous = byNote.get(observation.note);
+      if (!previous || (!previous.evidence && observation.evidence)) byNote.set(observation.note, observation);
+    }
+    for (const issue of part.issues) byNote.set(issue.note, issue);
+    const observations = [...byNote.values()];
+    if (merged) merged.observations = observations;
     const tainted = !!merged && violations.length > 0;
     const cloned = tainted ? undefined : merged && cloneScenarios(merged, otherPages(merged, map, o.pagesPerTemplate ?? 3), u => map.heads?.[u]?.heading);
     // 계획한 종류뿐 아니라 사이트 지도의 모든 종류에 기본 화면 판정을 넣는다(종류 수 한도로 대화를 열지 못한 종류도 화면은 본다).
@@ -382,7 +409,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     // 한도 때문에 대화를 하나도 시작하지 못했으면 한도 사유로 끝난다.
     return { messages: [], ...last, stop: plan ? 'done' : tainted ? 'error' : last?.stop ?? 'budget',
       ...(tainted ? { detail: `정책 위반이 있어 계획을 버림: ${violations.join(', ')}` } : last ? {} : { detail: stopped }),
-      turns, plan, blocked, violations, sitemap: map, conversations,
+      turns, plan, observations, blocked, violations, sitemap: map, conversations,
       complete: (single ? [{ key: startKey ?? o.startUrl }] : ordered).every(t => conversations.some(c => covers(c, t.key) && c.planned)), exploredUrls: [...part.urls] };
   }
 }
@@ -551,7 +578,8 @@ export function taskMessage(o: Task, scope?: Scope): string {
  * 끝날 때 만들어 그 사이 남긴 질문도 담는다. 이후 제출이 그 계획의 시나리오를 빼거나 바꾸면 모델의 뜻이 바뀐 것이므로 버린다.
  */
 /** held.partial: 대화가 계획 없이 끝났을 때(턴·예산) 받아 둔 시나리오로 만든 계획. 끝내지 못한 기능·요구사항은 미계획에 이유와 함께 둔다. */
-export function exploreTools(page: Page, o: Task, violations: string[], part?: Part, idRange?: [number, number], held: Held = {}): Tool[] {
+export function exploreTools(page: Page, o: Task, violations: string[], part?: Part, idRange?: [number, number], held: Held = {},
+  steps: ObservationStep[] = [], onUrl = (url: string) => { part?.urls.add(url); }): Tool[] {
   const pinned = new Map<string, Pinned>();
   // 탐색 중 본 snapshot 텍스트. constraint(화면 안내) 인용이 실제로 화면에 있었는지 확인한다.
   const seen: string[] = [];
@@ -613,7 +641,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   };
   const nextTarget =() => part ? `T${part.next.T++}` : `T${pinned.size + 1}`;
   const recentPins: string[] = [];
-  return pinFirst([...browserTools(page, o.policy, pinned, violations, seen, nextTarget, u => part?.urls.add(u), o.storageState), {
+  return pinFirst([...browserTools(page, o.policy, pinned, violations, seen, nextTarget, onUrl, steps, o.storageState), {
     def: { name: 'read_guide', strict: true, description: `기능 유형별 점검 안내(무엇을 시도하고 어떤 규칙·형식으로 검사할지)를 읽는다. 그 유형의 기능을 처음 만났을 때 한 번 읽는다. form 입력 폼, list 목록·필터·정렬·페이지 넘김, navigation 이동·링크, dialog 메뉴·모달·탭, flow 여러 화면에 걸친 결과, calc 조건·입력에 따라 계산되는 결과(요금·한도·할인)`,
       input_schema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { enum: Object.keys(GUIDES) } } } },
     run: async ({ kind }: { kind: string }) => GUIDES[kind] ? { text: GUIDES[kind] } : { text: `알 수 없는 유형: ${kind}`, isError: true },
@@ -635,23 +663,42 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   }, {
     // 관찰 메모는 나중에 글자만 제출돼 근거가 사라지고 부록에 묻혔다(Agora 12/5: 버그 후보 13건 중 9건이 검사가 되지 못함). 본 순간 근거를 남긴다.
     def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력을 받아들임, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 방금 받은 화면(snapshot·행동 결과)에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL과 스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote'], properties: {
-        note: { type: 'string', description: '무엇을 했고, 무엇을 기대했고, 실제로 무엇이 보였는지 한두 문장' },
-        quote: { type: 'string', description: '어긋남을 보여 주는 화면 글자(값·문구·카운터 등). 받은 화면에 있는 그대로' } } } },
-    run: async ({ note, quote }: { note: string; quote: string }) => {
+      input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote', 'expected', 'basis'], properties: {
+        note: { type: 'string', description: '무엇을 했고 실제로 무엇이 보였는지 한두 문장' },
+        quote: { type: 'string', description: '어긋남을 보여 주는 화면 글자(값·문구·카운터 등). 받은 화면에 있는 그대로' },
+        expected: { type: 'string', description: '기대 동작 한 줄' },
+        basis: { type: 'object', additionalProperties: false, required: ['kind', 'detail'], properties: {
+          kind: { enum: ['requirement', 'screen', 'compare', 'inference'] satisfies ObservationBasis['kind'][] },
+          detail: { type: 'string', description: '요구사항 ID(requirement), 화면 안내 인용(screen), 비교한 두 입력과 출력(compare), 추론 이유(inference)' },
+        } } } } },
+    run: async ({ note, quote, expected, basis }: { note: string; quote: string; expected: string; basis: ObservationBasis }) => {
       const norm = (t: string) => t.replace(/\s+/g, ' ').trim();
-      if (!note.trim() || norm(quote).length < 2) return { text: 'note와 2자 이상의 quote가 필요합니다.', isError: true };
+      if (typeof note !== 'string' || !note.trim() || typeof quote !== 'string' || norm(quote).length < 2)
+        return { text: 'note와 2자 이상의 quote가 필요합니다.', isError: true };
+      if (typeof expected !== 'string' || !expected.trim() || !basis || !['requirement', 'screen', 'compare', 'inference'].includes(basis.kind)
+        || typeof basis.detail !== 'string' || !basis.detail.trim())
+        return { text: 'expected 한 줄과 basis의 근거 종류·상세가 필요합니다.', isError: true };
       if (!norm(seen.join(' ')).includes(norm(quote))) return { text: `"${quote}"는 지금까지 받은 화면에 없습니다. snapshot이나 행동 결과에 나온 글자를 그대로 인용하세요.`, isError: true };
       // shortcut: 개발용 MCP(mcp.ts)는 held.issues를 계획에 합치지 않는다, MCP 경로로 평가할 때 합친다.
       const list = part?.issues ?? (held.issues ??= []);
-      const name = `issue-${Date.now().toString(36)}-${list.length + 1}.png`;
+      const url = page.url();
+      const history = [...steps];
       let shot: string | undefined;
+      let shotError: string | undefined;
       if (o.outDir) try {
+        const name = `issue-${randomUUID()}.png`;
         mkdirSync(join(o.outDir, 'explore-shots'), { recursive: true });
-        writeFileSync(join(o.outDir, 'explore-shots', name), await quiet(page, () => page.screenshot({ mask: [page.locator('input[type=password]')] })));
+        writeFileSync(join(o.outDir, 'explore-shots', name), await quiet(page, () => page.screenshot({
+          mask: [passwordFields(page)],
+        })));
         shot = `explore-shots/${name}`;
-      } catch { /* 스크린샷이 실패해도 인용·URL 근거로 남긴다 */ }
-      list.push({ page: page.url(), note: note.trim(), kind: 'bug', evidence: { url: page.url(), quote: norm(quote), ...(shot ? { shot } : {}) } });
+      } catch (e) {
+        shotError = (e as Error).message.split('\n')[0] || '스크린샷 오류';
+      } else shotError = '스크린샷 저장 폴더가 지정되지 않음';
+      list.push({ page: url, note: note.trim(), kind: 'bug', evidence: {
+        url, quote: norm(quote), expected: norm(expected), basis: { kind: basis.kind, detail: basis.detail.trim() }, steps: history,
+        ...(shot ? { shot } : { shotError }),
+      } });
       return { text: `보고했습니다(${list.length}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.` };
     },
   }, {
@@ -660,10 +707,16 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   }, {
     def: { name: 'submit_plan', description: '탐색을 마칠 때 마지막으로 제출한다. add_scenarios로 받아 둔 시나리오는 다시 보내지 않는다. 남은 시나리오, unplanned 전체(시나리오가 없는 기능마다 이유), 새 관찰을 보낸다. 통과하면 대화가 끝난다. 오류가 있으면 오류 목록이 돌아온다(features·observations는 보낸 것이 앞의 것에 더해진다).', input_schema: DRAFT_SCHEMA },
     run: (input: AddInput, ctx?: { turnsLeft: number; maxTurns: number }) => submit(input, 'finish', ctx),
-  }], recentPins);
+  }], recentPins, steps);
 
   /** add: 받아 두고 대화를 이어 간다. finish: 마지막 제출(통과하면 대화 끝). 검사(validate)는 같고, add는 계획 전체의 완결성(모든 기능 계획·질문 기능 선언)만 보지 않는다. */
   async function submit({ withdraw = [], next, ...submitted }: AddInput, mode: 'add' | 'finish', ctx?: { turnsLeft: number; maxTurns: number }): Promise<ToolOutcome> {
+      // 계획 검증에서 일찍 거부돼도 제출에 담긴 관찰 메모는 별도로 보존한다.
+      if (Array.isArray(submitted.observations)) for (const observation of submitted.observations) {
+        if (typeof observation?.page === 'string' && observation.page.trim() && typeof observation.note === 'string' && observation.note.trim()) {
+          (held.observations ??= []).push({ page: observation.page, note: observation.note });
+        }
+      }
       if (violations.length) return { text: `정책 위반이 있어 계획을 받을 수 없다: ${violations.join(', ')}`, isError: true };
       if (mode === 'add') {
         if (!submitted.scenarios?.length) return { text: 'add_scenarios에는 시나리오를 하나 이상 넣으세요. 시나리오 없이 마치려면 submit_plan을 쓰세요.', isError: true };
@@ -891,7 +944,7 @@ export function collapseSeen(text: string, sent: Set<string>, minLines = 6, unch
 }
 
 function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, violations: string[], seen: string[],
-  nextTarget: () => string, onUrl: (url: string) => void, initial?: StorageState): Tool[] {
+  nextTarget: () => string, onUrl: (url: string) => void, steps: ObservationStep[], initial?: StorageState): Tool[] {
   // 이 대화에서 모델에게 보낸 snapshot 하위 트리(collapseSeen).
   const sent = new Set<string>();
   // 우리 정책이 막은 앱 자신의 요청(금지 주소·쓰기 차단). 알리지 않으면 앱이 띄운 "실패" 알림을 앱 결함으로 읽는다
@@ -934,7 +987,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   let still = 0;
   // 행동 뒤에는 바뀐 화면을 함께 돌려준다. "클릭함"만 주면 모델은 바뀐 화면을 보려고 한 턴을 더 쓰고(Maison 11/14: 클릭 직후 snapshot 770번),
   // 그사이 다시 그려진 요소의 옛 ref를 써서 실패했다(집터 11/16: 옛 ref 오류 61번). 행동 전과 같은 영역은 접어 크기를 줄인다.
-  const after = async (what: string, before: State): Promise<ToolOutcome> => {
+  const after = async (what: string, before: State, step: Omit<Extract<ObservationStep, { url: string }>, 'url'>): Promise<ToolOutcome> => {
     await settle(page, SETTLE_TIMEOUT);
     onUrl(page.url());
     const now = await state();
@@ -956,12 +1009,23 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
     const text = `${what}${still ? ` (화면 변화 없음, ${still}번 연속)` : ''}. 현재 URL: ${page.url()}${violations.length ? `\n정책 위반: ${violations.join(', ')}` : ''}`
       + (mine.length ? `\n테스트 정책이 막은 앱 요청(앱 결함 아님): ${mine.slice(0, 5).join(', ')}. 이 요청 뒤 화면의 실패 알림·변화 없음은 앱 결함으로 적지 마세요. 이 요청이 필요한 행동은 실행에서도 막힙니다. 처음 상태로 돌아가려면 restart를 쓰세요.` : '')
       + screen;
+    steps.push({ ...step, url: now.url });
     if (still >= STALL_END) return { text, stall: `화면이 바뀌지 않는 행동 ${still}번 연속` };
     if (still >= STALL_WARN) return { text: `${text}\n화면이 바뀌지 않는 행동이 이어집니다. 지금까지 찾은 기능으로 계획을 제출하거나 다른 기능을 보세요. ${STALL_END}번 연속이면 이 대화를 끝냅니다.` };
     return { text };
   };
   const ref = { type: 'string', description: 'snapshot의 ref (예: e12)' } as const;
   const viewportNow = (): Viewport => page.viewportSize()?.width === MOBILE.width ? 'mobile' : 'desktop';
+  // 화면 중계가 꺼져도 행동 전에 ref의 접근성 이름을 읽는다. 입력칸 종류나 이름을 읽지 못하면 값은 가린다.
+  const describeAction = async (ref: string, value?: string): Promise<{ target?: string; value?: string }> => {
+    const loc = page.getByRef(ref);
+    const nodes = await loc.ariaSnapshotJSON({ mode: 'ai', depth: 1, timeout: ACTION_TIMEOUT }).catch(() => []) as AriaNode[];
+    const node = parseSnapshot(nodes).get(ref);
+    const target = node?.name || node?.role;
+    if (value === undefined) return { target };
+    const type = await loc.evaluate(el => el instanceof HTMLInputElement ? el.type : '', undefined, { timeout: ACTION_TIMEOUT }).catch(() => undefined);
+    return { target, value: type === undefined || !node || type === 'password' || PASSWORD_NAME.test(node.name ?? '') ? PASSWORD_MASK : value };
+  };
   const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[],
     run: (input: any) => Promise<string | ToolOutcome>): Tool => ({
     def: { name, description, strict: true, input_schema: { type: 'object', properties, required, additionalProperties: false } },
@@ -970,6 +1034,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
         const r = await run(input);
         return typeof r === 'string' ? { text: r } : r;
       } catch (e) {
+        if (CHANGES_PAGE.has(name)) steps.push({ op: name as ObservationOp, uncertain: true });
         // 화면이 다시 그려지면 ref가 바뀐다. Playwright 원문 오류만 주면 모델이 다른 옛 ref로 거듭 실패했다(집터 11/16: 61번). 지금 화면을 함께 준다.
         if (input?.ref && /does not match any element|Invalid frame in aria-ref/.test(String((e as Error).message))) {
           return { text: `${input.ref}는 지금 화면에 없는 ref입니다(행동·이동 뒤 화면이 다시 그려져 ref가 바뀜). 아래 지금 화면의 ref를 쓰세요.\n${shown(await fit(undefined, AFTER_CHARS).catch(() => ''))}`, isError: true };
@@ -989,7 +1054,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
       const before = await state();
       await page.goto(href);
       acted = false;
-      return after('이동함', before);
+      return after('이동함', before, { op: 'navigate' });
     }),
     // 탐색 중 로그인·가입·담기로 바뀐 브라우저 상태는 되돌릴 길이 없었다(로그아웃은 금지 주소일 수 있다). 실행의 시나리오 시작 상태와 같은 상태로 돌린다.
     tool('restart', '브라우저 상태(쿠키·저장소·로그인 여부)를 이 대화를 시작할 때로 되돌리고 URL을 연다. 실행 시나리오도 이 상태에서 시작한다. '
@@ -1003,38 +1068,44 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
         await page.context().setStorageState((initial ?? { cookies: [], origins: [] }) as Parameters<BrowserContext['setStorageState']>[0]);
         await page.goto(href);
         acted = false;
-        return after('처음 상태로 되돌리고 이동함', before);
+        return after('처음 상태로 되돌리고 이동함', before, { op: 'restart', note: '브라우저 상태만 되돌립니다. 서버 상태 초기화는 별도입니다.' });
       }),
     tool('click', '요소를 클릭한다.', { ref }, ['ref'], async ({ ref }) => {
       const denied = await deniedLink(page.getByRef(ref), policy);
       if (denied) throw new Error(`앱 설정에서 금지한 주소라 누르지 않음(로그인 상태를 끊는 주소): ${denied}. 이 행동은 계획에도 넣지 마세요`);
       acted = true;
       const before = await state();
+      const target = await describeAction(ref);
       await point(page, page.getByRef(ref), 'click');
       await page.getByRef(ref).click({ timeout: ACTION_TIMEOUT });
-      return after(`${ref} 클릭함`, before);
+      return after(`${ref} 클릭함`, before, { op: 'click', ...target });
     }),
     tool('fill', '입력칸에 값을 채운다.', { ref, value: { type: 'string' } }, ['ref', 'value'], async ({ ref, value }) => {
       acted = true;
       const before = await state();
-      await point(page, page.getByRef(ref), 'fill', value);
+      const target = await describeAction(ref, value);
+      await point(page, page.getByRef(ref), 'fill', target.value);
       await page.getByRef(ref).fill(value, { timeout: ACTION_TIMEOUT });
-      return after(`${ref}에 입력함`, before);
+      return after(`${ref}에 입력함`, before, { op: 'fill', ...target });
     }),
     tool('select', '선택 상자에서 옵션을 고른다.', { ref, value: { type: 'string', description: '옵션 라벨' } }, ['ref', 'value'],
       async ({ ref, value }) => {
         acted = true;
         const before = await state();
-        await point(page, page.getByRef(ref), 'select', value);
+        const target = await describeAction(ref, value);
+        await point(page, page.getByRef(ref), 'select', target.value);
         await page.getByRef(ref).selectOption({ label: value }, { timeout: ACTION_TIMEOUT });
-        return after(`${ref}에서 선택함`, before);
+        return after(`${ref}에서 선택함`, before, { op: 'select', ...target });
       }),
     tool('press', '키를 누른다 (예: Enter, Escape, Tab). 브라우저 뒤로·앞으로 가기는 대상 없이 Alt+ArrowLeft·Alt+ArrowRight.', { key: { type: 'string' } }, ['key'], async ({ key }) => {
       acted = true;
       const before = await state();
-      await point(page, undefined, 'press', key);
+      // 비밀번호 칸에서 누른 문자 키도 입력값이므로 가린다. 이동·삭제 키는 재현 절차에 남긴다.
+      const secret = !NON_TEXT_KEY.test(key) && await page.locator(':focus').and(passwordFields(page)).count().then(n => n > 0, () => true);
+      const value = secret ? PASSWORD_MASK : key;
+      await point(page, undefined, 'press', value);
       await pressKey(page, key, ACTION_TIMEOUT);
-      return after(`${key} 누름`, before);
+      return after(`${value} 누름`, before, { op: 'press', value });
     }),
     // 접근성 트리로는 겹침·잘림이 보이지 않는다. 시각 검사(read visual)를 계획할 근거를 보려고 지금 보이는 영역만 찍는다.
     tool('screenshot', '지금 보이는 화면을 이미지로 본다. 겹침·잘림처럼 접근성 트리로 알 수 없는 화면 상태를 확인할 때만 쓴다(이미지는 비용이 크다).', {}, [],
@@ -1043,7 +1114,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
       { size: { enum: ['desktop', 'mobile'] } }, ['size'], async ({ size }: { size: Viewport }) => {
         const before = await state();
         await page.setViewportSize(VIEWPORTS[size]);
-        return after(`화면 크기 ${size}`, before);
+        return after(`화면 크기 ${size}`, before, { op: 'viewport', value: size });
       }),
     tool('pin', '계획에 쓸 요소를 고정하고 대상 ID(T1 등)를 받는다. pin만 하는 응답을 따로 쓰지 말고 다른 pin·이어서 할 행동(click·fill 등)과 같은 응답에서 행동보다 먼저 부른다(적은 순서대로 실행되고, pin이 실패하면 뒤 행동은 하지 않는다). 받은 대상 ID는 결과를 본 뒤에 계획에 쓴다(같은 응답의 add_scenarios에서 짐작해 쓰지 않는다).개수를 세거나 항목들을 읽을 요소는 group=true. '
       + 'ref가 없는 텍스트(예: "- text: 합계 100원")는 그 줄을 담은 요소의 ref와 text로 고정한다. '

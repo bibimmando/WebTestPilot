@@ -1,7 +1,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import { collapseSeen, depthOf, explore, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier } from '../src/explore.ts';
@@ -22,6 +25,19 @@ before(async () => {
     if (req.method !== 'GET') { posts.push(`${req.method} ${req.url}`); return res.end('ok'); }
     // 허용 origin 밖으로 보내는 리다이렉트(정책 위반 기록용)
     if (req.url === '/away') { res.writeHead(302, { location: 'http://localhost:9/' }); return res.end(); }
+    if (req.url === '/test-preferences') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end(`<!doctype html><html lang="ko"><title>보기 설정</title><main>
+        <h1>보기 설정</h1>
+        <label>접근 코드 <input type="password"></label>
+        <input type="text" placeholder="비밀번호 확인">
+        <label>표시 이름 <input type="text"></label>
+        <label>모드 <select><option>읽기 전용</option><option>편집</option></select></label>
+        <p>저장 결과에 선택한 모드를 표시합니다.</p>
+        <button onclick="document.querySelector('output').textContent='저장 결과: 읽기 전용'">설정 저장</button>
+        <output aria-live="polite"></output>
+      </main></html>`);
+    }
     try {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       res.end(await readFile(new URL(`./fixtures${new URL(req.url!, "http://x").pathname}`, import.meta.url)));
@@ -1076,11 +1092,16 @@ test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡�
 
 test('report_issue: 받은 화면에 있는 글자를 인용하면 URL·인용·스크린샷 근거와 함께 버그 후보 관찰로 남고, 없는 글자는 거부한다', async () => {
   let out = '';
+  const issue = { note: '담긴 상품이 있는데 개수가 0으로 보임', quote: '장바구니 (0)', expected: '장바구니에 담긴 상품 수를 표시한다.',
+    basis: { kind: 'inference', detail: '카운터는 담긴 항목을 나타낸다.' } };
   const r = await run('/list.html', [], [
     () => [{ name: 'snapshot', input: {} }],
-    () => [{ name: 'report_issue', input: { note: '담기 전인데 개수가 0으로 보임', quote: '장바구니 (0)' } },
-      { name: 'report_issue', input: { note: '없는 문구', quote: '화면에 없는 글자' } }],
-    o => { out = o; return [{ name: 'submit_plan', input: { scenarios: [], unplanned: [] } satisfies Draft }]; },
+    // 기대 동작과 근거가 도구의 필수 입력이 됐으므로 화면 인용 오류도 나머지 입력을 갖춘 채 확인한다.
+    () => [{ name: 'report_issue', input: issue },
+      { name: 'report_issue', input: { ...issue, note: '없는 문구', quote: '화면에 없는 글자' } },
+      { name: 'report_issue', input: { note: '기대 생략', quote: issue.quote } },
+      { name: 'report_issue', input: { ...issue, basis: { kind: 'invalid', detail: '알 수 없는 근거' } } }],
+    o => { out = o; return [{ name: 'submit_plan', input: { scenarios: [], unplanned: [], observations: [{ page: origin + '/list.html', note: issue.note }] } satisfies Draft }]; },
   ]);
   assert.match(out, /보고했습니다\(1건째\)/);
   assert.match(out, /지금까지 받은 화면에 없습니다/);
@@ -1089,4 +1110,68 @@ test('report_issue: 받은 화면에 있는 글자를 인용하면 URL·인용·
   assert.equal(issues[0].kind, 'bug');
   assert.equal(issues[0].evidence!.quote, '장바구니 (0)');
   assert.equal(issues[0].evidence!.url, origin + '/list.html');
+  assert.deepEqual(r.plan!.observations, r.observations);
+  assert.equal(r.observations.length, 1, '같은 메모의 즉시 보고 근거를 보존한다');
+  assert.equal(issues[0].evidence!.expected, issue.expected);
+  assert.deepEqual(issues[0].evidence!.basis, issue.basis);
+  assert.ok(issues[0].evidence!.shotError, '저장 경로가 없을 때도 사진 상태를 남긴다');
+});
+
+test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 남기고 비밀번호를 가린다', async () => {
+  const url = origin + '/test-preferences';
+  const runs = fileURLToPath(new URL('../runs/', import.meta.url));
+  mkdirSync(runs, { recursive: true });
+  const outDir = mkdtempSync(join(runs, 'test-issue-'));
+  const secrets = ['example-password', 'example-confirmation'];
+  const issue = { note: '편집 모드를 선택했지만 저장 결과는 읽기 전용으로 표시됨', quote: '저장 결과: 읽기 전용', expected: '저장 결과에 편집 모드가 표시된다.',
+    basis: { kind: 'screen', detail: '저장 결과에 선택한 모드를 표시합니다.' } };
+  const r = await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: url, requirements: [], maxPages: 1,
+    model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 12, outDir, send: scripted([
+      () => [{ name: 'navigate', input: { url: 'http://[' } }, { name: 'viewport', input: { size: 'mobile' } },
+        { name: 'restart', input: { url } }, { name: 'snapshot', input: {} }],
+      (_, all) => [{ name: 'fill', input: { ref: ref(recent(all), 'textbox "접근 코드"'), value: secrets[0] } },
+        { name: 'fill', input: { ref: ref(recent(all), 'textbox "비밀번호 확인"'), value: secrets[1] } },
+        { name: 'press', input: { key: 'KeyX' } },
+        { name: 'fill', input: { ref: ref(recent(all), 'textbox "표시 이름"'), value: '팀 계정' } },
+        { name: 'select', input: { ref: ref(recent(all), 'combobox "모드"'), value: '편집' } },
+        { name: 'click', input: { ref: ref(recent(all), 'button "설정 저장"') } }],
+      () => [{ name: 'report_issue', input: issue }, { name: 'press', input: { key: 'Tab' } }],
+      () => [{ name: 'report_issue', input: { ...issue, note: '다른 시점의 관찰' } }],
+    ]) });
+  assert.equal(r.stop, 'no_submit');
+  assert.equal(r.plan, undefined);
+  assert.equal(r.observations.length, 2);
+  const [first, second] = r.observations.map(o => o.evidence!);
+  assert.equal(first.expected, issue.expected);
+  assert.deepEqual(first.basis, issue.basis);
+  assert.deepEqual(first.steps!.map(s => s.op), ['navigate', 'navigate', 'viewport', 'restart', 'fill', 'fill', 'press', 'fill', 'select', 'click']);
+  assert.deepEqual(first.steps![1], { op: 'navigate', uncertain: true });
+  const restart = first.steps![3];
+  assert.ok(!restart.uncertain);
+  assert.match(restart.note!, /서버 상태/);
+  assert.deepEqual(first.steps!.slice(4), [
+    { op: 'fill', target: '접근 코드', value: '••••', url },
+    { op: 'fill', target: '비밀번호 확인', value: '••••', url },
+    { op: 'press', value: '••••', url },
+    { op: 'fill', target: '표시 이름', value: '팀 계정', url },
+    { op: 'select', target: '모드', value: '편집', url },
+    { op: 'click', target: '설정 저장', url },
+  ]);
+  assert.deepEqual(second.steps, [...first.steps!, { op: 'press', value: 'Tab', url }]);
+  assert.ok(secrets.every(secret => !JSON.stringify(r.observations).includes(secret)));
+  assert.ok(first.shot && existsSync(join(outDir, first.shot)));
+});
+
+test('제출이 거부되고 남은 시나리오가 없어도 계획에 적은 관찰은 남긴다', async () => {
+  const observations = [{ page: origin + '/list.html', note: '일부 항목에 별도 안내가 보임' }];
+  const draft = { scenarios: [], unplanned: [] } satisfies Draft;
+  const r = await run('/list.html', [{ id: 'R1', text: '담은 항목을 볼 수 있다' }], [
+    () => [{ name: 'submit_plan', input: { ...draft, observations, withdraw: ['S9'] } }],
+    last => {
+      assert.match(last, /withdraw는 받아 둔 시나리오 ID만/);
+      return [{ name: 'submit_plan', input: draft }];
+    },
+  ]);
+  assert.equal(r.plan, undefined);
+  assert.deepEqual(r.observations, observations);
 });

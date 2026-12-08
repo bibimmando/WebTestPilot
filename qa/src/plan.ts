@@ -52,7 +52,15 @@ export type Question = { id: string; page: string; question: string; options: st
 /** 탐색 중 관찰한 이상. 계획에 담지 못해도 보고서에 검토 대상으로 남긴다 */
 /** kind: 탐색 뒤 분류(explore.ts classifyObservations). bug = 기준과 구체적으로 어긋난다는 주장(확인 대화 대상), 나머지는 참고 */
 /** evidence: 탐색 AI가 report_issue로 본 순간 남긴 근거(그때 URL, 화면 기록에서 확인한 인용, 스크린샷 경로는 실행 폴더 기준) */
-export type Observation = { page: string; note: string; kind?: ObservationKind; evidence?: { url: string; quote: string; shot?: string } };
+export type Observation = { page: string; note: string; kind?: ObservationKind; evidence?: {
+  url: string; quote: string; shot?: string; shotError?: string;
+  /** 기대·근거·절차가 없는 예전 저장본도 읽는다. */
+  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[];
+} };
+export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string };
+export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'press' | 'viewport';
+export type ObservationStep = { op: ObservationOp; uncertain: true }
+  | { op: ObservationOp; uncertain?: false; target?: string; value?: string; url: string; note?: string };
 export type ObservationKind = 'bug' | 'suspect' | 'env' | 'tool' | 'note';
 export type Draft = { features?: Feature[]; scenarios: Scenario[]; unplanned: { requirement: string; reason: string }[]; observations?: Observation[] };
 
