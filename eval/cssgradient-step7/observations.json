@@ -1,0 +1,167 @@
+{
+  "checkedAt": "2026-12-08T19:47:22.401Z",
+  "pages": {
+    "home": {
+      "initialCss": "background: #2A7B9B;\nbackground: linear-gradient(90deg,rgba(42, 123, 155, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "angleInputFound": 1,
+      "cssAt135": "background: #2A7B9B;\nbackground: linear-gradient(135deg,rgba(42, 123, 155, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "cssAtEmptyAngle": "background: #2A7B9B;\nbackground: linear-gradient(nulldeg,rgba(42, 123, 155, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "hexInputFound": 1,
+      "cssAtValidHex": "background: #123456;\nbackground: linear-gradient(nulldeg,rgba(18, 52, 86, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "cssAtInvalidHex": "background: #12345Z;\nbackground: linear-gradient(nulldeg,rgba(0, 0, 0, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "hexValueAfterInvalid": "#12345Z",
+      "radialCssBefore": "background: #12345Z;\nbackground: radial-gradient(circle,rgba(0, 0, 0, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "checkboxCount": 1,
+      "checkboxRole": {
+        "tag": "BUTTON",
+        "checked": "false",
+        "outerHTML": "<button type=\"button\" role=\"checkbox\" aria-checked=\"false\" data-state=\"unchecked\" value=\"on\" data-slot=\"checkbox\" class=\"peer border-neutral-400 size-4 shrink-0 rounded-[4px] border outline-none data-[state=checked]:bg-white data-[state=checked]:text-black data-[state=checked]:border-white\"></button>"
+      },
+      "radialCssAfter": "background: #12345Z;\nbackground: radial-gradient(circle,rgba(0, 0, 0, 1) 0%, rgba(87, 199, 133, 1) 50%, rgba(237, 221, 83, 1) 100%);",
+      "checkboxAfter": "true",
+      "linearFocus": {
+        "tag": "BUTTON",
+        "text": "Linear",
+        "type": null,
+        "outline": "none 3px rgb(102, 118, 127)",
+        "boxShadow": "none",
+        "borderColor": "rgb(206, 211, 214)",
+        "backgroundColor": "rgb(255, 255, 255)"
+      },
+      "radialFocus": {
+        "tag": "BUTTON",
+        "text": "Radial",
+        "type": null,
+        "outline": "none 3px rgb(19, 43, 57)",
+        "boxShadow": "none",
+        "borderColor": "rgb(206, 211, 214)",
+        "backgroundColor": "rgb(227, 229, 232)"
+      },
+      "shot": "shots/homepage-generator.png"
+    },
+    "gradientBackgrounds": {
+      "frameUrls": [
+        "https://cssgradient.io/gradient-backgrounds/",
+        "https://grabient.com/"
+      ],
+      "bodyExcerpt": "‹ Back to CSS Gradient BACKGROUNDS uiGradients Grabient Gradient Hunt WebGradients CoolHue GradientButtons GRADIENT BACKGROUNDS As a curated list of the best gradient websites across the internet, Gradient Backgrounds allows you to explore, try and choose from hundreds of beautiful blended color palettes. The project merges two ideas developed while building a gradient color picker CSS Gradient and a background image tool Cool Backgrounds. ABOUT We’re a group of makers with a mission to build a better internet, one digital project at a time. This free web tool is created by Moe Amaya a product designer based in San Francisco who creates resources for the design and development community.",
+      "grabientCount": 1,
+      "grabientStyle": [
+        {
+          "tag": "H2",
+          "className": "",
+          "color": "rgb(255, 255, 255)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "opacity": "1"
+        },
+        {
+          "tag": "A",
+          "className": "sidenav-backgrounds__list-item js-backgrounds-link is-active",
+          "color": "rgb(19, 43, 57)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "opacity": "1"
+        },
+        {
+          "tag": "LI",
+          "className": "",
+          "color": "rgb(19, 43, 57)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "opacity": "1"
+        },
+        {
+          "tag": "UL",
+          "className": "sidenav-backgrounds__list",
+          "color": "rgb(19, 43, 57)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "opacity": "1"
+        },
+        {
+          "tag": "NAV",
+          "className": "sidenav-backgrounds",
+          "color": "rgb(19, 43, 57)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "opacity": "1"
+        },
+        {
+          "tag": "DIV",
+          "className": "sidenav-backgrounds-parent",
+          "color": "rgb(19, 43, 57)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "opacity": "1"
+        }
+      ],
+      "afterUiGradients": {
+        "frameUrls": [
+          "https://cssgradient.io/gradient-backgrounds/",
+          "about:blank"
+        ],
+        "bodyExcerpt": "‹ Back to CSS Gradient BACKGROUNDS uiGradients Grabient Gradient Hunt WebGradients CoolHue GradientButtons GRADIENT BACKGROUNDS As a curated list of the best gradient websites across the internet, Gradient Backgrounds allows you to explore, try and choose from hundreds of beautiful blended color palettes. The project merges two ideas developed while building a gradient color picker CSS Gradient and a background image tool Cool Backgrounds. ABOUT We’re a group of makers with a mission to build a better internet, one digital project at a time. This free web tool is created by Moe Amaya a product designer based in San Francisco who creates resources for the design and development community."
+      },
+      "shot": "shots/gradient-backgrounds.png"
+    },
+    "resources": {
+      "typoText": "for you desktop, laptop or mobile phone",
+      "correctTextPresent": false,
+      "shot": "shots/resources-typo.png"
+    },
+    "gradientText": {
+      "checkLinkCount": 1,
+      "checkLinkHref": "/blog/",
+      "headingEntries": [
+        {
+          "tag": "H1",
+          "text": "CSS Gradient Text"
+        }
+      ],
+      "concatenated": "Why Text Gradients MatterCoders and website builders",
+      "shot": "shots/gradient-text-article.png"
+    },
+    "blue": {
+      "intro": "CSS Gradient COLOR SHADES BACKGROUNDS GRADIENTS BLOG HOME › SHADES › BLUE Shades of Blue Shades of red include crimson, maroon, salmon, tomato, fire brick, coral, and orange red. The base red color's hex value in HTML is #FF0000. 134 results FILTER All HTML Brand Sport Midnight Blue Navy Dark Blue Medium Blue Blue Royal Blue Medium Slate Blue Cornflower Blue Dodger Blue KC Royals Blue Dodgers blue Cubs blue Deep Sky Blue Light Sky Blue Sky Blue Light Blue Powder Blue Light Steel Blue Steel Blue Dark Turquoise Medium Turquoise Turquoise Aquamarine Pale Turquoise Light Cyan Cyan Aqua Cadet Blue Tiffany Blue Cerulean True Blue Electric Blue Prussian Blue Ultramarine Sapphire Carolina Blue Fluorescent Blue Chlorine Blue Neon Blue Azure Teal Indigo Facebook Blue Phthalo Columbia Blue Robin Egg Blue Denim YInMn Blue Pacific Blue Capri Egyptian Blue Alice Blue Persian Blue Air Force Blue Aero Blue Yonder Air Superiority Blue Baby Blue Blue de France Blue-Gray Byzantine Blue Cobalt Blue Duke B",
+      "hasRedIntro": true,
+      "allFocus": {
+        "tag": "BUTTON",
+        "text": "All",
+        "type": null,
+        "outline": "none 3px rgb(19, 43, 57)",
+        "boxShadow": "none",
+        "borderColor": "rgb(206, 211, 214)",
+        "backgroundColor": "rgb(227, 229, 232)"
+      },
+      "relatedLinks": [
+        {
+          "text": "Shades of Red",
+          "href": "https://cssgradient.io/shades-of-red/"
+        }
+      ],
+      "shot": "shots/shades-blue-intro.png"
+    },
+    "pink": {
+      "sportCount": 1,
+      "resultHeading": "1 results",
+      "shot": "shots/pink-one-results.png"
+    },
+    "yellow": {
+      "brandCount": 1,
+      "resultHeading": "1 results",
+      "shot": "shots/yellow-one-results.png"
+    },
+    "privacy": {
+      "lastUpdated": "Last updated on April 1, 2025.",
+      "positionClaim": "Those changes will go into effect on the \"Last updated\" date shown at the end of this Privacy Policy.",
+      "textOrder": {
+        "lastUpdated": 119,
+        "positionClaim": 2780,
+        "contactUs": 33590
+      },
+      "shot": "shots/privacy-date-location.png"
+    }
+  },
+  "errors": []
+}

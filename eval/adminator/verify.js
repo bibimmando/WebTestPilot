@@ -120,6 +120,13 @@ async function style(page, selector) {
     bodySample: (await text(page, 'main')).slice(0, 1200)
   };
   await page.screenshot({ path: path.join(shots, 'chat-desktop.png'), fullPage: true });
+  const secondRoom = page.getByRole('button', { name: /2팀/ }).first();
+  if (await secondRoom.count()) {
+    await secondRoom.click();
+    await page.waitForTimeout(500);
+    out.checks.chat.secondRoom = { main: (await text(page, 'main')).slice(0, 1600) };
+    await page.screenshot({ path: path.join(shots, 'chat-second-room.png'), fullPage: true });
+  }
 
   await page.goto(`${base}/people.html`, { waitUntil: 'domcontentloaded' });
   const firstEmail = page.locator('main').getByRole('link', { name: 'Email', exact: true }).first();
@@ -137,7 +144,7 @@ async function style(page, selector) {
   out.checks.calendarNav.url = page.url();
 
   await page.goto(`${base}/tasks.html`, { waitUntil: 'domcontentloaded' });
-  const title = page.locator('input[name="title"], input[aria-label="Title"]').first();
+  const title = page.getByLabel('Title', { exact: true }).first();
   if (await title.count()) {
     await title.fill('read-only reset check');
     const newTask = page.getByRole('button', { name: 'New task', exact: true }).first();
@@ -148,17 +155,20 @@ async function style(page, selector) {
   const publicContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const publicPage = await publicContext.newPage();
   for (const [name, url] of [['signup', `${base}/signup.html`], ['signin', `${base}/signin.html?reason=session`]]) {
-    await publicPage.goto(url, { waitUntil: 'domcontentloaded' });
-    const passwords = publicPage.locator('input[type="password"]');
-    const passwordStyles = [];
-    for (let i = 0; i < await passwords.count(); i++) {
-      passwordStyles.push(await passwords.nth(i).evaluate(el => {
-        const s = getComputedStyle(el);
-        return { backgroundColor: s.backgroundColor, color: s.color, visibility: s.visibility, box: el.getBoundingClientRect().toJSON() };
-      }));
+    for (const [viewport, size] of [['desktop', { width: 1440, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+      await publicPage.setViewportSize(size);
+      await publicPage.goto(url, { waitUntil: 'domcontentloaded' });
+      const passwords = publicPage.locator('input[type="password"]');
+      const passwordStyles = [];
+      for (let i = 0; i < await passwords.count(); i++) {
+        passwordStyles.push(await passwords.nth(i).evaluate(el => {
+          const s = getComputedStyle(el);
+          return { backgroundColor: s.backgroundColor, color: s.color, visibility: s.visibility, box: el.getBoundingClientRect().toJSON() };
+        }));
+      }
+      out.checks[`${name}Passwords${viewport[0].toUpperCase()}${viewport.slice(1)}`] = passwordStyles;
+      await publicPage.screenshot({ path: path.join(shots, `${name}-passwords-${viewport}.png`), fullPage: true });
     }
-    out.checks[`${name}Passwords`] = passwordStyles;
-    await publicPage.screenshot({ path: path.join(shots, `${name}-passwords.png`), fullPage: true });
   }
 
   out.blockedWrites = blockedWrites;

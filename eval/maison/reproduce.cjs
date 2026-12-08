@@ -21,8 +21,10 @@ async function login(page) {
   await page.goto(`${base}/login`, { waitUntil: 'networkidle' });
   await page.getByLabel('Email *').fill('demo@maison.com');
   await page.getByLabel('Password *').fill('demo1234');
+  const loginResponse = page.waitForResponse((response) => response.url().includes('/api/auth/login'));
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await page.waitForLoadState('networkidle');
+  const response = await loginResponse;
+  if (!response.ok()) throw new Error(`login failed: ${response.status()}`);
   return page.url();
 }
 
@@ -235,14 +237,16 @@ async function inputVisibility(page, pathname, viewport, screenshot) {
   await page.screenshot({ path: path.join(shots, 'u3-focus-indicator.png'), fullPage: false });
 
   // Visual-model findings: prove whether the password input is actually covered and unusable.
+  const publicContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const publicPage = await publicContext.newPage();
   results.passwordVisuals = {
-    loginDesktop: await inputVisibility(page, '/login', { width: 1280, height: 720 }, 'fp-login-desktop.png'),
-    loginMobile: await inputVisibility(page, '/login', { width: 390, height: 844 }, 'fp-login-mobile.png'),
-    signupDesktop: await inputVisibility(page, '/signup', { width: 1280, height: 720 }, 'fp-signup-desktop.png'),
-    signupMobile: await inputVisibility(page, '/signup', { width: 390, height: 844 }, 'fp-signup-mobile.png'),
+    loginDesktop: await inputVisibility(publicPage, '/login', { width: 1280, height: 720 }, 'fp-login-desktop.png'),
+    loginMobile: await inputVisibility(publicPage, '/login', { width: 390, height: 844 }, 'fp-login-mobile.png'),
+    signupDesktop: await inputVisibility(publicPage, '/signup', { width: 1280, height: 720 }, 'fp-signup-desktop.png'),
+    signupMobile: await inputVisibility(publicPage, '/signup', { width: 390, height: 844 }, 'fp-signup-mobile.png'),
   };
+  await publicContext.close();
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page);
   results.passwordVisuals.accountMobile = await inputVisibility(page, '/account', { width: 390, height: 844 }, 'fp-account-mobile.png');
 
   // Hold item: the named FAQ belongs to /info/faq, not the shipping article.

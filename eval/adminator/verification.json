@@ -1,10 +1,18 @@
 {
-  "checkedAt": "2026-12-08T19:42:29.894Z",
+  "checkedAt": "2026-12-08T19:44:56.175Z",
   "base": "http://13.124.7.113:8083",
   "blockedWrites": [
     {
       "method": "POST",
       "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ced8b57c-9f6e-495d-a263-64402584f729/read"
     }
   ],
   "checks": {
@@ -16,7 +24,7 @@
     "oneCharSearch": {
       "afterValid": [
         "Preferences recovered. Your account settings are applied. Retry preferences",
-        "Loading…",
+        "Search complete.",
         ""
       ],
       "afterOneChar": [
@@ -45,7 +53,7 @@
         "count": 1,
         "box": {
           "x": 742.359375,
-          "y": 308.71875,
+          "y": 308.5196228027344,
           "width": 59.703125,
           "height": 30
         }
@@ -54,25 +62,25 @@
         "count": 1,
         "box": {
           "x": 806.0625,
-          "y": 248.578125,
+          "y": 247.3813018798828,
           "width": 30,
-          "height": 30
+          "height": 29.999984741210938
         }
       },
       "day": {
         "count": 1,
         "box": {
           "x": 919.046875,
-          "y": 248.28125,
+          "y": 247.0844268798828,
           "width": 45.890625,
-          "height": 30.59375
+          "height": 30.593734741210938
         }
       },
       "week": {
         "count": 1,
         "box": {
           "x": 966.9375,
-          "y": 248.28125,
+          "y": 246.069091796875,
           "width": 55.640625,
           "height": 30.59375
         }
@@ -81,19 +89,14 @@
         "count": 1,
         "box": {
           "x": 1289.53125,
-          "y": 163.2992706298828,
+          "y": 161.32540893554688,
           "width": 118.46875,
           "height": 40.140625
         }
       },
       "quickAdd": {
         "count": 0,
-        "box": {
-          "x": 280,
-          "y": 244.1266326904297,
-          "width": 280,
-          "height": 42.14064025878906
-        }
+        "box": null
       },
       "afterQuickAdd": {
         "statuses": [
@@ -113,7 +116,10 @@
       },
       "avatarAL": null,
       "bodyHasSquares": false,
-      "bodySample": "ConversationsChat — teamMock chat · Messages are saved to your account only and are not delivered to other users. Search  New chatLoading conversations…"
+      "bodySample": "ConversationsChat — teamMock chat · Messages are saved to your account only and are not delivered to other users. Search  New chatLoading conversations…",
+      "secondRoom": {
+        "main": "ConversationsChat — teamReal account messaging · Persisted messages, live updates and participant read receipts. Search  New chat☆ Favorite roomFind messagesSearch messagesSwitch to preserved mock chatConversations LIVESearch rooms3팀3팀 배포No messages yet12팀2팀 잡담오후 10:292팀 잡담 방의 첫 메시지11팀1팀 공지오후 10:291팀 공지 방의 첫 메시지1QAQA룸301No messages yetNew shared roomCreate roomReset my chat samples3팀 배포 · Real account conversationNo messages yet.Message · Enter sends, Shift+Enter adds a lineOperation interrupted. Reload to check stored changes before retrying.Account server is unavailable. Start the backend and retry."
+      }
     },
     "peopleEmail": {
       "href": "compose.html",
@@ -124,7 +130,7 @@
       "href": "chat.html",
       "url": "http://13.124.7.113:8083/chat.html"
     },
-    "signupPasswords": [
+    "signupPasswordsDesktop": [
       {
         "backgroundColor": "rgb(255, 255, 255)",
         "color": "rgb(30, 41, 59)",
@@ -156,7 +162,39 @@
         }
       }
     ],
-    "signinPasswords": [
+    "signupPasswordsMobile": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 20,
+          "y": 428.515625,
+          "width": 350,
+          "height": 40.140625,
+          "top": 428.515625,
+          "right": 370,
+          "bottom": 468.65625,
+          "left": 20
+        }
+      },
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 20,
+          "y": 529.921875,
+          "width": 350,
+          "height": 40.140625,
+          "top": 529.921875,
+          "right": 370,
+          "bottom": 570.0625,
+          "left": 20
+        }
+      }
+    ],
+    "signinPasswordsDesktop": [
       {
         "backgroundColor": "rgb(255, 255, 255)",
         "color": "rgb(30, 41, 59)",
@@ -170,6 +208,23 @@
           "right": 1280,
           "bottom": 460.015625,
           "left": 880
+        }
+      }
+    ],
+    "signinPasswordsMobile": [
+      {
+        "backgroundColor": "rgb(255, 255, 255)",
+        "color": "rgb(30, 41, 59)",
+        "visibility": "visible",
+        "box": {
+          "x": 20,
+          "y": 342.5,
+          "width": 350,
+          "height": 40.140625,
+          "top": 342.5,
+          "right": 370,
+          "bottom": 382.640625,
+          "left": 20
         }
       }
     ]

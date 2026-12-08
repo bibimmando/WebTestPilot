@@ -30,3 +30,6 @@
 - RedKetchup 재현 검증(eval/redketchup): 57건 중 TP_EXTRA 23·MINOR 34·**FP 0**. 고유 TP_EXTRA 6(color-range-midpoint, invalid-color-coercion, favicon-text-length, icon-editor-aspect-lock, help-toc-keyboard-inaccessible, focus-indicator-missing) + MINOR 4. 이전 WTP: 실제 3·오탐 13, dogfood: 실제 6·오탐 3 → 이번 실제 6·오탐 0으로 dogfood와 같은 수, 오탐은 0. dogfood만 찾은 것: compressor-target-overrun, derived-dimension-overflow, gif-single-frame-duration, short-hex-misparse(파일 업로드·생성기 깊은 대조).
 - 04:35 로그인 성공으로 다시 돈 Maison(26분: 버그 3·보류 1·화면 판정 18·화면 점검 26·후보 13·미완료 15)과 Adminator(26분: 버그 1·화면 판정 16·화면 점검 15·후보 13·미완료 4) 끝. 둘 다 재현 검증 시작(명세는 사후 채점에만). Agora·집터 실행 중, cssgradient 7단계 비교 실행 중.
 - 7단계 코드 cssgradient(css-step7, WebTeste-probe-dev/qa/runs): 24분, 홈 24턴. 버그 1(호환성 옵션 반영 안 됨)·보류 0·화면 판정 8·화면 점검 9·후보 15·미완료 10. 후보에 nulldeg(dogfood 결함)·Radial 호환성 무효·잘못된 HEX·링크 대상 오류·문단 붙음 등. 재현 검증 시작(eval/cssgradient-step7).
+- Adminator 재현 검증(eval/adminator): 22건 중 TP_SPEC 1·TP_EXTRA 5·FP 9·확인 불가 7(쓰기 금지). 고유 실제 4(이전 WTP 기준 일부 재현 안 됨·N2·U1 놓침), dogfood 6.
+  - 오탐 4건이 **비밀번호 가림 표시(자홍색 사각형)를 시각 판정 AI가 화면 요소로 오인**한 것. 로그인·가입 폼이 있는 모든 앱에 생기는 공통 버그 → 다음 수정 묶음(8단계) 1순위.
+  - 달력 툴바 겹침은 현재 재현 안 됨(FP 3).
