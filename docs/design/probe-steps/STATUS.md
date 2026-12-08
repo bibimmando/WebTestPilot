@@ -14,3 +14,8 @@
 - 이 6곳은 모두 개발·회귀 사례가 된다. 사이트별 규칙 금지(AGENTS.md), 일반 원인으로만 수정.
 - cssgradient-probe(12/9 02:18)는 기본 종류 한도 8로 돌아 5종류를 탐색 안 함 → 종류 전부로 다시 돌려야 공정 비교.
 - 재현 검증(보고서 항목을 브라우저로 다시 해 보는 일)은 토큰을 아끼려고 `codex exec -m gpt-5.6-sol -c model_reasoning_effort="medium"`(네트워크 허용 workspace-write, 사이트별 작업 폴더)으로 한다. 코드 작성·설계 논의는 gpt-6.2-sol/astra 기본 추론(xhigh) 유지. (사용자 지시 12/9 새벽)
+
+## 03:10 진행
+- 6단계(codex-cli) 커밋 6e21e47. 실제 확인: 단발 호출 OK, cssgradient 1종류 탐색 178초·시나리오 7·즉시 보고 2.
+- 밤 실행 시작(`qa/runs/night-probe.sh`, 전부 Codex 구독): A = cssgradient(종류 전부) → Maison(쓰기+초기화) → Agora, B = RedKetchup → Adminator → 집터(쓰기+초기화). 로그: scratchpad/night.log, <이름>.log.
+- 다음: 실행이 끝나는 대로 eval/BRIEF_probe.md로 Codex(gpt-5.6-sol medium) 재현 검증 → 이전 결과·dogfood와 비교 → 일반 원인 분석.
