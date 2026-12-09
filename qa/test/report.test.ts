@@ -280,7 +280,7 @@ test('보고서 영역: 사이트 구조의 묶음별로 발견을 세고, 여�
   assert.equal(r.improvements.length, 3, 'report.json의 페이지별 점검 목록은 그대로다');
   const html = renderHtml(r, dir);
   assert.ok(!html.includes('공통 영역(헤더·메뉴·푸터 등) 문제다') && html.includes('화면 점검 기록과 개선 제안'), '공통 영역 발견이 개선 제안이면 화면 점검 결함에 넣지 않고 부록 B로');
-  assert.ok(html.includes('<tr class="sum"><td>합계</td>'), '페이지별 표에 합계 줄');
+  assert.ok(html.includes('<tr class="sum"><td>페이지별 합(같은 버그 중복 포함)</td>'), '페이지별 표에 중복 포함 합계 줄');
   assert.ok(html.indexOf('<h2>수정할 버그</h2>') < html.indexOf('<section class="finding"'));
   assert.ok(html.includes('<p class="small">/list에서 이어지는 페이지 › /list'), '발견마다 영역과 페이지 종류를 보인다');
 });

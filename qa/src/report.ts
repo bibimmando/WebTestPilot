@@ -49,6 +49,8 @@ export type ReportItem = {
     source: { kind: string; id?: string; rule?: string; quote?: string } };
   /** 사람이 따라 할 수 있는 재현 절차: 시작 URL과 이 항목까지의 행동 */
   steps: string[];
+  /** 저장된 시작 조건과, 미실행·실행 불명확 직전까지 확인된 행동 수 */
+  startContext?: { login?: boolean; size: { width: number; height: number }; completed?: number };
   /** 시작 조건(선행조건 검사) */
   preconditions: string[];
   /** 원래 실행 결과. 분류로 덮지 않는다 */
@@ -81,10 +83,10 @@ const SETTING_ROLES = new Set(['radio', 'checkbox', 'option', 'tab', 'switch', '
  * ⑤ 규칙 없는 검사(요구사항·화면 안내 등)는 앞에서 값을 넣었으면(fill·select, 검색칸 제외) 입력 검증, 주소를 읽으면 라우팅, 아니면 기능.
  * ③ 다음에: 사용자가 고르거나 넣은 값(입력칸·선택·라디오 등, checks로 찾음)을 이동한 다른 화면·주소의 값과 비교하는 검사는 라우팅(값을 들고 이동)이다.
  *   집터 12/1: "40년 고른 뒤 대출 계산으로 가면 기간이 안 이어짐"·"기간 50년으로 금리 표를 열면 30년"이 values-agree라 기능으로 세졌다. 카드 글자↔상세처럼 고른 값이 아닌 비교는 기능 그대로.
- * 일반 규칙을 입력보다 먼저 보는 이유: action-has-effect처럼 값을 넣은 뒤 다른 버튼의 효과를 보는 검사는 입력 검증이 아니다.
+ * 일반 규칙을 입력 여부만으로 바꾸지 않는다. 입력 조건이나 수락·거부 근거가 있을 때만 아래에서 보완한다.
  * shortcut: ⑤는 값을 넣은 뒤의 모든 규칙 없는 검사를 입력 검증으로 본다(넣은 값과 무관한 결과 확인도 포함), 실측에서 섞이면 대상·행동 관계로 좁힌다.
  */
-export function bugTypeOf(c: Check | undefined, steps: Plan['scenarios'][number]['steps'], targets: Plan['targets'], visual: boolean, checks: Check[] = []): { type: BugType; basis: string } {
+function previousBugTypeOf(c: Check | undefined, steps: Plan['scenarios'][number]['steps'], targets: Plan['targets'], visual: boolean, checks: Check[]): { type: BugType; basis: string } {
   if (!c) return { type: 'function', basis: '행동 자체의 실패' };
   const rule = c.source.rule;
   if (visual || c.read === 'visual' || ruleOf(rule)?.group === 3) return { type: 'ui', basis: `화면 판정${rule ? `(${rule})` : ''}` };
@@ -101,6 +103,45 @@ export function bugTypeOf(c: Check | undefined, steps: Plan['scenarios'][number]
   if (c.read === 'url') return { type: 'routing', basis: '이동 뒤 주소 확인' };
   return { type: 'function', basis: '그 밖의 동작 확인' };
 }
+
+// 글자 수·형식·범위는 입력 제약의 표현으로 확인한다. 결과 목록이나 계산값의 단위 자체는 입력 조건이 아니다.
+const INPUT_LENGTH = /\d+\s*(?:(?:글자|문자|자리|자)(?=\s|$|[.,!?’”]|(?:로|여야|이어야|까지|이하|이상|미만|초과))|characters?\b|digits?\b)/i;
+const INPUT_WORD = /입력|기입|\b(?:enter|input|type|provide|field)\b/i;
+const LENGTH_LIMIT = /최소|최대|이상|이하|미만|초과|이내|정확히|\b(?:at least|at most|exactly|minimum|maximum|must (?:be|contain|have))\b/i;
+const OUTPUT_WORD = /(?:출력|표시|결과|계산값)|\b(?:(?:display|return|show|print)(?:s|ed|ing)?|calculated|computed|result|output)\b/i;
+const INPUT_FORMAT = /\b(?:minlength|maxlength)\b|\b(?:min|max|required|pattern)\s*=|(?:입력(?:값|란|칸)?|값의)\s*(?:형식|길이|범위)|(?:형식|패턴)에\s*맞|필수(?:로)?\s*(?:입력|항목|값)|\b(?:required\s+(?:field|input)|(?:input|value)\s+(?:format|length|range)|match(?:es)?\s+(?:the\s+)?(?:format|pattern)|(?:enter|provide)\s+(?:an?\s+)?valid)\b/i;
+const FORMAT_EXAMPLE = /\b[A-Z]{2,4}(?:[./-][A-Z]{2,4}){1,3}\b/;
+const INPUT_RANGE = /(?:입력(?:값| 범위)|허용(?:되는)?\s*(?:입력값|범위)|\b(?:input|allowed)\s+(?:value|range)\b)[^!?\n]{0,35}\d+\s*(?:~|～|–|\bto\b|이상|이하|미만|초과)|\b(?:must|needs? to|has to)\s+be\s+between\s+\d+(?:\.\d+)?\s+and\s+\d/i;
+const INPUT_RESULT = /(?:입력(?:값|한 값)?|유효한 값|잘못된 값)(?:은|는|이|을|를)?\s*(?:(?:이|가|으로)\s*)?(?:수락|허용|거부|받아들)|\b(?:input|value)\s+(?:(?:is|was)\s+)?(?:accepted|rejected|invalid)\b|\b(?:accepts?|rejects?)\s+(?:(?:valid|invalid|the)\s+)*(?:input|value)\b/i;
+const inputConstraint = (text: string) => text.split(/(?<=[.!?])\s+|\n/).some(clause => {
+  const input = INPUT_WORD.test(clause);
+  const output = OUTPUT_WORD.test(clause);
+  return INPUT_FORMAT.test(clause) || (!output && INPUT_RANGE.test(clause)) ||
+    (input && FORMAT_EXAMPLE.test(clause)) ||
+    (!output && INPUT_LENGTH.test(clause) && (input || LENGTH_LIMIT.test(clause)));
+});
+const quotedParts = (text: string) => [...text.matchAll(/“([^”]+)”|‘([^’]+)’|"([^"]+)"|'([^']+)'/g)]
+  .map(m => m.slice(1).find(Boolean)!);
+
+export function bugTypeOf(c: Check | undefined, steps: Plan['scenarios'][number]['steps'], targets: Plan['targets'], visual: boolean, checks: Check[] = [], actual = ''): { type: BugType; basis: string } {
+  const previous = previousBugTypeOf(c, steps, targets, visual, checks);
+  if (!c || previous.type !== 'function') return previous;
+  const upto = steps.findIndex(st => st.id === c.after);
+  if (!steps.slice(0, upto + 1).some(st => st.op === 'fill' || st.op === 'select')) return previous;
+  const quote = c.source.quote ?? '';
+  const rule = ruleOf(c.source.rule)?.rule ?? '';
+  if (inputConstraint(quote) || inputConstraint(rule))
+    return { type: 'input', basis: '기대 근거의 입력값 제약' };
+  if ([quote, rule, c.expected ?? '', actual].some(text => INPUT_RESULT.test(text)))
+    return { type: 'input', basis: '입력값 수락·거부 확인' };
+  return previous;
+}
+
+/** 가림표 자체의 길이는 원래 입력 길이가 아니다. */
+const maskedValue = (value?: string, length?: number) => {
+  const known = length ?? (typeof value === 'string' && !/^•+$/.test(value) && !value.includes('••••') ? value.length : undefined);
+  return `•••• (${known === undefined ? '길이 기록 없음' : `${known}자`})`;
+};
 /** 이동 결함인 화면 점검 종류(깨진 링크, 다른 곳으로 가는 링크) */
 const isRoute = (k: AuditFinding['kind']) => k === 'broken-link' || k === 'misdirected-link' || k === 'login-return' || k === 'back-state' || k === 'return-lost';
 /** 화면 점검 결함의 유형: 이동 결함은 라우팅, 나머지는 UI */
@@ -142,7 +183,8 @@ export function bugCounts(rep: Pick<Report, 'bugs' | 'visual'>, origins: string[
 }
 
 /** 사이트 지도에서 페이지마다 계산한 품질·사용성 점검(AI 없음). confirmed = 새로 열어 다시 점검해도 같음 */
-export type AuditItem = AuditFinding & { page: string; confirmed: boolean; rechecked?: true; bugType?: { type: BugType; basis: string } };
+export type AuditItem = AuditFinding & { page: string; confirmed: boolean; rechecked?: true; bugType?: { type: BugType; basis: string };
+  start?: { url: string; login?: boolean; actions: string[] } };
 
 /** 두 점검이 같은 DOM 쌍과 촬영 조건을 기록했을 때만 같은 가림 발견으로 연결한다. */
 function coveredPairKey(url: string, subject: string | null | undefined, blocker: string | null | undefined, size: number[], scroll: number[]): string | undefined {
@@ -538,6 +580,11 @@ export function buildReport(dir: string): Report {
   let saidCache: string[] | undefined;
   const said = () => saidCache ??= (explore.turns ?? []).map(t => JSON.stringify(t.response ?? ''));
   const resultOf = new Map(results.scenarios.map(s => [s.id, s]));
+  const manifestPath = join(runDir, 'manifest.json');
+  let loggedIn = summary.login ? summary.login.status === 'ok' : undefined;
+  if (existsSync(manifestPath)) try {
+    loggedIn = read<{ loggedIn?: boolean }>(manifestPath).loggedIn ?? loggedIn;
+  } catch { /* 실행 조건이 저장되지 않으면 확인 가능한 범위에서만 비교한다. */ }
   const requirementIds = new Set(plan.requirements.map(r => r.id));
   const system: Judgment['system'] = { requirement: {}, autonomous: {}, preparation: {}, variant: {} };
   // 사람이 따라 할 수 있게 대상·행동·조건을 읽는 말로 적는다(내부 패턴·역할 코드를 그대로 쓰지 않는다).
@@ -546,7 +593,7 @@ export function buildReport(dir: string): Report {
   const stepText = (st: Plan['scenarios'][number]['steps'][number]) => {
     const t = describe(st.target);
     const secret = PASSWORD_NAME.test(t ?? '') || (st.target && /password/i.test(plan.targets[st.target]?.target.role ?? ''));
-    const value = secret ? '••••' : st.value;
+    const value = secret ? maskedValue(st.value) : st.value;
     return st.op === 'click' ? `${t} 누르기` : st.op === 'fill' ? `${t}에 "${value}" 입력`
       : st.op === 'select' ? `${t}에서 "${value}" 선택` : t ? `${t}에서 ${value} 키 누르기` : `${value} 키 누르기`;
   };
@@ -559,6 +606,9 @@ export function buildReport(dir: string): Report {
     // 재현 절차: 이 항목 전까지의 행동. 행동 항목이면 그 행동까지.
     const upto = v.kind === 'start' ? -1 : v.kind === 'act' ? s.steps.findIndex(x => x.id === v.id) : c!.after === 'start' ? -1 : s.steps.findIndex(x => x.id === c!.after);
     const steps = [`${s.start.url} 열기${s.viewport === 'mobile' ? ` (화면 폭 ${MOBILE.width}px, 모바일)` : ''}`, ...s.steps.slice(0, upto + 1).map(stepText)];
+    const completed = s.steps.slice(0, upto + 1).findIndex(st => !r?.steps.some(x => x.id === st.id && x.status === 'ok'));
+    const startContext = { login: s.auth === 'anon' ? false : loggedIn, size: VIEWPORTS[s.viewport ?? 'desktop'],
+      ...(completed >= 0 ? { completed } : {}) };
     const ref = c?.expected_from ? s.checks.find(x => x.id === c.expected_from) : undefined;
     const stepEvidence = v.kind === 'act' ? r?.steps.find(x => x.id === v.id)?.evidence : undefined;
     const rep = v.reproduction;
@@ -592,7 +642,7 @@ export function buildReport(dir: string): Report {
         ...(ref ? { expectedFromText: `${ref.after === 'start' ? '시작할 때' : '앞 단계에서'} ${describe(ref.target) ?? '현재 주소'}의 ${READ_TEXT[ref.read] ?? ref.read}를 읽은 값${c!.offset ? `에 ${c!.offset > 0 ? '+' : ''}${c!.offset}` : ''}` } : {}),
         ...(res?.actual !== undefined ? { actual: res.actual } : {}),
         source: { kind: c.source.kind, ...(c.source.id ? { id: c.source.id } : {}), ...(c.source.rule ? { rule: c.source.rule } : {}), ...(c.source.quote ? { quote: c.source.quote } : {}) } } } : {}),
-      steps, preconditions: s.checks.filter(x => x.precondition).map(describeCheck), observed: v.observed,
+      steps, startContext, preconditions: s.checks.filter(x => x.precondition).map(describeCheck), observed: v.observed,
       classification: { class: v.class, ...(v.triage && 'reason' in v.triage ? { reason: v.triage.reason } : {}), ...(v.triage && 'error' in v.triage ? { error: v.triage.error } : {}) },
       ...(rep ? { reproduction: { result: rep === 'reproduced' ? 'reproduced' as const : rep === 'flaky' ? 'not_reproduced' as const : 'inconclusive' as const,
         ...(v.reproductionReason ? { reasonCode: v.reproductionReason, reasonName: REPRO_REASON_TEXT[v.reproductionReason] } : {}),
@@ -607,7 +657,7 @@ export function buildReport(dir: string): Report {
         return { text, ...(a ? { status: a.status, evidence: a.evidence } : {}), ...(r ? { replay: { same: r.same, evidence: r.evidence } } : {}) };
       }), ...(shot ? { capture: { url: shot.url, viewport: shot.viewport, scroll: shot.scroll } } : {}),
         ...(geometry.length ? { geometry } : {}), ...(v.visual.assessment ? { blocksUse: visualBlocksUse(v.visual) } : {}), ...(v.visual.decision ? { decision: v.visual.decision } : {}) } } : {}),
-      bugType: verdict.bugBasis === 'interface' ? { type: 'ui', basis: BUG_BASIS_TEXT.interface } : bugTypeOf(c, s.steps, plan.targets, !!v.visual, s.checks),
+      bugType: verdict.bugBasis === 'interface' ? { type: 'ui', basis: BUG_BASIS_TEXT.interface } : previousBugTypeOf(c, s.steps, plan.targets, !!v.visual, s.checks),
     };
   };
 
@@ -620,11 +670,6 @@ export function buildReport(dir: string): Report {
   const of = (...levels: OutcomeLevel[]) => items.filter(x => levels.includes(x.level));
   const confirmationScenarios = new Map(explore.conversations?.flatMap(c =>
     (c.confirmationScenarios ?? []).map(id => [id, c.confirmationObservationIds ?? []] as const)));
-  const manifestPath = join(runDir, 'manifest.json');
-  let loggedIn = summary.login ? summary.login.status === 'ok' : undefined;
-  if (existsSync(manifestPath)) try {
-    loggedIn = read<{ loggedIn?: boolean }>(manifestPath).loggedIn ?? loggedIn;
-  } catch { /* 실행 조건이 저장되지 않으면 확인 가능한 범위에서만 비교한다. */ }
   const comparable = items.flatMap(x => {
     if (x.level !== 'confirmed_bug' && (x.level !== 'passed' || !confirmationScenarios.has(x.scenario))) return [];
     const s = scenarioOf.get(x.scenario)!;
@@ -697,20 +742,23 @@ export function buildReport(dir: string): Report {
   const incompleteReasons: string[] = [...new Set(templates.filter(t => !t.conversations.some(c => c.planned))
     .map(t => `${t.template}: ${t.conversations.map(c => `${c.stop}${c.detail ? ` (${c.detail})` : ''}`).join(', ') || '대화 없음'}`))];
   const signals = judgment.errorSignals ?? [];
+  const auditStart = (url: string) => ({ url, actions: [],
+    login: explore.sitemap?.templates.some(t => t.anon && t.pages.includes(url)) ? false : loggedIn });
   const audit: AuditItem[] = (explore.sitemap?.audit ?? []).flatMap(a => a.findings.map(f => {
     const keyed = auditMatchKey(f);
-    return { ...f, page: a.url, confirmed: f.confirmed && !!keyed, ...(f.confirmed && keyed ? { rechecked: true } : {}),
+    return { ...f, page: a.url, start: auditStart(f.photo?.url ?? a.url),
+      confirmed: f.confirmed && !!keyed, ...(f.confirmed && keyed ? { rechecked: true } : {}),
       detail: keyed ? f.detail : `${f.detail} (대상과 경계를 유일하게 다시 찾을 단서 부족)` };
   }));
-  for (const b of explore.sitemap?.broken ?? []) audit.push({ kind: 'broken-link', viewport: 'desktop', level: 'ui_defect', target: b.url, page: b.from, confirmed: b.confirmed,
+  for (const b of explore.sitemap?.broken ?? []) audit.push({ kind: 'broken-link', viewport: 'desktop', level: 'ui_defect', target: b.url, page: b.from, start: auditStart(b.from), confirmed: b.confirmed,
     detail: `"${b.text || '(글자 없음)'}" 링크 → ${new URL(b.url).pathname}${new URL(b.url).search}${hashRoute(new URL(b.url))} 가 ${b.status}` });
   // 링크 이름과 도착 페이지 불일치: 링크의 실제 주소와 도착 페이지 제목을 비교한 결정적 결과라 확인됨으로 둔다(AI 없음).
   const route = (u: string) => { const x = new URL(u); return `${x.pathname}${x.search}${hashRoute(x)}`; };
-  for (const m of explore.sitemap?.misdirected ?? []) audit.push({ kind: 'misdirected-link', viewport: 'desktop', level: 'ui_defect', target: m.to, page: m.from, confirmed: true,
+  for (const m of explore.sitemap?.misdirected ?? []) audit.push({ kind: 'misdirected-link', viewport: 'desktop', level: 'ui_defect', target: m.to, page: m.from, start: auditStart(m.from), confirmed: true,
     detail: `"${m.text.trim()}" 링크 → ${route(m.to)}(제목 "${m.toHeading}"), 이 이름의 페이지는 ${route(m.named)}` });
   // 돌아갈 주소를 잃는 링크: 페이지 주소와 링크 주소의 쿼리 값을 비교한 결정적 결과라 확인됨으로 둔다(AI 없음).
   // 저장된 사이트 구조(수집한 페이지의 링크)로 계산하므로 지난 실행도 보고서를 다시 만들면 나온다.
-  for (const m of lostReturnLinks(explore.sitemap?.structure ?? {})) audit.push({ kind: 'return-lost', viewport: 'desktop', level: 'ui_defect', target: m.to, page: m.from, confirmed: true,
+  for (const m of lostReturnLinks(explore.sitemap?.structure ?? {})) audit.push({ kind: 'return-lost', viewport: 'desktop', level: 'ui_defect', target: m.to, page: m.from, start: auditStart(m.from), confirmed: true,
     detail: `"${m.text.trim()}" 링크 → ${route(m.to)}: 이 페이지 주소의 ${m.key}=${m.kept}를 ${m.key}=${m.sent}로 바꿔 넘긴다` });
   // 같은 탭에서 두 번 보인 화면 영향은 독립 재현이 없는 행동 뒤 관측으로 남긴다.
   for (const r of results.scenarios) for (const a of r.audits ?? []) {
@@ -718,16 +766,19 @@ export function buildReport(dir: string): Report {
     const st = s?.steps.find(x => x.id === a.after);
     if (!s) continue;
     const step = r.steps.find(x => x.id === a.after);
+    const start = { url: s.start.url, login: s.auth === 'anon' ? false : loggedIn,
+      actions: s.steps.slice(0, s.steps.findIndex(x => x.id === a.after) + 1)
+        .filter(x => r.steps.some(y => y.id === x.id && y.status === 'ok')).map(stepText) };
     for (const f of a.findings) {
       // 주 문서의 응답 상태는 auditPage의 화면 추정과 별개의 이동 증거다.
       if (f.kind === 'broken-link') {
         const page = step?.urlBefore ?? s.start.url;
         if (!audit.some(x => x.confirmed && x.kind === f.kind && x.target === f.target && x.page === page))
-          audit.push({ ...f, page, confirmed: true, detail: `${st ? `"${stepText(st)}" 뒤: ` : ''}${f.detail}` });
+          audit.push({ ...f, page, start, confirmed: true, detail: `${st ? `"${stepText(st)}" 뒤: ` : ''}${f.detail}` });
         continue;
       }
       const repeat = f.repeat === 'single-measurement' ? '한 번 관측' : '동일 화면 지속';
-      audit.push({ ...f, page: a.url ?? step?.url ?? s.start.url, confirmed: false,
+      audit.push({ ...f, page: a.url ?? step?.url ?? s.start.url, start, confirmed: false,
         detail: `${st ? `"${stepText(st)}" 뒤: ` : ''}${f.detail} (${repeat}, 독립 재현 미확인)` });
     }
   }
@@ -752,6 +803,13 @@ export function buildReport(dir: string): Report {
   const templateOf: Record<string, string> = {};
   const keyOfPage = (u: string) => templateOf[u] ??= sm?.templates.find(t => t.pages.some(p => pathOf(p, scheme) === pathOf(u, scheme)))?.key ?? '';
   groupScenarioBugs(bugs, items, plan, keyOfPage, scheme);
+  // 표시 유형이 바뀌어도 기존 발견의 묶음과 판정·개수는 그대로 둔다.
+  for (const x of bugs) {
+    const s = scenarioOf.get(x.scenario);
+    const c = s?.checks.find(check => check.id === x.id);
+    if (s && c && x.bugType?.type === 'function')
+      x.bugType = bugTypeOf(c, s.steps, plan.targets, !!x.visual, s.checks, x.check?.actual);
+  }
   groupReviewObservations(observations, comparable, dir, scheme, keyOfPage);
   // 같은 앱 오류가 여러 시나리오의 실패로 따로 나오는 경우를 보이게 한다(Adminator 10/26: 오탐 6건 중 4건이 같은 화면 알림 뒤 실패).
   const notices = new Map<string, Set<string>>();
@@ -1278,7 +1336,9 @@ export function checkHeadline(text: string, verifiable: string): string[] {
 /** 제목을 만든 판정 데이터의 지문. 재판정·재실행으로 사실이 바뀌면 예전 제목을 쓰지 않는다. 보고서 문구가 바뀌어도 지문은 같다 */
 // 앞의 "d1:"은 지문 형식이다. 형식이 다른 예전 지문은 맞지 않아 버려지고, 버린 수는 보고서 실행 정보에 남는다.
 export const factsHash = (items: ReportItem[]) => `d1:${createHash('sha256')
-  .update(JSON.stringify(items.map(y => [y.id, y.page, y.level, y.confidence ?? null, y.bugBasis ?? null, y.title, y.steps, y.check ?? null, y.visual ?? null, y.classification.reason ?? null]))).digest('hex').slice(0, 16)}`;
+  // 기존 제목 지문에는 가림표까지만 들어갔다. 새 길이 표기만으로 저장 제목을 버리지 않는다.
+  .update(JSON.stringify(items.map(y => [y.id, y.page, y.level, y.confidence ?? null, y.bugBasis ?? null, y.title,
+    y.steps.map(s => s.replace(/•••• \((?:\d+자|길이 기록 없음)\)/g, '••••')), y.check ?? null, y.visual ?? null, y.classification.reason ?? null]))).digest('hex').slice(0, 16)}`;
 
 /** 저장된 제목 중 지금 사실과 지문이 같고 대조를 다시 통과한 것만 쓴다(손으로 고친 파일·예전 판정의 제목을 막는다) */
 function validHeadlines(saved: Headlines, rep: Pick<Report, 'bugs' | 'visual'>): Headlines {
@@ -1475,31 +1535,32 @@ export function renderHtml(rep: Report, dir: string): string {
   const reproText = (x: ReportItem) => x.reproduction
     ? `${{ reproduced: '재현됨', not_reproduced: '재현 안 됨', inconclusive: '재현 시도 결과 미확인' }[x.reproduction.result]}${x.reproduction.reasonName ? ` (${x.reproduction.reasonName})` : ''}`
     : x.audit ? auditStatus(x.audit) : '재현 시도 안 함';
-  const basisName = (x: ReportItem) => x.bugBasis ? ({
-      ...BUG_BASIS_TEXT, comparison: '승인된 비교', rule: '일반 규칙',
-    })[x.bugBasis]
-    : x.visual ? BUG_BASIS_TEXT.interface
-    : x.check?.expectedFrom ? BUG_BASIS_TEXT.comparison
-    : x.check?.source.rule ? BUG_BASIS_TEXT.rule
-    : x.check?.source.kind === 'constraint' ? BUG_BASIS_TEXT.screen
-    : x.check?.source.kind === 'business_rule' ? '업무 규칙 답변'
-    : x.basis === 'requirement' ? BUG_BASIS_TEXT.requirement : '추론';
   const basisLine = (x: ReportItem) => {
-    const s = x.check?.source, rule = s?.rule ? ruleOf(s.rule) : undefined;
-    return [s?.id, rule?.rule, s?.quote].filter(Boolean).map(v => '“' + esc(v) + '”').join(' · ');
+    const s = x.check?.source;
+    if (!s?.quote) return '';
+    const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+    const format = (label: string, quote: string) => `${esc([label, s.id].filter(Boolean).join(' '))} · “${esc(clip(oneLine(quote), 160))}”`;
+    if (s.kind === 'constraint' || s.kind === 'requirement') return format(s.kind === 'constraint' ? '화면 안내' : '요구사항', s.quote);
+    const quote = x.bugType?.type === 'input' ? quotedParts(s.quote).find(inputConstraint) : undefined;
+    if (!quote) return '';
+    // 일반 규칙의 설명에 섞인 인용은 이 검사의 저장 화면에서 원문이 확인될 때만 표시한다.
+    const found = x.evidence.filter(path => path.endsWith('.aria.txt')).some(path => {
+      try { return oneLine(readFileSync(join(dir, path), 'utf8')).includes(oneLine(quote)); }
+      catch { return false; }
+    });
+    return found ? format('화면 안내', quote) : '';
   };
   const targetOf = (x: ReportItem) => x.check?.target ?? (x.check?.read === 'visual' ? '화면' : x.check ? '현재 주소' : x.steps.at(-1) ?? '행동');
   // 기대·실제 값 한 줄: 조건 설명(checkText)에서 대상 부분을 뺀 것, 읽은 값은 읽는 말로(보임·개수).
   const expValue = (x: ReportItem) => !x.check ? esc(plainTitle(x.title)) : esc(checkText(x.check as unknown as Check, '').split(' — ').slice(1).join(' — '));
-  // max: 요약 칸처럼 짧게 보일 곳의 글자 수 상한(전체 값은 '대상별 기대와 실제'에 있다)
-  const actValue = (x: ReportItem, max?: number) => {
+  const actValue = (x: ReportItem) => {
     const c = x.check;
     if (!c) return esc(x.observed.startsWith('not_executed') ? `행동을 실행하지 못함(${x.observed.split(':').slice(1).join(':')})` : x.observed === 'uncertain_execution' ? '행동이 실행됐는지 확인하지 못함' : x.observed);
     if (c.actual === undefined) return `${esc(READ_TEXT[c.read] ?? c.read)}을 읽지 못함`;
     if (c.read === 'visible') return c.actual === 'true' ? '보임' : '보이지 않음';
     if (c.read === 'checked') return c.actual === 'true' ? '선택됨' : '선택 안 됨';
     if (c.read === 'count') return `${esc(c.actual)}개`;
-    return esc(max ? clip(c.actual, max) : c.actual);
+    return esc(c.actual);
   };
   // 긴 목록의 범위 위반은 이미 실행에서 쓴 비교 규칙으로 정확한 실제 값만 고른다.
   const outOfRange = (x: ReportItem) => {
@@ -1519,32 +1580,51 @@ export function renderHtml(rep: Report, dir: string): string {
   };
   const steps = (xs: string[], start = 1) => `<ol class="steps"${start > 1 ? ` start="${start}" style="counter-reset: s ${start - 1}"` : ''}>${xs.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
 
-  // 대상별 기대와 실제: n 대상(등급) | 기대 | 실제. 같은 검사를 다른 페이지에서 실행한 결과는 그 아래 표로.
-  const targetRow = (items: ReportItem[], i: number) => {
-    const x = items[0], others = items.slice(1), values = x.check && x.check.read !== 'visual';
-    return `<div class="trow"><div><p><span class="light">${i}</span> ${esc(targetOf(x))}</p>${chip(x)}</div>
+  const checkValues = (x: ReportItem) => `
       <div class="box"><p class="lab">기대</p><p class="strong">${expValue(x)}</p>${x.check?.expectedFromText ? `<p class="small">${esc(x.check.expectedFromText)}</p>` : ''}</div>
-      <div class="box"><p class="lab">실제</p><p class="strong red">${compareActual(x)}</p></div></div>
-      ${others.length ? `<p class="small">같은 검사를 다른 페이지에서도 실행한 결과</p><table class="lst"><tr><th>페이지</th><th>판정</th>${values ? '<th>기대</th><th>실제</th>' : ''}<th>다시 실행</th></tr>${others.map(y => `<tr><td>${esc(host(y.page))}</td><td>${chip(y)}</td>${values ? `<td><div class="bounded">${esc(y.check?.expected ?? '')}</div></td><td><div class="bounded">${outOfRange(y) ? compareActual(y) : esc(y.check?.actual ?? '(읽지 못함)')}</div></td>` : ''}<td><b>${esc(reproText(y))}</b></td></tr>`).join('')}</table>` : ''}`;
+      <div class="box"><p class="lab">실제</p><p class="strong red">${compareActual(x)}</p></div>`;
+  const sameCheck = (others: ReportItem[]) => others.length ? `<p class="small">같은 검사를 다른 페이지에서도 실행한 결과</p>
+    <table class="lst"><tr><th>페이지</th><th>판정</th><th>기대</th><th>실제</th><th>다시 실행</th></tr>${others.map(y => `<tr><td>${esc(host(y.page))}</td><td>${chip(y)}</td>
+      <td><div class="bounded">${esc(y.check?.expected ?? '')}</div></td><td><div class="bounded">${outOfRange(y) ? compareActual(y) : esc(y.check?.actual ?? '(읽지 못함)')}</div></td>
+      <td><b>${esc(reproText(y))}</b></td></tr>`).join('')}</table>` : '';
+  const targetRow = (items: ReportItem[], i: number) => {
+    const [x, ...others] = items;
+    return `<div class="trow"><p><span class="light">${i}</span> ${esc(targetOf(x))}</p>${checkValues(x)}</div>${sameCheck(others)}`;
   };
-  const criteria = (x: ReportItem) => `<ol class="crit">${x.visual!.criteria.map(c => `<li><p>${esc(c.text)}</p>${c.status ? `<p class="small"><span class="${c.status === 'unmet' ? 'red' : ''}">${c.status === 'met' ? '만족' : c.status === 'unmet' ? '위반' : '판단 불가'}</span> ${esc(c.evidence)}</p>` : ''}
-    ${c.replay ? `<p class="small">재현 ${{ yes: '확인', no: '위반 사라짐', unknown: '미확인' }[c.replay.same]} · ${esc(c.replay.evidence)}</p>` : ''}</li>`).join('')}</ol>`;
+  const criteria = (x: ReportItem, onlyUnmet = false) => `<ol class="crit">${x.visual!.criteria.flatMap((c, i) => onlyUnmet && c.status !== 'unmet' ? [] : [`<li value="${i + 1}"><p>${esc(c.text)}</p>${c.status ? `<p class="small"><span class="${c.status === 'unmet' ? 'red' : ''}">${c.status === 'met' ? '만족' : c.status === 'unmet' ? '위반' : '판단 불가'}</span> ${esc(c.evidence)}</p>` : ''}
+    ${c.replay ? `<p class="small">재현 ${{ yes: '확인', no: '위반 사라짐', unknown: '미확인' }[c.replay.same]} · ${esc(c.replay.evidence)}</p>` : ''}</li>`]).join('')}</ol>`;
 
   const SIGNAL_TEXT: Record<string, string> = { http: '요청 오류 응답', console: '콘솔 오류', pageerror: '페이지 스크립트 오류', requestfailed: '요청 실패' };
 
-  // 긴 절차는 HTML에서 모두 열 수 있고, PDF는 설명에 필요한 마지막 구간을 인쇄한다.
+  // 긴 절차도 시작 주소를 바로 보여 준다. PDF에서 줄인 중간 단계는 HTML에서 펼칠 수 있다.
   const processSteps = (xs: string[], preferredStart = 0) => {
-    const at = Math.max(preferredStart, xs.length - 7);
-    return xs.length ? (at ? `<details class="screen-only"><summary>앞 단계 ${at}개</summary>${steps(xs.slice(0, at))}</details>${omitted(xs.length, xs.length - at, "발견 상세의 절차")}` : '')
-      + steps(xs.slice(at), at + 1) : '';
+    const at = Math.max(preferredStart, xs.length - 6);
+    return at > 1 ? steps(xs.slice(0, 1))
+      + `<details class="screen-only"><summary>중간 단계 ${at - 1}개</summary>${steps(xs.slice(1, at), 2)}</details>${omitted(xs.length, xs.length - at + 1, '발견 상세의 절차')}`
+      + steps(xs.slice(at), at + 1) : steps(xs);
   };
   const evidenceLine = (label: string, value: string) => value ? `<p>${label ? `<b>${label}</b> ` : ''}${value}</p>` : '';
 
   const row = (label: string, content: string, extra = '') => content
-    ? `<div class="row${extra === 'rule' ? ' rule' : ''}"><div class="lbl${extra === 'process' ? ' strong' : ''}">${label}</div><div>${content}</div></div>` : '';
+    ? `<div class="row"><div class="lbl${extra === 'process' ? ' strong' : ''}">${label}</div><div>${content}</div></div>` : '';
   const pair = (expected: string, actual: string) => `<div class="pair">
     <div class="box"><p class="lab">기대 동작</p><p class="strong">${expected || '기대 동작 기록 없음'}</p></div>
     <div class="box"><p class="lab">실제 동작</p>${actual || '실제 동작 기록 없음'}</div></div>`;
+  const openAt = (url: string, login?: boolean, size?: { width: number; height: number }) =>
+    `${url ? `${url} 열기` : '시작 주소 미기록'} (${login === undefined ? '로그인 여부 미기록' : login ? '로그인' : '비로그인'} · ${size ? `${size.width}×${size.height}px` : '화면 크기 미기록'})`;
+  const scrollTo = (x = 0, y = 0) => x || y ? `기록된 위치(가로 ${x}px, 세로 ${y}px)까지 스크롤한다.` : '';
+  const auditSteps = (a: AuditItem) => {
+    const size = a.photo?.size ?? a.pair?.size;
+    const detail = readableAudit(a.detail);
+    const examples = detail.match(/예:\s*(.+)$/)?.[1];
+    const look = a.kind === 'focus-invisible' ? `Tab 키로 포커스를 옮겨 표시가 바뀌는지 확인한다.${examples ? ` 기록된 대상 예: ${examples}` : ''}`
+      : a.kind === 'low-contrast-text' && examples ? `기록된 글자와 그 배경의 대비를 확인한다. ${examples}`
+      : `기록된 화면에서 다음 항목을 확인한다. ${detail}`;
+    // Tab 이동 자체로 화면이 스크롤될 수 있으므로 포커스 점검에 별도 스크롤을 추가하지 않는다.
+    const scroll = a.kind === 'focus-invisible' ? '' : scrollTo(...(a.photo?.scroll ?? a.pair?.scroll ?? [0, 0]));
+    return processSteps([openAt(a.start?.url ?? a.photo?.url ?? a.page, a.start?.login,
+      size ? { width: size[0], height: size[1] } : VIEWPORTS[a.viewport]), ...a.start?.actions ?? [], scroll, look].filter(Boolean));
+  };
   const auditPhoto = (a: AuditItem) => {
     const p = a.photo;
     const image = p?.path ? img(p.path, '화면 점검에서 표시한 대상') : '';
@@ -1552,38 +1632,53 @@ export function renderHtml(rep: Report, dir: string): string {
       ${p.size.join('×')}px · 스크롤 (${p.scroll.join(', ')}) · 빨강: 대상${a.kind === 'covered-control' ? ' · 파랑: 가린 요소' : a.kind === 'clipped-content' ? ' · 파랑: 잘라 낸 영역' : ''}`)
       : photoNote(p?.path ? '저장한 사진 파일을 찾지 못함' : p?.error ?? '사진 기록 없음 · 저장된 점검 기록을 근거로 표시');
   };
+  const hasAuditPhoto = (a: AuditItem) => !!a.photo?.path && existsSync(join(dir, a.photo.path));
   const auditLocations = (items: ReportItem[], section: string) => {
     const all = items.flatMap(y => y.audit ?? []);
     const locations = [...new Map(all.map(a => [JSON.stringify([a.page, a.viewport, a.pair, a.detail]), a])).values()];
     const table = (xs: AuditItem[]) => `<table class="lst"><tr><th>대상과 측정값</th><th>화면</th><th>페이지</th></tr>${xs.map(a => {
       const common = rep.commonAudit?.find(c => c.kind === a.kind && c.target === a.target && c.viewport === a.viewport);
-      return `<tr><td>${esc(readableAudit(a.detail))}<p class="small">${esc(AUDIT_MEANING[a.kind])}${common ? ` · 공통 영역 ${common.pages}곳` : ''}</p></td>
+      return `<tr><td>${esc(readableAudit(a.detail))}<p class="small">${esc(AUDIT_MEANING[a.kind])}${common ? ` · 공통 영역 ${common.pages}곳` : ''}</p>
+        <details class="screen-only"><summary>발견 과정</summary>${auditSteps(a)}</details></td>
         <td>${viewport(a.viewport)}${a.pair ? `<p class="small">${a.pair.size.join('×')}px · 스크롤 (${a.pair.scroll.join(', ')})</p>` : ''}</td>
         <td>${esc(host(a.page))}<p class="small">${esc(auditStatus(a))}</p></td></tr>`;
     }).join('')}</table>`;
-    const shown = [...locations].sort((a, b) => Number(!!b.photo?.path) - Number(!!a.photo?.path)).slice(0, 2);
-    const photos = shown.filter(a => a.photo?.path);
+    const shown = [...locations].sort((a, b) => Number(hasAuditPhoto(b)) - Number(hasAuditPhoto(a))).slice(0, 2);
+    const photos = shown.filter(hasAuditPhoto);
+    // 인쇄는 대표 사진 하나의 크기를 유지하고, HTML에는 같은 발견의 다른 사진도 남긴다.
+    const images = photos.length > 1 ? `<div class="print-only">${auditPhoto(photos[0])}</div><div class="screen-only">${photos.map(auditPhoto).join('')}</div>`
+      : photos.length ? auditPhoto(photos[0]) : shown.length ? auditPhoto(shown.find(a => a.photo?.error) ?? shown[0]) : '';
     return splitView(locations.length, shown.length, section, table(shown), table(locations))
-      + (photos.length ? photos.map(auditPhoto).join('') : shown.length ? auditPhoto(shown.find(a => a.photo?.error) ?? shown[0]) : '');
+      + images;
+  };
+  const itemProcedure = (x: ReportItem) => {
+    const v = x.visual, capture = v?.capture;
+    // 실제로 완료된 행동만 발견 과정에 넣고, 실행이 불명확하거나 멈춘 행동은 시도로 표시한다.
+    const context = x.startContext;
+    const stopped = /^(?:not_executed|uncertain_execution)/.test(x.observed);
+    const runnable = Boolean(!v && x.scenario && x.steps.length && !stopped && context?.completed === undefined);
+    const actions = x.steps.slice(1, context?.completed === undefined ? (stopped ? 1 : undefined) : context.completed + 1);
+    const attempted = stopped ? x.steps[(context?.completed ?? x.steps.length - 2) + 1] : undefined;
+    const look = v ? `촬영 위치 ${capture?.url ?? x.check?.url ?? x.page}에서 확인한다. 대상: ${x.check?.target ?? '시각 판정 조건에 기록된 요소'}`
+      : x.check?.target ? `${x.check.target} 확인하기` : '';
+    const scroll = v && capture?.scroll ? scrollTo(capture.scroll.x, capture.scroll.y) : '';
+    const start = openAt(x.page || capture?.url || '', context?.login, context?.size ?? capture?.viewport ?? undefined);
+    const html = processSteps([start, ...actions, scroll, v || !runnable ? look : ''].filter(Boolean))
+      + (attempted ? photoNote(`기록된 시도: ${attempted} · ${x.observed.startsWith('uncertain_execution') ? '실행 여부 불명확' : '미실행'}`) : '')
+      + shot(x) + (v?.geometry?.length ? photoNote(v.geometry.join(' · ')) : '');
+    return { html, label: runnable ? '재현 방법' : '발견 과정' };
   };
   const itemCard = (items: ReportItem[], n?: number) => {
-    const x = items[0], v = x.visual, capture = v?.capture;
+    const x = items[0], v = x.visual;
     const pages = pagesOf(items);
     const comparison = (y: ReportItem) => JSON.stringify([y.check?.target, y.check?.read, y.check?.op, y.check?.expected,
       y.check?.expectedFromText, y.check?.actual]);
     const checks = [...Map.groupBy(items.filter(y => y.check && !y.visual), checkKey).values()]
       .filter(g => g.length > 1 || g[0].scenario === x.scenario || !items.some(y => y.scenario === x.scenario && comparison(y) === comparison(g[0])));
-    // 실행된 시나리오와 저장 행동을 기준으로 삼는다. 계산 점검에서 만든 '페이지 열기'는 이 경로로 오지 않는다.
-    const runnable = Boolean(x.scenario && x.steps.length && !/^(?:not_executed|uncertain_execution)/.test(x.observed));
-    const process = [(runnable ? processSteps(x.steps) : photoNote('따라 할 수 있는 행동 기록 없음')),
-      v ? `<p class="small">촬영 페이지 ${esc(host(capture?.url ?? x.check?.url ?? x.page))} · 화면 크기 ${capture?.viewport ? `${capture.viewport.width}×${capture.viewport.height}px` : '미기록'}
-        · 스크롤 ${capture?.scroll ? `(${capture.scroll.x}, ${capture.scroll.y})` : '미기록'}</p>
-        <p class="small">${v.geometry?.length ? esc(v.geometry.join(' · ')) : '조건과 연결된 기하 기록이 없음'}</p>` : '',
-      shot(x)].join('');
-    const [visualHead, ...visualDetail] = v ? actualLine(x).split(' — ') : [];
-    const actual = v ? `<p class="strong red">${esc(visualHead)}</p>${visualDetail.length ? photoNote(visualDetail.join(' — ')) : ''}`
-      : `<p class="strong red">${esc(targetOf(x))}: ${outOfRange(x) || actValue(x, 200)}</p>${photoNote(clip(actualLine(x), 200))}
-        ${x.check?.actual && x.check.actual.length > 200 && !outOfRange(x) ? photoNote(`전체 값은 대상별 비교 · ${x.id}`) : ''}`;
+    const process = itemProcedure(x);
+    const violations = v?.criteria.filter(c => c.status === 'unmet').length ?? 0;
+    const actual = v ? `<p class="strong red">${violations ? `${violations}개 조건 위반` : '확인된 위반 조건 없음'}</p>`
+      : `<p class="strong red">${compareActual(x)}</p>${x.check ? '' : photoNote(actualLine(x))}`;
     const linked = new Set(items.map(y => y.id));
     const observationIds = new Set(items.flatMap(y => y.observationIds ?? []));
     const related = rep.observations.filter(o => (o.relatedBugId && linked.has(o.relatedBugId)) || (o.observationId && observationIds.has(o.observationId)));
@@ -1610,15 +1705,25 @@ export function renderHtml(rep: Report, dir: string): string {
       + (passed.some(y => failedSet.has(y.page)) ? evidenceLine('다른 검사 항목 통과', passed.filter(y => failedSet.has(y.page)).map(y => `${esc(host(y.page))} · ${esc(y.id)}`).join(', ')) : '')
       + otherRepros + relatedObs;
     const question = x.questionId ? rep.questions.find(q => q.id === x.questionId) : undefined;
-    const judgment = `<p><b>${LEVEL_TEXT[x.level]}</b>${x.level !== 'confirmed_bug' ? ` · ${esc(holdText(x.reason))}` : ''}</p>
-      <p class="small">다시 실행 <b>${esc(reproText(x))}</b></p>${x.captureErrors?.length ? evidenceLine('증거 수집 실패', x.captureErrors.map(esc).join(' · ')) : ''}`;
-    const comparisons = v ? `<h4>화면 조건</h4>${row(esc(targetOf(x)), criteria(x) + (v.blocksUse !== undefined ? `<p class="small">조작을 막음: <b>${v.blocksUse ? '예' : '아니요'}</b></p>` : ''))}`
-      : checks.length ? `<h4>대상별 기대와 실제</h4>${checks.map((g, i) => targetRow(g, i + 1)).join('')}` : '';
-    const body = row('요약', pair(esc(plainTitle(x.title)), actual))
+    const evidenceStatus = `<span class="small">다시 실행 <b>${esc(reproText(x))}</b></span>`
+      + (x.captureErrors?.length ? evidenceLine('증거 수집 실패', x.captureErrors.map(esc).join(' · ')) : '');
+    const multipleTargets = new Set(checks.map(g => targetOf(g[0]))).size > 1;
+    const visualDetail = v?.blocksUse === undefined ? '' : `<p class="small">조작을 막음: <b>${v.blocksUse ? '예' : '아니요'}</b></p>`;
+    const comparisons = v ? (violations ? row('위반 조건', criteria(x, true) + visualDetail) : !n ? row('시각 판정 기록', criteria(x) + visualDetail) : '')
+      : multipleTargets ? `<h4>대상별 기대와 실제</h4>${checks.map((g, i) => targetRow(g, i + 1)).join('')}`
+      : checks.map(([y, ...others]) => {
+        // 전문이 길면 비교 칸을 세로로 쌓아 두 칸으로 좁혔을 때의 불필요한 쪽 넘김을 줄인다.
+        const long = Math.max(y.check?.expected?.length ?? 0, y.check?.actual?.length ?? 0) > 400 && !outOfRange(y);
+        return row(esc(targetOf(y)), `<div class="pair${long ? ' long' : ''}">${checkValues(y)}</div>${sameCheck(others)}`);
+      }).join('');
+    const summary = pair(esc(plainTitle(x.title)), actual + (!v && checks.length ? photoNote(actualLine(x)) : ''));
+    const body = (v || !checks.length ? row('요약', summary) :
+      `<details class="screen-only"><summary>검사 요약</summary>${summary}</details>`)
+      + comparisons
+      + row('판단 기준', basisLine(x))
+      + row(process.label, process.html, 'process')
+      + row('증거', evidenceStatus)
       + row('관련 항목', relatedContent)
-      + row(runnable ? '재현 방법' : '발견 과정', process, 'process')
-      + row('판단 기준', [esc(basisName(x)), basisLine(x)].filter(Boolean).join(' · '), 'rule')
-      + row('판정', judgment) + comparisons
       + (items.some(y => y.audit) ? row('같은 가림 점검', auditLocations(items, '발견 상세 → 같은 가림 점검')) : '');
     const title = esc(headlineOf(items) ?? plainTitle(x.title));
     const meta = [areaLine(x.page), x.preconditions.length ? `시작 조건: ${x.preconditions.map(esc).join(', ')}` : ''].filter(Boolean).join(' · ');
@@ -1627,8 +1732,8 @@ export function renderHtml(rep: Report, dir: string): string {
         <div><h3>${title}</h3><p class="meta">${dot(typeOf(x))}<b>${BUG_TYPE_TEXT[typeOf(x)]}</b>${v ? ', 시각 판정' : ''}<span class="gap"></span>${pageList(pages, 13)} ${pages.length}곳</p>
         ${meta ? `<p class="small">${meta}</p>` : ''}</div></div>${body}</section>`
       : `<div class="hold" id="${esc(x.id)}"><p class="hh"><b>${title}</b><span class="small">${esc(host(x.page))} · ${esc(x.id)}</span></p>
-      ${kv([['기대 동작', esc(plainTitle(x.title))], ['실제 동작', actual], ['판단 기준', [esc(basisName(x)), basisLine(x)].filter(Boolean).join(' · ')],
-        ['판정', judgment], ['시작 조건', meta]])}${row(runnable ? '재현 방법' : '발견 과정', process)}${comparisons}
+      ${kv([['기대 동작', esc(plainTitle(x.title))], ['실제 동작', actual], ['판단 기준', basisLine(x)],
+        ['확인 사유', esc(holdText(x.reason))], ['증거', evidenceStatus], ['시작 조건', meta]])}${row(process.label, process.html)}${v || multipleTargets ? comparisons : ''}
       ${question ? questionCard(question) : x.question ? row('업무 규칙 질문', esc(x.question)) : ''}</div>`;
   };
 
@@ -1648,7 +1753,8 @@ export function renderHtml(rep: Report, dir: string): string {
   const discoveryUrl = (url: string) => {
     try {
       const u = new URL(url);
-      return u.origin + u.pathname + hashRoute(u).split('?')[0];
+      const hash = hashRoute(u);
+      return u.origin + u.pathname + hash.split('?')[0] + (u.search || hash.includes('?') ? ' (주소 매개변수 가림)' : '');
     } catch { return '주소 미기록'; }
   };
   const discoveryTarget = (s: Extract<ObservationStep, { uncertain?: false }>) => {
@@ -1660,25 +1766,43 @@ export function renderHtml(rep: Report, dir: string): string {
       return ROLE_TEXT[s.targetRole ?? spec?.role ?? ''] ?? '요소';
     return name;
   };
-  const observationSteps = (xs: ObservationStep[]) => {
-    const lines = xs.map(s => {
+  const observationSteps = (xs: ObservationStep[]) => xs.map(s => {
       if (s.uncertain) return `${operation[s.op] ?? '행동'} (실행 여부 불명확)`;
       const target = discoveryTarget(s);
+      const secret = s.value?.includes('••••') || s.target?.includes('••••') || PASSWORD_NAME.test(s.target ?? '') || /password/i.test(s.targetRole ?? '');
+      const safeLength = 'valueLength' in s && Number.isSafeInteger(s.valueLength) && Number(s.valueLength) >= 0 ? Number(s.valueLength) : undefined;
       switch (s.op) {
-        case 'navigate': return `${discoveryUrl(s.url)} 열기`;
-        case 'restart': return `브라우저를 탐색 시작 상태로 되돌리고 ${discoveryUrl(s.url)} 열기`;
+        case 'navigate': return `${discoveryUrl(s.requestedUrl ?? s.url)} 열기`;
+        case 'restart': return `브라우저를 탐색 시작 상태로 되돌리고 ${discoveryUrl(s.requestedUrl ?? s.url)} 열기`;
         case 'click': return `${target} 누르기`;
-        case 'fill': return `${target}에 값 입력 (값 가림)`;
-        case 'select': return `${target}에서 항목 선택`;
+        case 'fill': return `${target}에 값 입력 ${secret ? maskedValue(s.value, safeLength) : '(값 가림)'}`;
+        case 'select': return `${target}에서 항목 선택${secret ? ` ${maskedValue(s.value, safeLength)}` : ''}`;
         case 'check': return `${target} 체크하기`;
         case 'press': return /^(?:Enter|Tab|Escape|Space|Backspace|Delete|Arrow(?:Up|Down|Left|Right)|Home|End|Page(?:Up|Down))$/.test(s.value ?? '')
           ? `${s.value} 키 누르기` : '키 입력 (값 가림)';
         case 'viewport': return `화면 크기를 ${viewport(s.value ?? 'desktop')}로 바꾸기`;
         default: return '저장된 동작 종류를 읽지 못함';
       }
-    });
-    const at = xs.findLastIndex(s => !s.uncertain && (s.op === 'navigate' || s.op === 'restart'));
-    return processSteps(lines, at >= 4 ? at : 0);
+  });
+  const observationProcedure = (o: ReportObservation) => {
+    const e = o.evidence, where = o.occurrence, recorded = e?.steps ?? [];
+    const first = recorded[0];
+    const entry = first && !first.uncertain && first.op === 'navigate' ? first : undefined;
+    const login = where ? where.login === 'authenticated' : undefined;
+    const size = entry?.startViewport ?? (recorded.some(s => s.op === 'viewport') ? undefined : where?.viewport);
+    const url = entry?.requestedUrl ?? entry?.url ?? e?.url ?? where?.url ?? o.page;
+    const quote = e?.quote ?? o.ground?.quotes[0];
+    const target = e?.measurement?.target ? discoveryTarget({ op: 'check', targetSpec: e.measurement.target, url }) : '';
+    const look = target ? `${target} 확인하기` : quote ? `화면에서 “${quote}” 문구 확인하기` : '이 화면에서 관찰 내용에 해당하는 위치를 확인한다.';
+    const uncertain = recorded.findIndex(s => s.uncertain);
+    const through = uncertain < 0 ? recorded : recorded.slice(0, uncertain);
+    const lastEntry = through.findLastIndex(s => !s.uncertain && (s.op === 'navigate' || s.op === 'restart'));
+    const connected = entry ? observationSteps(through.slice(1)) : [];
+    const disconnected = !entry ? recorded : uncertain < 0 ? [] : recorded.slice(uncertain);
+    return processSteps([openAt(discoveryUrl(url), login, size), ...connected, ...(!entry || uncertain < 0 ? [look] : [])],
+      entry && lastEntry >= 4 ? lastEntry : 0)
+      + (entry && uncertain >= 0 ? evidenceLine('발견 시점 위치', `${esc(discoveryUrl(e?.url ?? where?.url ?? o.page))} · ${esc(look)}`) : '')
+      + (disconnected.length ? evidenceLine('절차 밖에 남은 행동 기록', observationSteps(disconnected).map(esc).join(' · ')) : '');
   };
   const observationContent = (o: Report['observations'][number]) => {
     const e = o.evidence;
@@ -1691,10 +1815,7 @@ export function renderHtml(rep: Report, dir: string): string {
       + (image ? `<figure>${image}<p class="cap">보고 시점 화면</p></figure>`
         : `<p class="small">${e?.shotError ? `보고 시점 촬영 실패 — ${esc(shotError)}` : esc(shotError ?? '사진 기록 없음')}</p>`)
       + (o.resource ? evidenceLine('자원 확인', resourceText(o)) : '');
-    const where = o.occurrence;
-    const process = (where ? `<p>대화 ${esc(where.conversationId)} · ${where.login === 'authenticated' ? '로그인' : '비로그인'}
-      · ${where.viewport.width}×${where.viewport.height}px</p>` : '')
-      + (e?.steps?.length ? observationSteps(e.steps) : '<p>발견 전 행동 기록이 저장되지 않음</p>')
+    const process = observationProcedure(o)
       + (o.replays ?? []).map(text => `<p>${esc(text)}</p>`).join('')
       + (o.confirmationNote ? evidenceLine('확인 대화', esc(o.confirmationNote)) : '');
     const scenarios = (o.checkedBy ?? []).map(id => `${esc(id)} (판정: ${(rep.scenarioVerdicts?.[id] ?? ['판정 기록 없음']).map(esc).join(', ')})`).join(', ');
@@ -1766,8 +1887,11 @@ export function renderHtml(rep: Report, dir: string): string {
         <td>${esc(headlineOf(g) ?? (g[0].audit ? readableAudit(g[0].audit.detail) : plainTitle(g[0].title)))}<p class="small">${dot(typeOf(g[0]))}${BUG_TYPE_TEXT[typeOf(g[0])]} · ${pageList(pagesOf(g))}</p></td></tr>`).join('')}</table>
       ${calculated.length ? `<section class="sec next"><h3 class="sub">화면 점검 결함 <b>${calculated.length}건</b></h3>
         <p class="small">브라우저 계산으로 확인 · 이동은 저장된 주소 또는 응답을 비교했다.</p>
-        ${calculated.map(g => `<div class="audit-finding" id="f${numOf(g)}"><p class="hh">${fbadge(numOf(g), g[0].level)} <b>${esc(g[0].title)}</b></p>
-          ${auditLocations(g, '수정할 버그 → 화면 점검 결함')}</div>`).join('')}</section>` : ''}
+        ${calculated.map(g => {
+          const representative = g.find(y => y.audit && hasAuditPhoto(y.audit))?.audit ?? g[0].audit!;
+          return `<div class="audit-finding${hasAuditPhoto(representative) ? ' with-photo' : ''}" id="f${numOf(g)}"><p class="hh">${fbadge(numOf(g), g[0].level)} <b>${esc(g[0].title)}</b></p>
+            ${row('발견 과정', auditSteps(representative), 'process')}${auditLocations(g, '수정할 버그 → 화면 점검 결함')}</div>`;
+        }).join('')}</section>` : ''}
       ${fs.filter(g => g.some(y => !y.audit)).map(g => itemCard(g, numOf(g))).join('')}</section>` : '',
     review: review ? label + review : '',
     signals: `${label}
@@ -1819,7 +1943,9 @@ export function renderHtml(rep: Report, dir: string): string {
   const auditByPage = (list: AuditItem[], showPhotos = true) => {
     const g = new Map<string, AuditItem[]>();
     for (const a of list) g.set(a.page, [...g.get(a.page) ?? [], a]);
-    return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b></td></tr>${xs.map(a => `<tr class="${a.confirmed && a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${a.confirmed ? auditLevel(a) : '미확인'}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}<p class="small">${esc(auditStatus(a))}</p>${showPhotos && a.photo ? `<details class="screen-only"><summary>점검 사진 기록</summary>${auditPhoto(a)}</details>` : ''}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
+    return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b></td></tr>${xs.map(a => `<tr class="${a.confirmed && a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${a.confirmed ? auditLevel(a) : '미확인'}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}<p class="small">${esc(auditStatus(a))}</p>
+      <details class="screen-only"><summary>발견 과정</summary>${auditSteps(a)}</details><div class="print-only"><b>발견 과정</b>${auditSteps(a)}</div>
+      ${showPhotos && a.photo ? `<details class="screen-only"><summary>점검 사진 기록</summary>${auditPhoto(a)}</details>` : ''}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
   };
   const auditOverview = (list: AuditItem[]) => {
     const picks = [...Map.groupBy(list, a => `${a.level}|${a.kind}`).values()].map(xs => xs.find(a => a.photo?.path) ?? xs[0]);
@@ -1833,11 +1959,12 @@ export function renderHtml(rep: Report, dir: string): string {
   const obsCount = [...restObs.reduce((m, o) => m.set(o.page, [...m.get(o.page) ?? [], { note: o.note, resource: o.resource, bug: false, checkedBy: [] }]), new Map<string, Note[]>()).values()].reduce((n, xs) => n + mergeNotes(xs).length, 0);
   const obsByPage = (list = restObs) => {
     // 분류(탐색 뒤 분류 모델)에서 버그 후보로 간 관찰을 앞에 두고, 그다음 검사로 만든 관찰을 둔다. 판정을 거치지 않았으므로 버그 수에는 넣지 않는다.
-    const g = new Map<string, Note[]>();
-    for (const o of list) g.set(o.page, [...g.get(o.page) ?? [], { note: o.note, evidence: o.evidence, resource: o.resource, bug: o.kind === 'bug', checkedBy: o.checkedBy ?? [] }]);
+    const g = new Map<string, (Note & { observation: ReportObservation })[]>();
+    for (const o of list) g.set(o.page, [...g.get(o.page) ?? [], { note: o.note, evidence: o.evidence, resource: o.resource, bug: o.kind === 'bug', checkedBy: o.checkedBy ?? [], observation: o }]);
     const rank = (n: Note) => n.bug ? 0 : n.checkedBy.length ? 1 : 2;
     return [...g].map(([page, notes]) => `<h3 class="sub line">${esc(host(page))}</h3><ul class="dots">${mergeNotes(notes).sort((a, b) => rank(a) - rank(b)).map(n =>
-      `<li>${n.bug ? '<b class="red">버그 후보</b> ' : ''}${n.checkedBy.length ? `<span class="small">검사로 만듦 ${n.checkedBy.map(esc).join(', ')}</span> ` : ''}${esc(n.note)}${n.resource ? ` <span class="small">(${resourceText(n)})</span>` : ''}${n.merged ? ` <span class="small">(비슷한 메모 ${n.merged}개 합침)</span>` : ''}</li>`).join('')}</ul>`).join('');
+      `<li>${n.bug ? '<b class="red">버그 후보</b> ' : ''}${n.checkedBy.length ? `<span class="small">검사로 만듦 ${n.checkedBy.map(esc).join(', ')}</span> ` : ''}${esc(n.note)}${n.resource ? ` <span class="small">(${resourceText(n)})</span>` : ''}${n.merged ? ` <span class="small">(비슷한 메모 ${n.merged}개 합침)</span>` : ''}
+      ${row('발견 과정', observationProcedure(n.observation))}</li>`).join('')}</ul>`).join('');
   };
   // 부록 E 영역별 표: 영역(사이트 구조의 묶음)마다 페이지 종류, 검사한 페이지, 발견 수.
   const cov = new Map(rep.coverage.templates.map(t => [t.template, t]));
@@ -1873,8 +2000,8 @@ export function renderHtml(rep: Report, dir: string): string {
 
   const pagesTable = () => `${bc.byPage.length ? `<table class="lst pages"><tr><th>페이지</th><th class="tot">합계</th>${TYPES.map(t => `<th class="c">${dot(t)}${BUG_TYPE_TEXT[t]}</th>`).join('')}</tr>
       ${bc.byPage.map(p => `<tr><td>${esc(domains.length > 1 ? p.page : host(p.page))}</td><td class="tot"><b>${p.total}</b></td>${TYPES.map(t => `<td class="n${p[t] ? '' : ' z'}">${p[t] ? `<b>${p[t]}</b>` : 0}</td>`).join('')}</tr>`).join('')}
-      <tr class="sum"><td>합계</td><td class="tot">${pageSum}</td>${TYPES.map(t => `<td class="n${bc.byPage.some(p => p[t]) ? '' : ' z'}">${bc.byPage.reduce((n, p) => n + p[t], 0)}</td>`).join('')}</tr></table>
-      ${pageSum > bc.total ? `<p class="small">한 버그가 여러 페이지에 나오면 페이지마다 셌다. 그래서 합계(${pageSum})가 버그 수(${bc.total})보다 많다.</p>` : ''}` : '<p class="empty">버그가 나온 페이지가 없다.</p>'}
+      <tr class="sum"><td>페이지별 합(같은 버그 중복 포함)</td><td class="tot">${pageSum}</td>${TYPES.map(t => `<td class="n${bc.byPage.some(p => p[t]) ? '' : ' z'}">${bc.byPage.reduce((n, p) => n + p[t], 0)}</td>`).join('')}</tr></table>
+      <p class="small">고유 발견 ${bc.total}건</p>` : '<p class="empty">버그가 나온 페이지가 없다.</p>'}
     ${noBug.length ? `<p class="small" style="margin-top:6px"><b>버그 없음 ${noBug.length}곳</b><span class="gap"></span>
       <span class="screen-only">${pageList(noBug, noBug.length)}</span><span class="print-only">부록 D 실행 경로 참고</span></p>` : ''}`;
 
@@ -1922,8 +2049,8 @@ export function renderHtml(rep: Report, dir: string): string {
     h3.sub.line { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
     .finding { break-before: page; }
     .finding h3 { font-size: 11.5pt; font-weight: 700; margin: 0 0 6px; line-height: 1.45; overflow-wrap: anywhere; }
-    .row { display: grid; grid-template-columns: 112px 1fr; gap: 12px; margin: 12px 0; } .row.rule { border-top: 1px solid var(--ink); padding-top: 12px; margin-top: 16px; }
-    .finding .row { margin: 22px 0; } .finding .row.rule { margin-top: 30px; padding-top: 20px; } .finding h4 { margin: 34px 0 12px; } .finding .trow { margin: 10px 0; }
+    .row { display: grid; grid-template-columns: 112px 1fr; gap: 12px; margin: 12px 0; }
+    .finding .row { margin: 10px 0; } .finding h4 { margin: 14px 0 6px; } .finding .trow { margin: 6px 0; }
     .lbl { color: var(--muted); } .lbl.strong { color: var(--ink); } .meta { margin-bottom: 2px; }
     .row > div, .trow > div, .qbox { min-width: 0; overflow-wrap: anywhere; } .row:first-child, .pair { break-inside: avoid; }
     .audit-finding { margin: 10px 0; } .audit-finding .hh { break-after: avoid; }
@@ -1938,8 +2065,12 @@ export function renderHtml(rep: Report, dir: string): string {
       .cover .sh { margin-top: 24px; }
       .hold .kv th, .hold .kv td { padding-block: 2px; }
       .hold h4 { margin-top: 12px; }
+      .audit-finding ~ .audit-finding.with-photo, .audit-finding.with-photo + .audit-finding { break-before: page; }
+      .finding figure, .audit-finding figure { margin-top: 8px; }
+      .finding figure img, .audit-finding.with-photo figure img { max-height: 520px; }
     }
     .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } .box { background: var(--box); padding: 8px 10px; } .lab { font-size: 7.5pt; color: var(--light); }
+    .pair.long { display: block; break-inside: auto; } .pair.long .box + .box { margin-top: 4px; }
     ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; } ol.steps li { counter-increment: s; padding: 2px 0 2px 22px; text-indent: -22px; }
     ol.steps li::before { content: counter(s); display: inline-block; width: 22px; text-indent: 0; color: var(--light); }
     /* 증거 화면: 데스크톱(1280×720)은 본문 칸 폭을 다 쓰고, 모바일(390×844)은 높이 600px(약 159mm)로 한 쪽 안에 두고 가운데에 놓는다. 전에는 높이 260px로 묶여 데스크톱도 폭의 절반쯤으로 작게 보였다. */
@@ -1979,27 +2110,30 @@ export function renderHtml(rep: Report, dir: string): string {
     ${sh('3', '페이지별 버그 수')}${pagesTable()}
   </section>
 
-  <section class="sec next">${sh('4', '수정할 버그', `고유 발견 <b>${bc.total}</b>건`)}${joined('bugs')}
+  <section class="sec${findings.length ? ' next' : ''}">${sh('4', '수정할 버그', `고유 발견 <b>${bc.total}</b>건`)}${joined('bugs')}
 
   </section>
-  <section class="sec">${sh('5', '확인할 사항', `<b>${reviewLevels.reduce((sum, level) => sum + rep.levels[level], 0)}</b>건`)}
+  <section class="sec${sections.some(s => s.review) ? ' next' : ''}">${sh('5', '확인할 사항', `<b>${reviewLevels.reduce((sum, level) => sum + rep.levels[level], 0)}</b>건`)}
     ${heldObservations.length ? '<p class="small">같은 결함인지 확실하지 않으면 버그와 관찰을 각각 집계한다.</p>' : ''}${joined('review')}</section>
-  <section class="sec">${sh('6', '검사 미완료 · 사유 확인', `미완료 검사 <b>${rep.levels.check_incomplete}</b>개`)}
+  <section class="sec${rep.incomplete.items.length ? ' next' : ''}">${sh('6', '검사 미완료 · 사유 확인', `미완료 검사 <b>${rep.levels.check_incomplete}</b>개`)}
     <p class="small">전체 검사 ${judgedTotal}개 중 미완료 검사 ${rep.levels.check_incomplete}개(${incompleteRate}%) · 별도 행동·시작 기록 ${rep.incomplete.items.filter(x => !x.check).length}개</p>
     ${incompleteSummary()}<div class="screen-only">${incompleteByReason()}</div></section>
-  <section class="sec">${sh('7', `통과 검사 ${rep.levels.passed}개`)}
+  <section class="sec${rep.passed.checks || rep.observations.some(o => o.outcome?.level === 'passed') ? ' next' : ''}">${sh('7', `통과 검사 ${rep.levels.passed}개`)}
     <p>${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}개`).join(' · ') || '없음'}</p>
     ${rep.observations.filter(o => o.outcome?.level === 'passed').map(o => observationCard(o)).join('')}
   </section>
 
-  <section class="ap"><p class="kicker">부록</p><h2>A 오류 신호</h2>${joined('signals')}
+  <section class="ap sec next"><p class="kicker">부록</p><h2>A 오류 신호</h2>${joined('signals')}
     ${rep.actions.repeated.length ? `<h3 class="sub">같은 요소에서 반복된 행동 실패</h3><table class="lst">${rep.actions.repeated.map(x => `<tr><td>${esc(x.target)}</td><td>${x.failures}번</td></tr>`).join('')}</table>` : ''}</section>
   <section class="ap"><h2>B 화면 점검 기록과 개선 제안</h2>
     <p class="small">확정 점검 ${rep.uiDefects.length}건 · 개선 제안 ${rep.improvements.length + rep.visual.length}건 · 미확인 ${rep.auditUnconfirmed.length}건 (점검 위치와 시각 판단 기록)</p>
     ${omitted(rep.uiDefects.length, 0, '부록 B 화면 점검의 확정 위치 · 본문에는 발견 단위로 표시')}
     <div class="screen-only">${rep.uiDefects.length ? auditByPage(rep.uiDefects) : ''}</div>
     ${auditOverview(rep.improvements)}
-    ${rep.visual.map(x => `<div class="card"><h3>${esc(x.title)}</h3><p>${esc(x.reason)}</p>${x.visual ? criteria(x) : ''}${shot(x)}</div>`).join('')}
+    ${rep.visual.map(x => {
+      const process = itemProcedure(x);
+      return `<div class="card"><h3>${esc(x.title)}</h3><p>${esc(x.reason)}</p>${x.visual ? criteria(x) : ''}${row(process.label, process.html)}</div>`;
+    }).join('')}
     ${rep.auditUnconfirmed.length ? `<h3 class="sub">확인하지 못한 점검 발견 <b>${rep.auditUnconfirmed.length}건</b></h3><p class="small">독립 재현의 동일 조건과 영향을 확인하지 못한 화면 점검 기록이다.</p>${auditOverview(rep.auditUnconfirmed)}` : ''}
     ${rep.auditErrors.length ? `<p class="small">점검하지 못한 페이지: ${rep.auditErrors.map(esc).join('; ')}</p>` : ''}</section>
   <section class="ap"><h2>C 탐색 중 관찰한 이상 <span class="light">${obsCount}건</span></h2>
