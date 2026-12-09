@@ -1,5 +1,6 @@
 // 탐색 에이전트의 브라우저 도구. 페이지는 Playwright 접근성 snapshot(ref 포함)으로 보여주고,
 // 모델이 고른 ref는 값·순서에 의존하지 않는 구조화된 대상 설명(Target)으로 바꿔야만 계획에 쓸 수 있다.
+import { createHash } from 'node:crypto';
 import type { Browser, BrowserContext, BrowserContextOptions, ElementHandle, Page, Locator } from 'playwright';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -30,6 +31,19 @@ export function blockedSummary(blocked: string[] | undefined, origins: string[])
 /** deny: 요청하지 않을 주소(부분 문자열). 로그아웃처럼 로그인 상태를 끊는 주소를 앱 설정에서 받는다 */
 export type Policy = { origins: string[]; allowWrites?: boolean; deny?: string[] };
 export type Guarded = { context: BrowserContext; blocked: string[]; violations: string[] };
+
+/** 동일 로그인·뷰포트 조건을 비교한다. 반환한 값은 실행 중 메모리에서만 비교한다. */
+export async function screenContext(page: Page): Promise<string | undefined> {
+  const url = page.url();
+  try {
+    const cookies = (await page.context().cookies(url)).map(c => JSON.stringify([c.name, c.value, c.domain, c.path])).sort();
+    const local = await page.evaluate(() => {
+      const entries = (s: Storage) => Object.keys(s).sort().map(k => [k, s.getItem(k)]);
+      return [location.href, innerWidth, innerHeight, scrollX, scrollY, entries(localStorage), entries(sessionStorage)];
+    });
+    if (url === local[0]) return JSON.stringify([cookies, local]);
+  } catch { /* 같은 조건을 확인할 수 없으면 재현을 확정하지 않는다. */ }
+}
 
 /**
  * 정책을 강제하는 브라우저 컨텍스트를 연다. 허용 origin 밖 요청(읽기 전용 정적 자원 제외)과 권한 없는 쓰기 요청은 막고(blocked),
@@ -596,7 +610,14 @@ export type AuditFinding = { kind: 'unnamed-control' | 'covered-control' | 'hori
   level: 'ui_defect' | 'improvement';
   /** 재점검 때 같은 문제인지 가르는 대상 식별(역할·요소). 개수·폭 같은 측정값은 넣지 않는다 */
   target: string;
+  pair?: { subject: string | null; blocker: string | null; size: [number, number]; scroll: [number, number]; effect?: 'x' | 'y' | 'xy' };
+  repeat?: 'same-screen' | 'single-measurement';
   detail: string };
+export function auditMatchKey(f: AuditFinding): string | undefined {
+  if (f.kind !== 'covered-control' && f.kind !== 'clipped-text' && f.kind !== 'clipped-content') return JSON.stringify([f.kind, f.viewport, f.target]);
+  const p = f.pair;
+  return p?.subject && p.blocker ? JSON.stringify([f.kind, f.viewport, p.subject, p.blocker, p.size, p.scroll, p.effect]) : undefined;
+}
 export const MOBILE = { width: 390, height: 844 };
 /** 이동 결과가 깨진 페이지인 상태. 권한(401·403)·방식(405) 거절은 로그인 상태나 정책에 따라 정상일 수 있어 세지 않는다 */
 export const BROKEN = (s: number) => s === 404 || s === 410 || s >= 500;
@@ -818,6 +839,24 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       detail: `${role}${u.count > 1 ? ` ${u.count}개` : ''}${u.first ? ` (${u.count > 1 ? '예: ' : ''}${u.first})` : ''}` });
   const measured = await page.evaluate(() => {
     const label = (e: Element) => `${e.tagName.toLowerCase()}${e.getAttribute('role') ? `[role=${e.getAttribute('role')}]` : ''} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
+    const identity = (e: Element) => JSON.stringify([label(e), e.id, e.getAttribute('name'), e.getAttribute('type'),
+      e.getAttribute('class'), e.parentElement?.localName, e.parentElement?.closest('[id]')?.id,
+      (e instanceof HTMLAnchorElement || e instanceof HTMLAreaElement) && e.href]);
+    let identities: Map<string, number> | undefined;
+    const unique = (e: Element) => {
+      if (!identities) {
+        identities = new Map();
+        for (const n of document.body.querySelectorAll('*')) {
+          const key = identity(n);
+          identities.set(key, (identities.get(key) ?? 0) + 1);
+        }
+      }
+      const key = identity(e);
+      return identities.get(key) === 1 ? key : null;
+    };
+    const pair = (e: Element, blocker: Element, effect?: NonNullable<AuditFinding['pair']>['effect']): NonNullable<AuditFinding['pair']> =>
+      ({ subject: unique(e), blocker: unique(blocker), size: [innerWidth, innerHeight], scroll: [scrollX, scrollY], effect });
+    type PairedFinding = { target: string; detail: string; pair: ReturnType<typeof pair> };
     const shown = (e: Element) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
     // 실제로 열린 모달이 있으면 그 뒤는 가려지는 것이 정상이라 모달 안만 본다(모달의 닫기·확인 버튼이 가려진 것은 찾는다).
     const modal = [...document.querySelectorAll('[aria-modal="true"], dialog[open]')].find(shown);
@@ -837,7 +876,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
     });
     // 고정 위치 창 안의 조작 요소(모달 자신의 버튼)는 덮개 아래에 깔려도 결함이다(z-index 오류).
     const inFixedWindow = (e: Element) => fixed.some(w => !backdrops.includes(w) && w.contains(e));
-    const covered: { target: string; detail: string }[] = [];
+    const covered: PairedFinding[] = [];
     // 열린 팝업(WAI-ARIA): 대화상자·메뉴·목록·말풍선, 펼친 버튼(aria-expanded=true)과 그 버튼이 aria-controls로 가리키는 영역.
     // 행동으로 연 메뉴·추천 목록이 바깥 내용을 덮는 것은 일부러 위에 띄운 층이라 결함이 아니다(집터 11/17: 메뉴 열기·검색 추천). 팝업 안끼리 겹치는 것은 계속 찾는다.
     const opened = [...document.querySelectorAll('[aria-expanded=true][aria-controls]')]
@@ -882,10 +921,9 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       }
       const popup = popupOf(hit);
       if (popup && !popup.contains(e)) continue;
-      // 같은 원인(가리는 고정 띠·요소)은 페이지마다 가려진 대상이 달라도 하나로 센다. 대상 식별은 가리는 쪽이고, 가려진 요소는 설명에 붙인다.
-      const by = label(bar && !bar.contains(e) ? bar : hit), had = covered.find(c => c.target === `${by} 아래`);
-      if (had) { if (had.detail.split(', ').length < 3) had.detail = had.detail.replace(' 를 ', `, ${label(e)} 를 `); continue; }
-      covered.push({ target: `${by} 아래`, detail: `${label(e)} 를 ${label(hit)} 가 가림` });
+      // 재확인은 가려진 요소와 실제 클릭을 받은 요소로 한다. 보고서가 같은 덮개로 묶을 때는 표시 이름을 쓴다.
+      const by = label(bar && !bar.contains(e) ? bar : hit);
+      covered.push({ target: `${by} 아래`, detail: `${label(e)} 를 ${label(hit)} 가 가림`, pair: pair(e, hit) });
     }
     // 글자 대비: 자기 글자가 있는 보이는 요소의 글자색과 실제 배경색(위로 올라가며 처음 만나는 불투명 배경). 배경 이미지·투명도가 끼면 계산할 수 없어 뺀다.
     // shortcut: 2:1 미만(사실상 읽을 수 없음)만 찾는다. AA 4.5:1 기준 개선 제안은 결과가 넘쳐 넣지 않았다.
@@ -935,9 +973,10 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
     }
     // 작은 세로 스크롤 영역 아래로 잘린 조작 요소: 터치 화면에서는 스크롤 막대가 보이지 않아 있는지 모르기 쉽다. 안쪽 영역만 세고 바깥 영역은 건너뛴다.
     // shortcut: 세로만 본다. 가로로 넘기는 칩·캐러셀은 의도한 것이 많아 넣지 않았다.
-    const cut: { target: string; detail: string }[] = [];
+    const cut: PairedFinding[] = [];
+    let cutContainers = 0;
     for (const c of document.body.querySelectorAll('*')) {
-      if (cut.length >= 3 || !/auto|scroll/.test(getComputedStyle(c).overflowY) || c.scrollHeight <= c.clientHeight + 4) continue;
+      if (cutContainers >= 3 || !/auto|scroll/.test(getComputedStyle(c).overflowY) || c.scrollHeight <= c.clientHeight + 4) continue;
       const cr = c.getBoundingClientRect();
       if (cr.height < 40 || cr.height > innerHeight * 0.5 || cr.top >= innerHeight || cr.bottom <= 0) continue;
       const hidden = [...c.querySelectorAll('a[href], button, summary, [role=button], [role=link], [role=tab], [role=menuitem]')].filter(e => {
@@ -945,8 +984,9 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
         // 절반 넘게 영역 아래로 나간 것(마지막 항목이 반쯤 걸친 것 포함, email 모바일 라벨 11/5)
         return r.width > 0 && r.height > 0 && r.bottom - cr.bottom > r.height / 2 && getComputedStyle(e).visibility !== 'hidden';
       });
-      if (hidden.length && !cut.some(x => x.target === label(c)))
-        cut.push({ target: label(c), detail: `${label(c)} 아래로 조작 요소 ${hidden.length}개가 잘려 안을 스크롤해야 보임, 예: ${label(hidden[0])}` });
+      if (!hidden.length) continue;
+      cutContainers++;
+      for (const e of hidden) cut.push({ target: label(c), detail: `${label(c)} 아래로 ${label(e)} 가 잘려 안을 스크롤해야 보임`, pair: pair(e, c, 'y') });
     }
     // 채워지지 않은 값: 화면 글자나 같은 사이트 링크 주소에 프로그램 값이 그대로 찍힌 것(undefined, NaN, [object Object], 템플릿 {{이름}}).
     // 링크 주소는 경로·쿼리 조각이 통째로 그 값일 때만 본다(null 포함). 코드·입력칸 안의 글자는 사용자 내용일 수 있어 뺀다.
@@ -973,7 +1013,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
     }
     // 잘린 글자: 자기 글자가 있는 요소가 overflow hidden·clip인데 내용이 상자보다 커서 말줄임(…)·줄 수 제한 표시 없이 잘림.
     // 화면 읽기 전용 숨김(1px 상자)은 뺀다. shortcut: 조상 상자에 잘린 경우는 캐러셀 등 의도한 것이 많아 보지 않는다.
-    const clippedText: string[] = [];
+    const clippedText: PairedFinding[] = [];
     for (const e of document.body.querySelectorAll('*')) {
       if (clippedText.length >= 5) break;
       if (![...e.childNodes].some(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent ?? ''))) continue;
@@ -986,7 +1026,8 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       const lines = [...e.childNodes].filter(n => n.nodeType === 3 && /[\p{L}\p{N}]/u.test(n.textContent ?? '')).flatMap(n => { const g = document.createRange(); g.selectNodeContents(n); return [...g.getClientRects()]; });
       const wide = hides(s.overflowX) && s.textOverflow !== 'ellipsis' && lines.some(l => l.right > box.right + 2 || l.left < box.left - 2);
       const tall = hides(s.overflowY) && (s as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp === 'none' && lines.some(l => l.bottom > box.bottom + 2 || l.top < box.top - 2);
-      if (wide || tall) clippedText.push(`${label(e)} (${wide ? '가로' : '세로'}로 잘림)`);
+      if (wide || tall) clippedText.push({ target: 'text', detail: `${label(e)} 글자가 말줄임 표시 없이 잘림 (${wide && tall ? '가로·세로' : wide ? '가로' : '세로'})`,
+        pair: pair(e, e, wide && tall ? 'xy' : wide ? 'x' : 'y') });
     }
     const sw = document.documentElement.scrollWidth;
     let widest = '';
@@ -995,9 +1036,13 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       for (const e of document.body.querySelectorAll('*')) { const r = e.getBoundingClientRect(); if (r.right > max + 1 && r.width > 0) { max = r.right; widest = label(e); } }
     }
     return { covered, low, invisible, cut, raw, clippedText, overflow: sw > innerWidth + 1 ? `페이지 폭 ${sw}px > 화면 ${innerWidth}px${widest ? `, 가장 넓게 나간 요소 ${widest}` : ''}` : '' };
-  }).catch(() => ({ covered: [] as { target: string; detail: string }[], low: [] as string[], invisible: [] as { target: string; detail: string; x: number; y: number }[], cut: [] as { target: string; detail: string }[], raw: [] as string[], clippedText: [] as string[], overflow: '' }));
-  if (measured.clippedText.length) out.push({ kind: 'clipped-text', viewport, level: 'ui_defect', target: 'text',
-    detail: `글자 ${measured.clippedText.length}곳이 말줄임 표시 없이 잘림, 예: ${measured.clippedText.slice(0, 3).join(', ')}` });
+  }).catch(() => ({ covered: [], low: [], invisible: [], cut: [], raw: [], clippedText: [], overflow: '' }));
+  // 재식별 비교에만 쓰는 원본 속성은 화면 점검 기록에 남기지 않는다.
+  for (const { pair } of [...measured.covered, ...measured.cut, ...measured.clippedText]) {
+    if (pair.subject) pair.subject = createHash('sha256').update(pair.subject).digest('hex');
+    if (pair.blocker) pair.blocker = createHash('sha256').update(pair.blocker).digest('hex');
+  }
+  for (const c of measured.clippedText) out.push({ kind: 'clipped-text', viewport, level: 'ui_defect', ...c });
   // 같은 글자가 모바일에서 또 나오므로 데스크톱에서만 센다.
   if (viewport === 'desktop' && measured.raw.length) out.push({ kind: 'unrendered-value', viewport, level: 'ui_defect', target: 'text',
     detail: `채워지지 않은 값 ${measured.raw.length}곳, 예: ${measured.raw.slice(0, 3).join(', ')}` });

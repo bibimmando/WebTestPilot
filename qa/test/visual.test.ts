@@ -13,22 +13,92 @@ import { buildReport, renderHtml } from '../src/report.ts';
 import { writeFileSync } from 'node:fs';
 import { Budget, IMAGE_TOKENS, PRICES } from '../src/agent.ts';
 import { validate, criteriaOf, type Plan, type Pinned } from '../src/plan.ts';
-import { checkAssessment, decide, judgeVisual, replayResult } from '../src/visual.ts';
+import { checkAssessment, decide, judgeVisual, replayResult, replayVisual } from '../src/visual.ts';
 import type { RunResult } from '../src/run.ts';
 import type { Verdict } from '../src/triage.ts';
 import { mkdirSync } from 'node:fs';
 
 let server: Server | undefined;
 let origin = '';
+const opens = new Map<string, number>();
 before(async () => {
   server = createServer(async (req, res) => {
     res.setHeader('content-type', 'text/html; charset=utf-8');
-    try { res.end(await readFile(new URL(`./fixtures${new URL(req.url!, 'http://x').pathname}`, import.meta.url))); } catch { res.statusCode = 404; res.end(); }
+    try {
+      const url = new URL(req.url!, 'http://local');
+      let html = await readFile(new URL(`./fixtures${url.pathname}`, import.meta.url), 'utf8');
+      const seen = opens.get(url.href) ?? 0;
+      opens.set(url.href, seen + 1);
+      if (seen && url.searchParams.has('transient')) html = html.replace('height:80px', 'height:2px');
+      if (seen && url.searchParams.has('replace-after-first')) html = html.replace("location.search === '?replacement'", 'true');
+      res.end(html);
+    } catch { res.statusCode = 404; res.end(); }
   });
   await new Promise<void>(r => server!.listen(0, '127.0.0.1', r));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 after(() => { server?.close(); });
+
+test('촬영 기하: 문서 넘침·조상 잘림·부분 글자 가림·포인터 가로채기를 보존하고 인접 요소·내부 스크롤·교체 대상을 보류한다', async () => {
+  const plan = overlapPlan('/geometry.html?replace-after-first', '여름 공연 일정');
+  const check = plan.scenarios[0].checks[0];
+  delete check.target;
+  check.expected = ['문서가 가로로 넘치지 않는다', '편성표 글줄이 잘리지 않는다', '고정 안내가 제목을 가리지 않는다',
+    '편성 보기가 다른 요소에 덮여도 클릭이 가로채이지 않는다', '글자 대비가 충분하다'].map((t, i) => `${i + 1}. ${t}`).join('\n');
+  const out = fileURLToPath(new URL(`../runs/test-visual-geometry-${Date.now()}`, import.meta.url));
+  const runs = [];
+  for (const [name, query] of [['first', '?replace-after-first'], ['normal', '?normal'], ['replacement', '?replace-after-first']]) {
+    const url = `${origin}/geometry.html${query}`;
+    const variant: Plan = { ...plan, scenarios: [{ ...plan.scenarios[0], start: { url } }] };
+    runs.push(await runPlan({ plan: variant, policy: { origins: [origin] }, runDir: join(out, name), timeoutMs: 1500 }));
+  }
+  const [broken, normal, replacement] = runs;
+  const boxes = [{ x: 1269, y: 272, width: 10, height: 10 }, { x: 111, y: 115, width: 14, height: 10 },
+    { x: 30, y: 34, width: 35, height: 6 }, { x: 70, y: 195, width: 20, height: 10 }];
+  const kinds = ['horizontal-overflow', 'text-clip', 'text-cover', 'control-cover'];
+  const send = async (req: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> => {
+    const prompt = (req.messages[0].content as Anthropic.ContentBlockParam[]).find(b => b.type === 'text')?.text ?? '';
+    const tool = req.tools![0] as Anthropic.Tool;
+    const name = tool.name;
+    if (name === 'visual_assessment') {
+      const { criteria } = tool.input_schema.properties as Record<string, {
+        items: { properties: { layout_claim: { anyOf: { type: string; enum?: string[] }[] } } };
+      }>;
+      const [layout, none] = criteria.items.properties.layout_claim.anyOf;
+      assert.equal(layout.type, 'string');
+      assert.deepEqual(layout.enum?.toSorted(), [...kinds, 'overlap'].sort());
+      assert.deepEqual(none, { type: 'null' });
+    }
+    const id = (kind: string) => prompt.match(new RegExp(`^(G[0-9]+) ${kind} `, 'm'))?.[1] ?? 'G999';
+    const input = name === 'visual_assessment' ? { blocks_use: true, summary: '화면 조건 불일치', criteria: [
+      ...kinds.map((kind, i) => ({ n: i + 1, status: 'unmet', evidence: check.expected!.split('\n')[i], evidence_box: boxes[i],
+        layout_claim: kind, geometry_id: id(kind), blocks_use: true })),
+      { n: 5, status: 'unmet', evidence: '회색 글자가 배경과 구별되지 않음', evidence_box: null, layout_claim: null, geometry_id: null, blocks_use: false },
+    ] } : { criteria: [...kinds, 'contrast'].map((kind, i) => ({ n: i + 1, same: 'yes', evidence: '같은 화면 문제가 다시 보임',
+      evidence_box: boxes[i] ?? null, geometry_id: kind === 'contrast' ? null : id(kind) })) };
+    return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
+      content: [{ type: 'tool_use', id: 'tu', name, input }], usage: { input_tokens: 100, output_tokens: 100 } } as unknown as Anthropic.Message;
+  };
+  const assess = async (run: RunResult) => {
+    const v = { id: check.id, scenario: 'S1', kind: 'check', requirements: [], observed: 'visual_pending', class: 'needs_visual' } as Verdict;
+    await judgeVisual({ plan, run, verdicts: [v], send, model: 'claude-sonnet-5-5', budget: new Budget(1), logDir: 'triage' });
+    return v;
+  };
+  const shot = broken.scenarios[0].checks[0].visual!;
+  assert.ok(shot.geometry && existsSync(join(broken.runDir, shot.geometry)), '촬영 기하를 이미지에 연결한다');
+  const v = await assess(broken);
+  assert.deepEqual(v.visual?.assessment?.criteria.map(c => c.status), Array(5).fill('unmet'));
+  const overflowBox = boxes[0];
+  boxes[0] = { ...overflowBox, y: 530 };
+  const unrelated = await assess(broken);
+  assert.deepEqual(unrelated.visual?.assessment?.criteria.map(c => c.status), ['unknown', 'unmet', 'unmet', 'unmet', 'unmet']);
+  boxes[0] = overflowBox;
+  const good = await assess(normal);
+  assert.deepEqual(good.visual?.assessment?.criteria.map(c => c.status), ['unknown', 'unknown', 'unknown', 'unknown', 'unmet']);
+  await replayVisual({ plan, first: broken, again: replacement, verdicts: [v], send, model: 'claude-sonnet-5-5', budget: new Budget(1), logDir: 'triage' });
+  assert.deepEqual(v.visual?.replay?.criteria?.map(c => c.same), ['yes', 'yes', 'yes', 'unknown', 'yes']);
+  assert.equal(v.reproduction, 'reproduced', '교체된 조건에 영향받지 않고 확인된 위반을 유지한다');
+});
 
 const rule = { kind: 'inferred' as const, rule: 'content-readable', quote: '고정 머리말 아래의 첫 제목이 읽혀야 한다' };
 
@@ -47,9 +117,10 @@ test('시각 판정 결정: 하나라도 판단 불가면 증거 부족, 위반�
   assert.equal(criteriaOf('제목이 보인다\n메뉴가 가리지 않는다'), undefined, '여러 줄이면 번호가 필요하다');
 });
 
-test('시각 재현 결과: 위반 조건이 모두 다시 보여야 재현됨, 모두 사라져야 재현 안 됨, 섞이면 판단 불가', () => {
+test('시각 재현 결과: 재현한 위반을 유지하고 모두 사라지면 재현 안 됨, 재현을 확인하지 못하면 판단 불가', () => {
   const r = (...s: ('yes' | 'no' | 'unknown')[]) => replayResult({ criteria: s.map((same, i) => ({ n: i + 1, same, evidence: '재현 화면에서 본 것' })) }).reproduction;
-  assert.deepEqual([r('yes', 'yes'), r('no', 'no'), r('yes', 'no'), r('yes', 'unknown')], ['reproduced', 'flaky', 'reproduction_inconclusive', 'reproduction_inconclusive']);
+  assert.deepEqual([r('yes', 'yes'), r('no', 'no'), r('yes', 'no'), r('yes', 'unknown'), r('no', 'unknown')],
+    ['reproduced', 'flaky', 'reproduced', 'reproduced', 'reproduction_inconclusive']);
 });
 
 test('시각 판정: 화면이 멈추기 전 촬영은 모델을 부르지 않고 증거 부족으로 둔다', async () => {
@@ -100,10 +171,15 @@ function fakeVisual(o: { verdict: 'unmet' | 'met' | 'unknown'; replay: 'yes' | '
   const send = async (req: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> => {
     const tool = req.tools![0] as Anthropic.Tool;
     const user = req.messages[0].content as Anthropic.ContentBlockParam[];
+    const prompt = user.find(b => b.type === 'text')?.text ?? '';
+    const geometry_id = prompt.match(/^(G\d+) text-cover h1 /m)?.[1] ?? null;
+    const evidence_box = { x: 16, y: 29, width: 25, height: 12 };
     seen.push({ tool: tool.name, images: user.filter(b => b.type === 'image').length });
-    const input = tool.name === 'replay_assessment' ? { criteria: [{ n: 1, same: o.replay, evidence: '재현 화면에서도 제목 윗부분이 머리말에 덮여 있음' }] }
+    const input = tool.name === 'replay_assessment' ? { criteria: [{ n: 1, same: o.replay, geometry_id, evidence_box,
+      evidence: o.replay === 'yes' ? '재현 화면에서도 제목 윗부분이 머리말에 덮여 있음' : '재현 화면에서 제목이 머리말 아래 온전히 보임' }] }
       : req.messages.length === 1 ? { criteria: [], blocks_use: true, summary: '번호 누락' }
-      : { criteria: [{ n: 1, status: o.verdict, evidence: '제목 윗부분이 검은 머리말 띠에 덮여 글자 일부가 안 보임' }], blocks_use: true, summary: '고정 머리말이 제목을 덮음' };
+      : { criteria: [{ n: 1, status: o.verdict, evidence: '제목 윗부분이 검은 머리말 띠에 덮여 글자 일부가 안 보임',
+        geometry_id, evidence_box, layout_claim: 'text-cover', blocks_use: true }], blocks_use: true, summary: '고정 머리말이 제목을 덮음' };
     return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
       content: [{ type: 'tool_use', id: `tu${seen.length}`, name: tool.name, input }],
       usage: { input_tokens: 2000, output_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as unknown as Anthropic.Message;
@@ -144,10 +220,12 @@ test('비밀번호 가림 사진에서 최초·재현 증거를 걸러도 가림
     const send = async (req: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> => {
       requests.push(req);
       const name = (req.tools![0] as Anthropic.Tool).name;
+      const prompt = (req.messages[0].content as Anthropic.ContentBlockParam[]).find(b => b.type === 'text')?.text ?? '';
+      const geometry_id = prompt.match(/^(G\d+) text-cover h1 /m)?.[1] ?? null;
       const masked = { status: 'unmet', evidence: '자홍색 사각형이 비밀번호 칸을 덮고 있음', evidence_box: inside, blocks_use: true };
-      const input = name === 'replay_assessment' ? { criteria: [{ n: 1, same: 'yes', evidence: '재현 화면에도 같은 가림이 보임', evidence_box: replayBox }] }
+      const input = name === 'replay_assessment' ? { criteria: [{ n: 1, same: 'yes', evidence: '재현 화면에도 같은 가림이 보임', evidence_box: replayBox, geometry_id }] }
         : { criteria: [firstBox === null ? { n: 1, status: 'unknown', evidence: '', evidence_box: null, blocks_use: false }
-          : { n: 1, status: 'unmet', evidence: '제목 윗부분이 머리말에 덮여 있음', evidence_box: firstBox, blocks_use: mode !== 'nonblocking-overlap' },
+          : { n: 1, status: 'unmet', evidence: '제목 윗부분이 머리말에 덮여 있음', evidence_box: firstBox, geometry_id, layout_claim: 'text-cover', blocks_use: mode !== 'nonblocking-overlap' },
         { n: 2, ...masked }], blocks_use: true, summary: '겹침 발생' };
       return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
         content: [{ type: 'tool_use', id: 'tu', name, input }], usage: { input_tokens: 100, output_tokens: 100 } } as unknown as Anthropic.Message;
@@ -199,12 +277,13 @@ for (const c of [
   // cli와 같은 폴더 모양: 실행 결과(plan.json)와 run/·repro/
   const out = fileURLToPath(new URL(`../runs/test-visual-${c.verdict}-${c.replay}-${Date.now()}`, import.meta.url));
   const runDir = join(out, 'run');
-  const run = await runPlan({ plan: overlapPlan(), policy: { origins: [origin] }, runDir, timeoutMs: 1500 });
+  const plan = overlapPlan(c.replay === 'no' ? '/overlap.html?transient' : '/overlap.html');
+  const run = await runPlan({ plan, policy: { origins: [origin] }, runDir, timeoutMs: 1500 });
   const r = run.scenarios[0].checks[0];
   assert.equal(r.status, 'visual_pending', JSON.stringify(r));
   assert.ok(r.visual && existsSync(join(runDir, r.visual.image)) && r.visual.box, '촬영 이미지와 대상 위치를 남긴다');
   const send = fakeVisual(c);
-  const j = await judge({ plan: overlapPlan(), run, send, model: 'claude-sonnet-5-5', budget: new Budget(5), reproduceDir: join(out, 'repro') });
+  const j = await judge({ plan, run, send, model: 'claude-sonnet-5-5', budget: new Budget(5), reproduceDir: join(out, 'repro') });
   const v = j.verdicts.find(x => x.id === 'S1.C1')!;
   assert.equal(v.system?.level, c.level, JSON.stringify(v));
   assert.equal(v.reproduction, c.reproduction);
@@ -213,7 +292,7 @@ for (const c of [
   if (c.verdict === 'unmet') assert.deepEqual(send.seen[2], { tool: 'replay_assessment', images: 2 }, '재현은 최초·재현 이미지 두 장을 함께 본다');
   else assert.equal(send.seen.length, 2, '후보가 아니면 재현하지 않는다');
   if (c.level !== 'ui_defect') return;
-  writeFileSync(join(out, 'plan.json'), JSON.stringify(overlapPlan()));
+  writeFileSync(join(out, 'plan.json'), JSON.stringify(plan));
   const rep = buildReport(out);
   assert.deepEqual([rep.visual.map(x => [x.id, x.level]), rep.bugs.length], [[['S1.C1', 'ui_defect']], 0], '시각 위반은 버그와 따로 센다');
   assert.deepEqual(rep.visual[0].visual?.criteria.map(x => x.status), ['unmet']);

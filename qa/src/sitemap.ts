@@ -1,7 +1,7 @@
 // ① 사이트 지도 (AI 없음). 시작 URL에서 같은 origin 링크를 GET으로만 따라가며 페이지를 모으고, URL 모양으로 템플릿을 묶는다.
 // 템플릿은 대화를 나누고 보고서의 범위를 표시하는 단위다. "사이트 전체"라고 주장하지 않도록 방문하지 못한 링크도 남긴다.
 import type { Page, Request } from 'playwright';
-import { auditPage, backAudit, focusAudit, inputAudit, settle, BROKEN, hashRoute, MOBILE, type AuditFinding, type Policy } from './browser.ts';
+import { auditMatchKey, auditPage, backAudit, focusAudit, inputAudit, screenContext, settle, BROKEN, hashRoute, MOBILE, type AuditFinding, type Policy } from './browser.ts';
 
 /** anon: 로그인하지 않았을 때만 열리는 페이지 종류(로그인 실행에서 따로 모음). 이 종류의 대화와 시나리오는 로그인하지 않은 상태로 돈다 */
 export type Template = { key: string; pages: string[]; anon?: boolean };
@@ -167,7 +167,7 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
   const known = new Set(queue);
   const visited: string[] = [];
   const failed: string[] = [];
-  const found = new Map<string, { findings: AuditFinding[]; ready: boolean }>();
+  const found = new Map<string, Awaited<ReturnType<typeof audit>> & { ready: boolean; state?: string }>();
   const auditErrors: string[] = [];
   const from = new Map<string, { page: string; text: string }>();
   const broken: { url: string; status: number }[] = [];
@@ -230,7 +230,12 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
       .filter({ visible: true }).count().catch(() => 0);
     // 점검은 덧붙인 기능이다. 실패해도 사이트 지도 수집은 계속하고 그 페이지를 점검 미완료로 남긴다.
     if (o.audit) {
-      try { found.set(url, { findings: await audit(page, o.timeoutMs, !!policy.allowWrites), ready }); }
+      try {
+        const state = await screenContext(page);
+        const measured = await audit(page, o.timeoutMs, !!policy.allowWrites);
+        found.set(url, { ...measured, ready, state });
+        if (!measured.mobileReady) auditErrors.push(`${url}: 화면 크기를 바꾼 뒤 모바일 화면이 안정되지 않음`);
+      }
       catch (e) { auditErrors.push(`${url}: ${String((e as Error)?.message ?? e).split('\n')[0]}`); }
     }
     const shown = await pageInfo(page);
@@ -271,17 +276,25 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
   const misdirected = misdirectedLinks(structure, heads, urlScheme(all));
   // 발견이 있는 페이지는 새로 열어 한 번 더 점검한다. 두 번 다 나온 것만 재현된 것으로 본다.
   const auditResult: NonNullable<SiteMap['audit']> = [];
-  for (const [url, { findings, ready }] of found) {
+  for (const [url, { findings, ready, state, mobileReady }] of found) {
     if (!findings.length) continue;
-    let again: AuditFinding[] = [];
-    let readyAgain = false;
-    try { await page.goto(url, { timeout: o.timeoutMs * 3 }); readyAgain = await settle(page, o.timeoutMs); again = await audit(page, o.timeoutMs, !!policy.allowWrites); }
+    const seen = new Set<string>();
+    try {
+      const timeout = o.timeoutMs * 3;
+      const opened = await page.goto(url, { timeout });
+      // 해시가 같은 문서의 이동으로 처리되면 화면을 새로 열어 독립 재현한다.
+      const response = opened ?? await page.reload({ timeout });
+      const readyAgain = response !== null && await settle(page, o.timeoutMs);
+      if (ready && readyAgain && state !== undefined && state === await screenContext(page)) {
+        const again = await audit(page, o.timeoutMs, !!policy.allowWrites);
+        for (const f of again.findings) {
+          const key = auditMatchKey(f);
+          if (key && (f.viewport !== 'mobile' || mobileReady && again.mobileReady)) seen.add(key);
+        }
+      }
+    }
     catch { /* 다시 열지 못하면 확인되지 않은 것으로 남긴다 */ }
-    // 같은 문제인지는 대상 식별로만 가른다. 개수·폭 같은 측정값이 조금 바뀌어도 같은 문제다.
-    const key = (f: AuditFinding) => `${f.kind}|${f.viewport}|${f.target}`;
-    const seen = new Set(again.map(key));
-    // 로딩 중인 화면(덮개가 버튼을 가리는 등)에서 나온 발견은 두 번 나와도 확인됨으로 두지 않는다.
-    auditResult.push({ url, findings: findings.map(f => ({ ...f, confirmed: ready && readyAgain && seen.has(key(f)) })) });
+    auditResult.push({ url, findings: findings.map(f => ({ ...f, confirmed: seen.has(auditMatchKey(f) ?? '') })) });
   }
   // 일시적인 서버 오류를 결함으로 단정하지 않도록 한 번 더 요청한다(GET, 같은 컨텍스트 쿠키).
   const brokenResult: NonNullable<SiteMap['broken']> = [];
@@ -478,19 +491,21 @@ async function menuLinks(page: Page, url: string, timeoutMs: number): Promise<{ 
  * 데스크톱 크기로 점검한 뒤 모바일 폭으로 바꿔 다시 점검하고 원래 크기로 돌린다. 원래 크기를 모르면 되돌릴 수 없어 모바일은 보지 않는다.
  * 이름 없는 요소는 데스크톱에서 센 역할을 모바일에서 다시 세지 않는다(모바일에서만 나타난 것만 더한다).
  */
-async function audit(page: Page, timeoutMs: number, send = false): Promise<AuditFinding[]> {
+async function audit(page: Page, timeoutMs: number, send = false): Promise<{ findings: AuditFinding[]; mobileReady: boolean }> {
   const size = page.viewportSize();
   const out = [...await auditPage(page, 'desktop'), ...await focusAudit(page)];
+  let mobileReady = true;
   // 입력 점검은 칸을 채우고 제출하므로 마지막에 하고, 페이지를 다시 연다.
-  if (!size) return [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)];
-  try {
-    await page.setViewportSize(MOBILE);
-    await settle(page, timeoutMs);
-    out.push(...await auditPage(page, 'mobile', new Set(out.filter(f => f.kind === 'unnamed-control').map(f => f.target))));
-  } finally {
-    await page.setViewportSize(size);
-    // 반응형 화면이 원래 크기로 다시 그려진 뒤 링크를 모은다.
-    await settle(page, timeoutMs);
+  if (size) {
+    try {
+      await page.setViewportSize(MOBILE);
+      mobileReady = await settle(page, timeoutMs);
+      out.push(...await auditPage(page, 'mobile', new Set(out.filter(f => f.kind === 'unnamed-control').map(f => f.target))));
+    } finally {
+      await page.setViewportSize(size);
+      // 반응형 화면이 원래 크기로 다시 그려진 뒤 링크를 모은다.
+      await settle(page, timeoutMs);
+    }
   }
-  return [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)];
+  return { findings: [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)], mobileReady };
 }

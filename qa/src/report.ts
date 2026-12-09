@@ -10,9 +10,11 @@ import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright';
 import type { Plan, Check, Observation, ObservationStep } from './plan.ts';
 import { REPRO_REASON_TEXT, systemGroup, systemVerdict, type Judgment, type Verdict, type SystemLevel } from './triage.ts';
+import { visualBlocksUse } from './visual.ts';
 import type { RunResult } from './run.ts';
 import type { SiteMap } from './sitemap.ts';
-import { MOBILE, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
+import { MOBILE, auditMatchKey, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
+import { RESOURCE_TEXT, scoredObservation } from './resource-observation.ts';
 import { lostReturnLinks, pathOf } from './sitemap.ts';
 import { covers, maskPasswordLines } from './explore.ts';
 import { siteStructure } from './structure.ts';
@@ -47,7 +49,8 @@ export type ReportItem = {
   /** 이 항목의 실패 시점 증거 수집 실패. 촬영 실패는 사이트 결함이 아니다 */
   captureErrors?: string[];
   /** 시각 검사: 조건마다 판정 AI의 답과 근거, 조작을 막는지 */
-  visual?: { criteria: { text: string; status?: string; evidence?: string }[]; blocksUse?: boolean; decision?: string };
+  visual?: { criteria: { text: string; status?: string; evidence?: string; replay?: { same: 'yes' | 'no' | 'unknown'; evidence: string } }[];
+    blocksUse?: boolean; decision?: string };
   /** 버그 유형(코드 분류, AI 없음)과 근거. 판정·등급은 바꾸지 않고 보고서 집계·묶음에만 쓴다(bugTypeOf) */
   bugType?: { type: BugType; basis: string };
 };
@@ -400,13 +403,14 @@ export function buildReport(dir: string): Report {
         ...(v.reproductionReason ? { reasonCode: v.reproductionReason, reasonName: REPRO_REASON_TEXT[v.reproductionReason] } : {}),
         ...(v.reproductionDetail ? { reason: v.reproductionDetail } : {}),
         // 재실행 폴더(repro/)에 같은 항목의 증거가 있으면 연결한다. 재현 판정을 따라가 확인할 수 있게 한다.
-        ...(() => { const e = ['png', 'aria.txt', 'visual.png'].map(x => `${judgment.reproduceDir ?? 'repro'}/evidence/${v.id}.${x}`).filter(p => existsSync(join(dir, p))); return e.length ? { evidence: e } : {}; })() } } : {}),
+        ...(() => { const e = ['png', 'aria.txt', 'visual.png', 'visual.geometry.json'].map(x => `${judgment.reproduceDir ?? 'repro'}/evidence/${v.id}.${x}`).filter(p => existsSync(join(dir, p))); return e.length ? { evidence: e } : {}; })() } } : {}),
       evidence: [...(res?.evidence ?? []), ...(stepEvidence ?? [])].map(e => `run/${e}`),
       ...(v.captureErrors ? { captureErrors: v.captureErrors } : {}),
       ...(v.visual ? { visual: { criteria: v.visual.criteria.map((text, i) => {
         const a = v.visual!.assessment?.criteria.find(x => x.n === i + 1);
-        return { text, ...(a ? { status: a.status, evidence: a.evidence } : {}) };
-      }), ...(v.visual.assessment ? { blocksUse: v.visual.assessment.blocks_use } : {}), ...(v.visual.decision ? { decision: v.visual.decision } : {}) } } : {}),
+        const r = v.visual!.replay?.criteria?.find(x => x.n === i + 1);
+        return { text, ...(a ? { status: a.status, evidence: a.evidence } : {}), ...(r ? { replay: { same: r.same, evidence: r.evidence } } : {}) };
+      }), ...(v.visual.assessment ? { blocksUse: visualBlocksUse(v.visual) } : {}), ...(v.visual.decision ? { decision: v.visual.decision } : {}) } } : {}),
       bugType: bugTypeOf(c, s.steps, plan.targets, !!v.visual, s.checks),
     };
   };
@@ -418,7 +422,7 @@ export function buildReport(dir: string): Report {
   const items = verdicts.map(item);
   const verdictChanges = items.flatMap(({ id, storedLevel, level }) => storedLevel && storedLevel !== level ? [{ id, storedLevel, level }] : []);
   const of = (...levels: SystemLevel[]) => items.filter(x => levels.includes(x.level));
-  const observations: Report['observations'] = (plan.observations ?? []).map(o => {
+  const observations: Report['observations'] = (plan.observations ?? []).map(scoredObservation).map(o => {
     const ids = [...new Set(o.note.match(/\bS\d+\b/g) ?? [])].filter(id => o.kind === 'bug' || scenarioOf.has(id));
     const linked = ids.length ? { ...o, checkedBy: ids } : o;
     if (o.kind !== 'bug') return linked;
@@ -460,7 +464,11 @@ export function buildReport(dir: string): Report {
   const incompleteReasons: string[] = [...new Set(templates.filter(t => !t.conversations.some(c => c.planned))
     .map(t => `${t.template}: ${t.conversations.map(c => `${c.stop}${c.detail ? ` (${c.detail})` : ''}`).join(', ') || '대화 없음'}`))];
   const signals = judgment.errorSignals ?? [];
-  const audit: AuditItem[] = (explore.sitemap?.audit ?? []).flatMap(a => a.findings.map(f => ({ ...f, page: a.url })));
+  const audit: AuditItem[] = (explore.sitemap?.audit ?? []).flatMap(a => a.findings.map(f => {
+    const keyed = auditMatchKey(f);
+    return { ...f, page: a.url, confirmed: f.confirmed && !!keyed,
+      detail: keyed ? f.detail : `${f.detail} (대상과 경계를 유일하게 다시 찾을 단서 부족)` };
+  }));
   for (const b of explore.sitemap?.broken ?? []) audit.push({ kind: 'broken-link', viewport: 'desktop', level: 'ui_defect', target: b.url, page: b.from, confirmed: b.confirmed,
     detail: `"${b.text || '(글자 없음)'}" 링크 → ${new URL(b.url).pathname}${new URL(b.url).search}${hashRoute(new URL(b.url))} 가 ${b.status}` });
   // 링크 이름과 도착 페이지 불일치: 링크의 실제 주소와 도착 페이지 제목을 비교한 결정적 결과라 확인됨으로 둔다(AI 없음).
@@ -471,14 +479,23 @@ export function buildReport(dir: string): Report {
   // 저장된 사이트 구조(수집한 페이지의 링크)로 계산하므로 지난 실행도 보고서를 다시 만들면 나온다.
   for (const m of lostReturnLinks(explore.sitemap?.structure ?? {})) audit.push({ kind: 'return-lost', viewport: 'desktop', level: 'ui_defect', target: m.to, page: m.from, confirmed: true,
     detail: `"${m.text.trim()}" 링크 → ${route(m.to)}: 이 페이지 주소의 ${m.key}=${m.kept}를 ${m.key}=${m.sent}로 바꿔 넘긴다` });
-  // 실행 중 행동 뒤 화면 점검: 시작 화면에 없던 문제가 그 행동 뒤에 두 번 다 나온 것(확인됨). 같은 페이지·같은 대상은 한 번만 센다.
+  // 같은 탭에서 두 번 보인 화면 영향은 독립 재현이 없는 행동 뒤 관측으로 남긴다.
   for (const r of results.scenarios) for (const a of r.audits ?? []) {
     const s = scenarioOf.get(r.id);
     const st = s?.steps.find(x => x.id === a.after);
     if (!s) continue;
+    const step = r.steps.find(x => x.id === a.after);
     for (const f of a.findings) {
-      if (audit.some(x => x.kind === f.kind && x.viewport === f.viewport && x.target === f.target && x.page === s.start.url)) continue;
-      audit.push({ ...f, page: s.start.url, confirmed: true, detail: `${st ? `"${stepText(st)}" 뒤: ` : ''}${f.detail}` });
+      // 주 문서의 응답 상태는 auditPage의 화면 추정과 별개의 이동 증거다.
+      if (f.kind === 'broken-link') {
+        const page = step?.urlBefore ?? s.start.url;
+        if (!audit.some(x => x.confirmed && x.kind === f.kind && x.target === f.target && x.page === page))
+          audit.push({ ...f, page, confirmed: true, detail: `${st ? `"${stepText(st)}" 뒤: ` : ''}${f.detail}` });
+        continue;
+      }
+      const repeat = f.repeat === 'single-measurement' ? '한 번 관측' : '동일 화면 지속';
+      audit.push({ ...f, page: a.url ?? step?.url ?? s.start.url, confirmed: false,
+        detail: `${st ? `"${stepText(st)}" 뒤: ` : ''}${f.detail} (${repeat}, 독립 재현 미확인)` });
     }
   }
   if (!explore.sitemap) incompleteReasons.push('탐색 기록(explore.json의 사이트 지도) 없음: 탐색 범위를 알 수 없다');
@@ -603,7 +620,7 @@ export function findingGroups(rep: Pick<Report, 'bugs' | 'visual'>): ReportItem[
   return [...groups.values()].map(items => items.sort(bySeverity)).sort((a, b) => bySeverity(a[0], b[0]));
 }
 
-type Note = Pick<Observation, 'note' | 'evidence'> & { bug: boolean; checkedBy: string[] };
+type Note = Pick<Observation, 'note' | 'evidence' | 'resource'> & { bug: boolean; checkedBy: string[] };
 /**
  * 같은 페이지의 비슷한 관찰 메모를 하나로 합친다. 탐색 대화와 확인 대화가 같은 관찰을 다시 적어 부록이 길고 겹쳤다(집터 12/1: 79건).
  * 글자 두 개 묶음의 겹침(Jaccard)이 threshold 이상이면 같은 메모로 본다.
@@ -616,6 +633,8 @@ export function mergeNotes<T extends Note>(notes: T[], threshold = 0.5): (T & { 
     const g = grams(n.note);
     const hit = out.find(o => {
       const a = o.representative.evidence, b = n.evidence;
+      const first = o.representative.resource, next = n.resource;
+      if (first?.status !== next?.status || first?.url !== next?.url) return false;
       if (a && b && (a.url !== b.url || a.quote !== b.quote)) return false;
       let k = 0;
       for (const x of g) if (o.g.has(x)) k++;
@@ -905,7 +924,8 @@ export function renderHtml(rep: Report, dir: string): string {
       <div class="box"><p class="lab">실제</p><p class="strong red">${actValue(x)}</p></div></div>
       ${others.length ? `<p class="small">같은 검사를 다른 페이지에서도 실행한 결과</p><table class="lst"><tr><th>페이지</th><th>판정</th>${values ? '<th>기대</th><th>실제</th>' : ''}<th>다시 실행</th></tr>${others.map(y => `<tr><td>${esc(host(y.page))}</td><td>${chip(y.level)}</td>${values ? `<td>${esc(y.check?.expected ?? '')}</td><td>${esc(y.check?.actual ?? '(읽지 못함)')}</td>` : ''}<td><b>${esc(reproText(y))}</b></td></tr>`).join('')}</table>` : ''}`;
   };
-  const criteria = (x: ReportItem) => `<ol class="crit">${x.visual!.criteria.map(c => `<li><p>${esc(c.text)}</p>${c.status ? `<p class="small"><span class="${c.status === 'unmet' ? 'red' : ''}">${c.status === 'met' ? '만족' : c.status === 'unmet' ? '위반' : '판단 불가'}</span> ${esc(c.evidence)}</p>` : ''}</li>`).join('')}</ol>`;
+  const criteria = (x: ReportItem) => `<ol class="crit">${x.visual!.criteria.map(c => `<li><p>${esc(c.text)}</p>${c.status ? `<p class="small"><span class="${c.status === 'unmet' ? 'red' : ''}">${c.status === 'met' ? '만족' : c.status === 'unmet' ? '위반' : '판단 불가'}</span> ${esc(c.evidence)}</p>` : ''}
+    ${c.replay ? `<p class="small">재현 ${{ yes: '확인', no: '위반 사라짐', unknown: '미확인' }[c.replay.same]} · ${esc(c.replay.evidence)}</p>` : ''}</li>`).join('')}</ol>`;
 
   const finding = (items: ReportItem[]) => {
     const x = items[0], n = numOf(items);
@@ -955,6 +975,8 @@ export function renderHtml(rep: Report, dir: string): string {
     if (g.quotes.length) return `탐색 기록 일치(참고): ${g.quotes.map(q => `"${esc(q)}"`).join(', ')}${g.total > g.quotes.length ? ` <span class="small">(인용 ${g.total}개 중 ${g.quotes.length}개)</span>` : ''}${g.line ? `<p class="small">${esc(g.line)}${g.url ? ` — ${esc(host(g.url))}` : ''}</p>` : ''}`;
     return `<span class="muted">${g.total ? `메모가 인용한 글자 ${g.total}개를 화면 기록에서 찾지 못함` : '메모에 인용한 화면 글자가 없어 기록으로 확인하지 못함'}</span>`;
   };
+  const resourceText = ({ resource }: Pick<Observation, 'resource'>) => resource
+    ? [RESOURCE_TEXT[resource.status], resource.url, resource.signal].filter(Boolean).map(s => esc(s!)).join(' · ') : '';
   const operation: Record<ObservationStep['op'], string> = {
     navigate: '이동', restart: '브라우저 상태 초기화', click: '클릭', fill: '입력', select: '선택', press: '키 누르기', viewport: '화면 크기 변경',
   };
@@ -990,6 +1012,7 @@ export function renderHtml(rep: Report, dir: string): string {
       ${related ? `<p class="small">관련 검사: ${related}</p>` : ''}
       ${kv([['기대 동작', e?.expected ? esc(e.expected) + basis : ''],
         ['실제 동작', e?.expected ? `${esc(o.note)}<br><span class="small">“${esc(e.quote)}”</span>` : ''],
+        ['자원 재시도', resourceText(o)],
         ['근거', groundText(o)],
         ['재현 방법', e?.expected && e.steps?.length ? observationSteps(e.steps) : '']])}
       ${image ? `<figure>${image}<p class="cap">보고 시점 화면</p></figure>` : shotError ? `<p class="small">보고 시점 촬영 실패: ${esc(shotError)}</p>` : ''}</div>`;
@@ -1083,17 +1106,17 @@ export function renderHtml(rep: Report, dir: string): string {
   const auditByPage = (list: AuditItem[]) => {
     const g = new Map<string, AuditItem[]>();
     for (const a of list) g.set(a.page, [...g.get(a.page) ?? [], a]);
-    return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b> <span class="small">${xs.filter(a => a.level === 'ui_defect').length ? `UI 결함 ${xs.filter(a => a.level === 'ui_defect').length} ` : ''}${xs.filter(a => a.level !== 'ui_defect').length ? `개선 제안 ${xs.filter(a => a.level !== 'ui_defect').length}` : ''}</span></td></tr>${xs.map(a => `<tr class="${a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${auditLevel(a)}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
+    return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b></td></tr>${xs.map(a => `<tr class="${a.confirmed && a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${a.confirmed ? auditLevel(a) : '미확인'}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
   };
   const restObs = rep.observations.filter(o => !o.held);
-  const obsCount = [...restObs.reduce((m, o) => m.set(o.page, [...m.get(o.page) ?? [], { note: o.note, bug: false, checkedBy: [] }]), new Map<string, Note[]>()).values()].reduce((n, xs) => n + mergeNotes(xs).length, 0);
+  const obsCount = [...restObs.reduce((m, o) => m.set(o.page, [...m.get(o.page) ?? [], { note: o.note, resource: o.resource, bug: false, checkedBy: [] }]), new Map<string, Note[]>()).values()].reduce((n, xs) => n + mergeNotes(xs).length, 0);
   const obsByPage = () => {
     // 분류(탐색 뒤 분류 모델)에서 버그 후보로 간 관찰을 앞에 두고, 그다음 검사로 만든 관찰을 둔다. 판정을 거치지 않았으므로 버그 수에는 넣지 않는다.
     const g = new Map<string, Note[]>();
-    for (const o of restObs) g.set(o.page, [...g.get(o.page) ?? [], { note: o.note, bug: o.kind === 'bug', checkedBy: o.checkedBy ?? [] }]);
+    for (const o of restObs) g.set(o.page, [...g.get(o.page) ?? [], { note: o.note, evidence: o.evidence, resource: o.resource, bug: o.kind === 'bug', checkedBy: o.checkedBy ?? [] }]);
     const rank = (n: Note) => n.bug ? 0 : n.checkedBy.length ? 1 : 2;
     return [...g].map(([page, notes]) => `<h3 class="sub line">${esc(host(page))}</h3><ul class="dots">${mergeNotes(notes).sort((a, b) => rank(a) - rank(b)).map(n =>
-      `<li>${n.bug ? '<b class="red">버그 후보</b> ' : ''}${n.checkedBy.length ? `<span class="small">검사로 만듦 ${n.checkedBy.map(esc).join(', ')}</span> ` : ''}${esc(n.note)}${n.merged ? ` <span class="small">(비슷한 메모 ${n.merged}개 합침)</span>` : ''}</li>`).join('')}</ul>`).join('');
+      `<li>${n.bug ? '<b class="red">버그 후보</b> ' : ''}${n.checkedBy.length ? `<span class="small">검사로 만듦 ${n.checkedBy.map(esc).join(', ')}</span> ` : ''}${esc(n.note)}${n.resource ? ` <span class="small">(${resourceText(n)})</span>` : ''}${n.merged ? ` <span class="small">(비슷한 메모 ${n.merged}개 합침)</span>` : ''}</li>`).join('')}</ul>`).join('');
   };
   // 부록 E 영역별 표: 영역(사이트 구조의 묶음)마다 페이지 종류, 검사한 페이지, 발견 수.
   const cov = new Map(rep.coverage.templates.map(t => [t.template, t]));
@@ -1228,7 +1251,7 @@ export function renderHtml(rep: Report, dir: string): string {
   <section class="ap"><h2>B 화면 점검 전체 (페이지별)</h2>
     <p class="small">5장 화면 점검의 한 줄씩 기록이다. UI 결함 ${rep.uiDefects.length}건, 개선 제안 ${rep.improvements.length}건.</p>
     ${auditByPage([...rep.uiDefects, ...rep.improvements])}
-    ${rep.auditUnconfirmed.length ? `<h3 class="sub">확인하지 못한 점검 발견 <b>${rep.auditUnconfirmed.length}건</b></h3><p class="small">다시 열어 점검했을 때 나오지 않았거나 화면이 안정되지 않았다. 결함 건수에 넣지 않는다.</p>${auditByPage(rep.auditUnconfirmed)}` : ''}
+    ${rep.auditUnconfirmed.length ? `<h3 class="sub">확인하지 못한 점검 발견 <b>${rep.auditUnconfirmed.length}건</b></h3><p class="small">독립 재현의 동일 조건과 영향을 확인하지 못한 화면 점검 기록이다.</p>${auditByPage(rep.auditUnconfirmed)}` : ''}
     ${rep.auditErrors.length ? `<p class="small">점검하지 못한 페이지: ${rep.auditErrors.map(esc).join('; ')}</p>` : ''}</section>
   <section class="ap"><h2>C 탐색 중 관찰한 이상 <span class="light">${obsCount}건</span></h2>
     <p class="small">사이트를 탐색하며 적어 둔 참고 관찰이다.${heldObservations.length ? ` 버그 후보 관찰 ${heldObservations.length}건의 근거와 절차는 6장 판단 보류에 있다.` : ''}</p>

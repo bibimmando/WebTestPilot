@@ -3,7 +3,8 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, expect, type ElementHandle, type Page, type Locator } from '@playwright/test';
-import { absentEverywhere, auditPage, BROKEN, areaOf, ariaText, pressKey, whyNot, ariaTextV1, deniedLink, goneFromArea, guardContext, settle, shapeChanged, toLocator, VIEWPORTS, MOBILE, type AriaNode, type AuditFinding, type Policy, type Signal } from './browser.ts';
+import { absentEverywhere, auditMatchKey, auditPage, BROKEN, areaOf, ariaText, pressKey, whyNot, ariaTextV1, deniedLink, goneFromArea, guardContext, settle, shapeChanged, toLocator, VIEWPORTS, MOBILE, type AriaNode, type Policy, type Signal } from './browser.ts';
+import type { StepAudit } from './reconcile.ts';
 import { compareValues, expectedOf, extract, unreadable, type Plan, type Check } from './plan.ts';
 import { emit, mark, point, watch } from './live.ts';
 import { maskedScreenshot } from './screenshot.ts';
@@ -20,25 +21,29 @@ const steps = new Map(plan.scenarios.flatMap(s => s.steps.map(st => [st.id, st] 
 const checks = new Map(plan.scenarios.flatMap(s => s.checks.map(c => [c.id, c] as const)));
 /** 지금 실행 중인 단계. 오류 신호를 이 단계에 붙인다. 워커 하나는 시나리오를 하나씩 차례로 돌린다. */
 let phase = 'start';
-// 행동 뒤 화면 점검(AI 없음): 그 행동의 검사가 끝난 뒤(다음 행동 전·시나리오 끝) 0.3초 간격으로 두 번 재서 둘 다 나오고,
-// 시작 화면에는 없던 문제만 남긴다. 메뉴를 열거나 테마를 바꾼 뒤에 생긴 겹침·가림·글자 대비 문제를 계획과 상관없이 잡는다.
+// 행동 뒤 화면 점검(AI 없음): 그 행동의 검사가 끝난 뒤 0.3초 간격으로 두 번 잰다.
+// 같은 탭에서 반복된 효과는 화면의 지속 증거로 남긴다.
 // shortcut: 행동 사이 상태만 본다(검사 도중 잠깐 보인 상태는 놓침). 필요해지면 행동 직후에도 잰다.
 let auditBase = new Set<string>();
 let auditPending: string | undefined;
-let stepAudits: { after: string; findings: AuditFinding[] }[] = [];
-const auditKey = (f: AuditFinding) => `${f.kind}|${f.viewport}|${f.target}`;
+let stepAudits: StepAudit[] = [];
 async function auditStep(page: Page): Promise<void> {
   const after = auditPending;
   auditPending = undefined;
   if (!after || page.isClosed()) return;
+  const url = page.url();
   const vp = page.viewportSize()?.width === MOBILE.width ? 'mobile' : 'desktop';
-  const first = (await auditPage(page, vp).catch(() => [])).filter(f => f.kind !== 'unnamed-control' && !auditBase.has(auditKey(f)));
+  const first = (await auditPage(page, vp).catch(() => [])).filter(f => f.kind !== 'unnamed-control' && !auditBase.has(auditMatchKey(f) ?? ''));
   if (!first.length) return;
   await page.waitForTimeout(300);
-  const again = new Set((await auditPage(page, vp).catch(() => [])).map(auditKey));
-  const found = first.filter(f => again.has(auditKey(f)));
-  for (const f of found) auditBase.add(auditKey(f));
-  if (found.length) stepAudits.push({ after, findings: found });
+  const again = new Set((await auditPage(page, vp).catch(() => [])).map(auditMatchKey));
+  const findings = first.map(f => {
+    const key = auditMatchKey(f);
+    const repeated = key && page.url() === url && again.has(key);
+    if (repeated) auditBase.add(key);
+    return { ...f, repeat: repeated ? 'same-screen' as const : 'single-measurement' as const };
+  });
+  stepAudits.push({ after, url, findings });
 }
 const SIGNALS_PER_STEP = 10;
 const NORMAL_REJECTIONS = new Set([401, 403, 422]);
@@ -165,7 +170,7 @@ export async function start(page: Page, scenarioId: string): Promise<void> {
     const t = plan.targets[id].target;
     if ((await toLocator(page, t).count().catch(() => 0)) === 1 && !(await shapeChanged(page, t).catch(() => true))) await remember(page, id);
   }
-  auditBase = new Set((await auditPage(page, s.viewport ?? 'desktop').catch(() => [])).map(auditKey));
+  auditBase = new Set((await auditPage(page, s.viewport ?? 'desktop').catch(() => [])).map(auditMatchKey).filter((key): key is string => !!key));
   log({ kind: 'start', scenario: scenarioId, status: 'ok', url: page.url(), ready, viewport: page.viewportSize(), evidence,
     ...(captureErrors.length ? { captureErrors } : {}) }, page);
 }
@@ -324,11 +329,14 @@ async function visual(page: Page, c: Check): Promise<void> {
       }
       const image = `evidence/${c.id}.visual.png`;
       mkdirSync(join(dir!, 'evidence'), { recursive: true });
-      const { maskBoxes } = await maskedScreenshot(page, { path: join(dir!, image), locateMasks: true });
-      const scroll = await page.evaluate(() => ({ x: Math.round(scrollX), y: Math.round(scrollY) }));
+      const { maskBoxes, geometry } = await maskedScreenshot(page, { path: join(dir!, image), locateMasks: true, geometryTarget: loc ?? null });
+      const scroll = geometry?.scroll ?? await page.evaluate(() => ({ x: scrollX, y: scrollY }));
       const box = loc ? await loc.boundingBox() : null;
+      const geometryPath = geometry && `evidence/${c.id}.visual.geometry.json`;
+      if (geometryPath) writeFileSync(join(dir!, geometryPath), JSON.stringify(geometry));
       // ready=false: 기한 안에 화면이 멈추지 않았다(로딩·전환 중일 수 있음). 판정은 이 촬영으로 결함을 만들지 않는다.
-      r = { status: 'visual_pending', count, visual: { viewport: page.viewportSize(), scroll, box, image, ready, maskBoxes }, evidence: [image] };
+      r = { status: 'visual_pending', count, visual: { url: geometry?.url ?? page.url(), viewport: geometry?.viewport ?? page.viewportSize(),
+        scroll, box, image, ready, maskBoxes, geometry: geometryPath }, evidence: geometryPath ? [image, geometryPath] : [image] };
     }
   } catch (e) {
     log({ kind: 'check', id: c.id, status: 'error', error: brief(e), read: c.read, url: page.url(), ...(await capture(page, c.id)) }, page);

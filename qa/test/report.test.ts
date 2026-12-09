@@ -54,7 +54,8 @@ function savedRun(): string {
   writeFileSync(join(dir, 'run', 'verdicts-3.json'), '{"stage": "tri');
   writeFileSync(join(dir, 'explore.json'), JSON.stringify({ complete: false, sitemap: { templates: [{ key: url, pages: [url] }, { key: 'http://app.test/cart', pages: ['http://app.test/cart'] }],
     visited: [url], failed: [], unvisited: ['http://app.test/help'],
-    audit: [{ url, findings: [{ kind: 'covered-control', viewport: 'mobile', level: 'ui_defect', target: 'button "담기"', detail: 'button "담기" 를 div "" 가 가림', confirmed: true },
+    audit: [{ url, findings: [{ kind: 'covered-control', viewport: 'mobile', level: 'ui_defect', target: 'button "담기"', detail: 'button "담기" 를 div "" 가 가림',
+      pair: { subject: 'add', blocker: 'shade', size: [390, 844], scroll: [0, 0] }, confirmed: true },
       { kind: 'unnamed-control', viewport: 'desktop', level: 'improvement', target: 'button', detail: 'button ("Orb Lamp" 안)', confirmed: false }] }],
     auditErrors: ['http://app.test/cart: 화면 크기를 바꾸지 못함'] },
     conversations: [{ template: url, stop: 'done', planned: true, turns: 9 }, { template: 'http://app.test/cart', stop: 'stalled', planned: false, turns: 12, detail: '화면이 바뀌지 않는 행동 8번 연속' }] }));
@@ -116,6 +117,33 @@ test('부록 D는 현재 항목의 판정으로 집계하고 원판정과 변경
   const html = renderHtml(rep, dir).split('<h2>D 실행 정보</h2>')[1];
   assert.ok(html.includes(`<th>검사 항목</th><td>${total}개 <span class="small">버그 판정`));
   assert.match(html, /현재 규칙으로 다시 판정.*2건 바뀜 \(미완료→판단 보류 1, 버그 — 확신 중간→판단 보류 1\)/);
+});
+
+test('보고서: 행동 뒤 지속과 재시도 상태를 보존하고 독립 재현이 없는 관찰을 결함에 넣지 않는다', () => {
+  const dir = savedRun();
+  const runPath = join(dir, 'run', 'results.json');
+  const run: RunResult = JSON.parse(readFileSync(runPath, 'utf8'));
+  const page = 'http://app.test/dispatch';
+  run.scenarios[0].audits = [{ after: 'S1.A1', url: page, findings: [{ kind: 'covered-control', viewport: 'desktop', level: 'ui_defect',
+    repeat: 'same-screen', target: '배차 열기', detail: '배차 열기 버튼의 클릭을 알림판이 가로챔' }] },
+  { after: 'S1.A1', findings: [{ kind: 'broken-link', viewport: 'desktop', level: 'ui_defect',
+    target: page, detail: '이동한 주소 /dispatch 가 404' }] }];
+  writeFileSync(runPath, JSON.stringify(run));
+  const planPath = join(dir, 'plan.json');
+  const plan: Plan = JSON.parse(readFileSync(planPath, 'utf8'));
+  plan.observations = [
+    { page, note: '지도 SDK 로드 실패', kind: 'bug' },
+    { page, note: '영상 소스가 차단됨', resource: { status: 'policy-blocked' } },
+    { page, note: '편성표가 다시 표시됨', resource: { status: 'recovered' } },
+    { page, note: '배차 결과가 두 번 표시되지 않음', resource: { status: 'repeated-function-failure' } },
+  ];
+  writeFileSync(planPath, JSON.stringify(plan));
+  const report = buildReport(dir);
+  assert.deepEqual(report.uiDefects.map(f => f.kind), ['covered-control', 'broken-link']);
+  assert.ok(report.auditUnconfirmed.some(f => f.page === page && f.repeat === 'same-screen' && f.detail.includes('동일 화면 지속')));
+  assert.deepEqual(report.observations.map(o => o.held ?? false), [false, false, false, true]);
+  const html = renderHtml(report, dir);
+  for (const text of ['정책 차단 관련', '동일 조건 재시도에서 기능 복구', '동일 조건 재시도에서 기대 기능 실패 반복', '동일 화면 지속']) assert.ok(html.includes(text), text);
 });
 
 test('보고서 영역: 사이트 구조의 묶음별로 발견을 세고, 여러 페이지에 같은 대상으로 나온 점검은 공통 영역으로 한 번만 보인다', () => {

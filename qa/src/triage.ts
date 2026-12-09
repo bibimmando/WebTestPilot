@@ -11,7 +11,7 @@ import { sequence } from './generate.ts';
 import { runPlan, type RunResult } from './run.ts';
 import { inputBeforeCheck, type ScenarioResult } from './reconcile.ts';
 import { runAgent, type Budget, type Send, type Tool } from './agent.ts';
-import { judgeVisual, replayVisual, type VisualRecord } from './visual.ts';
+import { judgeVisual, replayVisual, visualBlocksUse, type VisualRecord } from './visual.ts';
 import { maskGuidance } from './screenshot.ts';
 import type { StorageState } from './login.ts';
 import type { ResetResult } from './reset.ts';
@@ -501,12 +501,16 @@ export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): 
   if (v.class === 'passed' || v.class === 'passed_inferred' || v.class === 'passed_observed') return { level: 'not_bug', reason: '검사 통과' };
   if (v.class === 'passed_visual') return { level: 'not_bug', reason: '시각 검사의 모든 조건 충족' };
   if (v.class === 'needs_visual') return incomplete('시각 판정 미완료');
+  if (v.class === 'uncertain' && v.visual?.assessment?.criteria.some(c => c.geometry_unconfirmed))
+    return { level: 'hold', reason: '촬영 기하로 확인하지 못한 시각 조건이 있음' };
   // 시각 위반은 기계 비교가 아니라 AI 판정이라 버그 등급을 주지 않는다. 같은 위반이 재현 화면에서도 보였을 때만 UI 결함·개선 제안이다.
   if (v.class === 'app_defect_candidate' && v.visual?.assessment) {
     if (v.reproduction === 'flaky') return { level: 'hold', reason: `시각 위반이 재현 화면에서 보이지 않음${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` };
+    if (v.reproduction !== 'reproduced' && v.visual.replay?.criteria?.some(c => c.geometry_unconfirmed))
+      return { level: 'hold', reason: `재현 촬영 기하로 같은 시각 위반을 확인하지 못함: ${v.reproductionDetail ?? ''}` };
     if (v.reproduction !== 'reproduced') return incomplete(`시각 위반 재현 판단 불가${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}`);
     const basis = v.source === 'requirement' ? '요구사항' : v.source === 'constraint' ? '화면 안내' : `일반 규칙 ${plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id)?.source.rule ?? '?'}`;
-    return v.visual.assessment.blocks_use
+    return visualBlocksUse(v.visual)
       ? { level: 'ui_defect', reason: `${basis} 근거 시각 위반(${v.visual.decision}), 정보 확인·조작을 막음, 재현됨` }
       : { level: 'improvement', reason: `${basis} 근거 시각 위반(${v.visual.decision}), 조작은 막지 않음, 재현됨` };
   }

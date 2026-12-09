@@ -15,6 +15,7 @@ import { formKey, repeatedFormKeys, siteStructure, type SiteStructure } from './
 import { reviewStructure } from './structure-ai.ts';
 import { runAgent, type AgentResult, type Budget, type Send, type Tool, type ToolOutcome } from './agent.ts';
 import { maskedScreenshot, maskGuidance, PASSWORD_NAME, passwordFields } from './screenshot.ts';
+import { observationKind, RESOURCE_TEXT, resourceMonitor, resourceNote, scoredObservation, type ResourceClaim } from './resource-observation.ts';
 
 // 규칙 목록은 대화마다 같으므로 시스템 프롬프트(대화 간 공통 캐시 앞부분)에 둔다. 첫 메시지에 두면 대화마다 캐시 쓰기 가격으로 다시 썼다(집터 11/29: 34개 대화).
 export const SYSTEM = `${readFileSync(new URL('../prompts/explore.md', import.meta.url), 'utf8').trimEnd()}
@@ -336,6 +337,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
       let outcome: { stop?: string; scenarios?: { id: string; title: string }[] } = {};
       try {
         const page = await guarded.context.newPage();
+        resourceMonitor(page);
         emit({ type: 'conversation', id: template.key, url, state: 'start', index, total: jobs.length, retry: job.retryOf !== undefined });
         await watch(page, template.key);
         const steps: ObservationStep[] = [];
@@ -422,7 +424,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     // 분류 모델로 한 번 가른 뒤, 버그 후보가 있는 종류마다 짧은 확인 대화를 열어 pick·범위·두 곳 비교 같은 형식으로 검사를 만들게 한다. 못 만들면 관찰로 남는다.
     if (!single && o.confirmObservations === true && o.observationModel && !stopped) {
       const fromPlans = done.filter(d => d.result?.result).map(d => ({ d, obs: (d.result.result as Plan).observations }));
-      const all = fromPlans.flatMap(x => x.obs);
+      const all = fromPlans.flatMap(x => x.obs).filter(x => !x.resource);
       const kinds = all.length ? await classifyObservations(o, all).catch(e => { console.warn(`관찰 분류 실패: ${(e as Error).message}`); return undefined; }) : undefined;
       if (kinds) all.forEach((x, i) => { if (kinds[i]) x.kind = kinds[i]; });
       const confirm = new Map<Template, { notes: string[]; planned: string[] }>();
@@ -459,11 +461,16 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const merged = plans.length ? (single ? plans[0] : { ...mergePlans(plans, o.requirements), questions }) : undefined;
     // 시나리오가 남지 않은 대화의 메모도 모으고, 같은 메모는 본 순간의 근거가 붙은 쪽을 쓴다.
     const byNote = new Map<string, Observation>();
+    const noteKey = (x: Observation) => x.resource ? JSON.stringify([x.page, x.note, x.resource.url, x.resource.status]) : x.note;
     for (const observation of [...plans.flatMap(p => p.observations), ...ran.flatMap(d => d.observations ?? [])]) {
-      const previous = byNote.get(observation.note);
-      if (!previous || (!previous.evidence && observation.evidence)) byNote.set(observation.note, observation);
+      const key = noteKey(observation);
+      const previous = byNote.get(key);
+      if (!previous || (!previous.evidence && observation.evidence)) byNote.set(key, observation);
     }
-    for (const issue of part.issues) byNote.set(issue.note, issue);
+    for (const issue of part.issues) {
+      const key = noteKey(issue);
+      if (!issue.resource || !byNote.has(key)) byNote.set(key, issue);
+    }
     const observations = [...byNote.values()];
     if (merged) merged.observations = observations;
     const tainted = !!merged && violations.length > 0;
@@ -645,6 +652,7 @@ export function taskMessage(o: Task, scope?: Scope): string {
 /** held.partial: 대화가 계획 없이 끝났을 때(턴·예산) 받아 둔 시나리오로 만든 계획. 끝내지 못한 기능·요구사항은 미계획에 이유와 함께 둔다. */
 export function exploreTools(page: Page, o: Task, violations: string[], part?: Part, idRange?: [number, number], held: Held = {},
   steps: ObservationStep[] = [], onUrl = (url: string) => { part?.urls.add(url); }): Tool[] {
+  const resources = resourceMonitor(page);
   const pinned = new Map<string, Pinned>();
   // 탐색 중 본 snapshot 텍스트. constraint(화면 안내) 인용이 실제로 화면에 있었는지 확인한다.
   const seen: string[] = [];
@@ -729,16 +737,19 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
     },
   }, {
     // 관찰 메모는 나중에 글자만 제출돼 근거가 사라지고 부록에 묻혔다(Agora 12/5: 버그 후보 13건 중 9건이 검사가 되지 못함). 본 순간 근거를 남긴다.
-    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작(기능 결과가 틀림, 잘못된 입력으로 제출이 성공함, 이동이 틀림, 조작을 막는 UI)을 본 그 자리에서 보고한다. 호출 시점의 현재 화면에 실제로 있는 글자를 quote에 그대로 인용한다. 지금 화면의 URL·접근성 트리 발췌·스크린샷이 근거로 남고, 보고서에 판단 보류(실행 판정 없음)로 들어간다. 검사로 쓸 수 있으면 시나리오로도 만든다.',
-      input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote', 'expected', 'basis'], properties: {
+    def: { name: 'report_issue', strict: true, description: '화면에서 기대와 분명히 어긋난 동작을 본 그 자리에서 보고한다. 현재 화면에 실제로 있는 글자를 quote에 그대로 인용한다. URL·접근성 트리 발췌·스크린샷을 남긴다. 자원 로드 문제는 resource에 표시하고, 정책이 허용하는 동일 조건에서 한 번만 다시 확인한다. 기대 기능의 실패가 반복될 때만 결함 후보가 된다.',
+      input_schema: { type: 'object', additionalProperties: false, required: ['note', 'quote', 'expected', 'basis', 'resource'], properties: {
         note: { type: 'string', description: '무엇을 했고 실제로 무엇이 보였는지 한두 문장' },
         quote: { type: 'string', description: '어긋남을 보여 주는 현재 화면 글자(값·문구·카운터 등)' },
         expected: { type: 'string', description: '기대 동작 한 줄' },
+        resource: { description: '연결된 자원 로드 신호의 주소와 현재 기능 상태. 일반 UI·기능 문제는 null. 복구는 정상 기능 결과를 인용한다.',
+          anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, required: ['url', 'state'],
+            properties: { url: { type: 'string' }, state: { enum: ['failed', 'recovered'] } } }] },
         basis: { type: 'object', additionalProperties: false, required: ['kind', 'detail'], properties: {
           kind: { enum: ['requirement', 'screen', 'compare', 'inference'] satisfies ObservationBasis['kind'][] },
           detail: { type: 'string', description: '요구사항 ID(requirement), 화면 안내 인용(screen), 비교한 두 입력과 각각의 출력(compare), 왜 그 기대가 상식적인지(inference)' },
         } } } } },
-    run: async ({ note, quote, expected, basis }: { note: string; quote: string; expected: string; basis: ObservationBasis }) => {
+    run: async ({ note, quote, expected, basis, resource }: { note: string; quote: string; expected: string; basis: ObservationBasis; resource?: ResourceClaim | null }) => {
       const norm = (t: string) => t.replace(/\s+/g, ' ').trim();
       if (typeof note !== 'string' || !note.trim() || typeof quote !== 'string' || norm(quote).length < 2)
         return { text: 'note와 2자 이상의 quote가 필요합니다.', isError: true };
@@ -753,9 +764,12 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       const excerpt = screen && page.url() === url && !currentQuote.includes(PASSWORD_MASK) && redact(currentQuote) === currentQuote
         ? quoteExcerpt(screen.lines.map(redact), currentQuote, norm) : undefined;
       if (!excerpt) return { text: '지금 화면에 없는 글자입니다. 변경 전 값·사라진 요소·도구 안내는 인용할 수 없습니다. 필요하면 snapshot으로 현재 화면을 보고 인용하세요', isError: true };
-      // shortcut: 개발용 MCP(mcp.ts)는 held.issues를 계획에 합치지 않는다, MCP 경로로 평가할 때 합친다.
       const list = part?.issues ?? (held.issues ??= []);
       const history = [...steps];
+      const load = resource && typeof resource.url === 'string' && ['failed', 'recovered'].includes(resource.state)
+        ? await resources.assess(resource, history, redact(norm(expected)), currentQuote, norm(screen!.lines.map(redact).join(' ')))
+        : resource ? { status: 'unverified' as const } : resourceNote(`${note} ${currentQuote}`);
+      if (load?.url) load.url = redact(load.url);
       let shot: string | undefined;
       let shotError: string | undefined;
       let shotNote: string | undefined;
@@ -770,12 +784,15 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       } catch (e) {
         shotError = (e as Error).message.split('\n')[0] || '스크린샷 오류';
       } else shotError = '스크린샷 저장 폴더가 지정되지 않음';
-      list.push({ page: url, note: redact(note.trim()), kind: 'bug', evidence: {
+      list.push({ page: url, note: redact(note.trim()), kind: load ? observationKind(load) : 'bug', ...(load ? { resource: load } : {}), evidence: {
         url, quote: currentQuote, excerpt, expected: redact(norm(expected)), basis: { kind: basis.kind, detail: redact(basis.detail.trim()) }, steps: history,
         ...(shot ? { shot } : { shotError }),
       } });
       reportedIssues++;
-      return { text: [`보고했습니다(${reportedIssues}건째). 검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.`, shotNote].filter(Boolean).join('\n') };
+      const next = load
+        ? `${RESOURCE_TEXT[load.status]}.${load.status === 'unverified' && !load.first ? ' 정책이 허용하고 같은 로그인·화면·선행 행동을 복원할 수 있으면 한 번만 다시 시도하고, 그때의 기대 기능 결과를 다시 인용하세요.' : ''}`
+        : '검사로 쓸 수 있으면 시나리오로도 만들고, 계속 탐색하세요.';
+      return { text: [`보고했습니다(${reportedIssues}건째). ${next}`, shotNote].filter(Boolean).join('\n') };
     },
   }, {
     def: { name: 'add_scenarios', description: '기능을 써 보고 분명한 어긋남을 먼저 보고한 뒤, 검사로 쓸 수 있는 시나리오를 골라 그 자리에서 추가한다. 바로 검사해 통과한 시나리오는 받아 두고 오류는 돌려준다. 대화는 끝나지 않는다. 새로 찾은 기능은 features에, 이어서 확인할 것이 있으면 next에 적는다.', input_schema: ADD_SCHEMA },
@@ -790,7 +807,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       // 계획 검증에서 일찍 거부돼도 제출에 담긴 관찰 메모는 별도로 보존한다.
       if (Array.isArray(submitted.observations)) for (const observation of submitted.observations) {
         if (typeof observation?.page === 'string' && observation.page.trim() && typeof observation.note === 'string' && observation.note.trim()) {
-          (held.observations ??= []).push({ page: observation.page, note: observation.note });
+          (held.observations ??= []).push(scoredObservation({ page: observation.page, note: observation.note }));
         }
       }
       if (violations.length) return { text: `정책 위반이 있어 계획을 받을 수 없다: ${violations.join(', ')}`, isError: true };
@@ -811,6 +828,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       // 형식이 깨진 제출은 합치지 않는다(합친 뒤에는 어느 제출의 형식 오류인지 가를 수 없다).
       const shape = shapeErrors(submitted);
       if (shape.length) return { text: `계획을 고쳐서 다시 제출하세요:\n- ${shape.join('\n- ')}`, isError: true };
+      if (submitted.observations) submitted.observations = submitted.observations.map(({ page, note }) => scoredObservation({ page, note }));
       if (held.make && (withdraw.some(id => held.ids?.includes(id)) || (submitted.scenarios ?? []).some(s => held.ids?.includes(s.id)))) { held.make = undefined; held.ids = undefined; }
       const unknown = withdraw.filter(id => !accepted?.scenarios.some(s => s.id === id));
       if (unknown.length) return { text: `withdraw는 받아 둔 시나리오 ID만 쓸 수 있다: ${unknown.join(', ')}`, isError: true };
@@ -1087,7 +1105,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
     }
     const text = `${what}${still ? ` (화면 변화 없음, ${still}번 연속)` : ''}. 현재 URL: ${page.url()}${violations.length ? `\n정책 위반: ${violations.join(', ')}` : ''}`
       + (mine.length ? `\n테스트 정책이 막은 앱 요청(앱 결함 아님): ${mine.slice(0, 5).join(', ')}. 이 요청 뒤 화면의 실패 알림·변화 없음은 앱 결함으로 적지 마세요. 이 요청이 필요한 행동은 실행에서도 막힙니다. 처음 상태로 돌아가려면 restart를 쓰세요.` : '')
-      + screen;
+      + screen + resourceMonitor(page).guidance();
     steps.push({ ...step, url: now.url });
     if (still >= STALL_END) return { text, stall: `화면이 바뀌지 않는 행동 ${still}번 연속` };
     if (still >= STALL_WARN) return { text: `${text}\n화면이 바뀌지 않는 행동이 이어집니다. 지금까지 찾은 기능으로 계획을 제출하거나 다른 기능을 보세요. ${STALL_END}번 연속이면 이 대화를 끝냅니다.` };
@@ -1126,7 +1144,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   return [
     tool('snapshot', '현재 페이지(또는 ref 영역)의 접근성 트리를 ref와 함께 읽는다.', { ref: { ...ref, description: '생략하면 페이지 전체' } }, [],
       async ({ ref }) => {
-        return shown(await fit(ref, SNAPSHOT_CHARS));
+        return shown(await fit(ref, SNAPSHOT_CHARS)) + resourceMonitor(page).guidance();
       }),
     tool('navigate', '허용 origin 안의 URL로 이동한다.', { url: { type: 'string' } }, ['url'], async ({ url }) => {
       const href = allowedUrl(url);

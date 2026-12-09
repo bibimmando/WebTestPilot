@@ -535,6 +535,7 @@ test('실행: 행동 뒤 화면 점검은 시작 화면에 없던 겹침·글자
   const kinds = (bug.audits ?? []).map(a => `${a.after}:${a.findings.map(f => f.kind).join(',')}`);
   assert.ok(kinds.some(k => k.startsWith('S2.A1:') && k.includes('low-contrast-text')), kinds.join(' / '));
   assert.ok(kinds.some(k => k.startsWith('S2.A2:') && k.includes('covered-control')), kinds.join(' / '));
+  assert.ok(bug.audits?.every(a => a.url === mk('?bug') && a.findings.every(f => f.repeat === 'same-screen')));
 });
 
 test('실행: 버튼으로 이동한 같은 origin 주소가 404면 그 행동 뒤 이동 결함으로 남기고, 정상 이동은 남기지 않는다', async () => {

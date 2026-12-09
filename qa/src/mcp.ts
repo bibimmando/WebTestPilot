@@ -7,9 +7,10 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, ListPromptsRequestSchema, GetPromptRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { openContext } from './browser.ts';
-import { assertStartAllowed, exploreTools, SYSTEM, taskMessage, type Part, type Scope } from './explore.ts';
-import type { Requirement } from './plan.ts';
+import { assertStartAllowed, exploreTools, SYSTEM, taskMessage, type Held, type Part, type Scope } from './explore.ts';
+import type { Plan, Requirement } from './plan.ts';
 import { login, readAppConfig } from './login.ts';
+import { resourceMonitor } from './resource-observation.ts';
 
 const { values: a } = parseArgs({ options: {
   url: { type: 'string' }, origins: { type: 'string' }, requirements: { type: 'string' },
@@ -42,8 +43,11 @@ const signedIn = app.login ? await login(browser, policy, app.login) : undefined
 if (signedIn && !signedIn.ok) console.error(`로그인 실패: ${signedIn.reason}`);
 const { context, blocked, violations } = await openContext(browser, policy, undefined, signedIn?.ok ? signedIn.state : undefined);
 const page = await context.newPage();
+resourceMonitor(page);
 await page.goto(startUrl);
-const tools = new Map(exploreTools(page, task, violations, part).map(t => [t.def.name, t]));
+const held: Held = {};
+const tools = new Map(exploreTools(page, { ...task, storageState: signedIn?.ok ? signedIn.state : undefined }, violations, part,
+  undefined, held, [{ op: 'navigate', url: page.url() }]).map(t => [t.def.name, t]));
 
 const server = new Server({ name: 'webtestpilot-qa', version: '0.1.0' }, { capabilities: { tools: {}, prompts: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -55,7 +59,8 @@ server.setRequestHandler(CallToolRequestSchema, async req => {
   try {
     const r = await tool.run(req.params.arguments ?? {});
     if (r.done !== undefined) {
-      writeFileSync(a.out!, JSON.stringify({ ...(r.done as object), blocked, violations }, null, 2));
+      const plan = r.done as Plan;
+      writeFileSync(a.out!, JSON.stringify({ ...plan, observations: [...plan.observations, ...(part?.issues ?? held.issues ?? [])], blocked, violations }, null, 2));
       return { content: [{ type: 'text', text: `${r.text} 저장: ${a.out}` }] };
     }
     return { content: [{ type: 'text', text: r.text }, ...(r.image ? [{ type: 'image' as const, data: r.image, mimeType: 'image/png' }] : [])], isError: r.isError ?? false };

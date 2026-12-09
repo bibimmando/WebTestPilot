@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
-import { collapseSeen, depthOf, explore, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier } from '../src/explore.ts';
+import { collapseSeen, depthOf, explore, exploreTools, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier, type Held } from '../src/explore.ts';
 import { Budget, type Send } from '../src/agent.ts';
 import { validate, type Draft } from '../src/plan.ts';
 import { crawl } from '../src/sitemap.ts';
@@ -842,6 +842,93 @@ test('사이트 지도 점검: 방문한 페이지를 데스크톱·모바일로
     assert.deepEqual(map.audit!.map(a => a.url.replace(origin, '')), ['/audit.html'], '정상 게시판 페이지에서는 발견이 없다');
     assert.deepEqual(map.audit![0].findings.map(f => [f.kind, f.viewport, f.confirmed]), [
       ['unnamed-control', 'desktop', true], ['covered-control', 'desktop', true], ['covered-control', 'mobile', true], ['horizontal-overflow', 'mobile', true]]);
+  } finally { await g.context.close(); }
+});
+
+test('사이트 지도 점검: 해시 주소를 새 문서로 열어 같은 덮개 아래의 링크 목적지 교체를 가려낸다', async () => {
+  const policy = { origins: [origin] };
+  const g = await openContext(browser!, policy);
+  try {
+    const page = await g.context.newPage();
+    const path = origin + '/pair-check.html';
+    const url = path + '#/dispatch';
+    let opens = 0;
+    await page.route(path, route => {
+      const first = opens++ === 0;
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset=utf-8>
+        <section><input type="button" aria-label="운행표" style="position:absolute;left:10px;top:30px">
+        <a href="${first ? '/fares' : '/stops'}" style="position:absolute;left:110px;top:30px">자세히</a></section>
+        <figure id="notice" style="position:absolute;left:0;top:25px;width:220px;height:40px;margin:0;background:#234"></figure>` });
+    });
+    const map = await crawl(page, url, policy, { audit: true, maxPages: 1, perTemplate: 1, timeoutMs: 1500 });
+    assert.equal(opens, 2, '같은 탭의 해시 이동과 문서 재로드를 구별한다');
+    const covered = map.audit?.[0].findings.filter(f => f.kind === 'covered-control') ?? [];
+    assert.deepEqual(covered.map(f => [f.viewport, f.detail.split(' 를 ')[0], f.confirmed]),
+      [['desktop', 'input "운행표"', true], ['desktop', 'a "자세히"', false],
+        ['mobile', 'input "운행표"', true], ['mobile', 'a "자세히"', false]]);
+  } finally { await g.context.close(); }
+});
+
+test('사이트 지도 점검: 크기를 바꾼 뒤 안정되지 않은 모바일 화면의 같은 쌍은 미확인으로 남긴다', async () => {
+  const policy = { origins: [origin] };
+  const g = await openContext(browser!, policy);
+  try {
+    const page = await g.context.newPage();
+    const url = origin + '/unready-audit.html';
+    await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset=utf-8>
+      <output></output><button style="position:absolute;left:10px;top:50px">실험실 목록</button>
+      <section id="obstruction" style="position:absolute;left:0;top:45px;width:180px;height:34px;background:#345"></section>
+      <script>let n = 0; setInterval(() => {
+        document.querySelector('output').textContent = innerWidth < 500 ? String(++n) : '준비';
+      }, 40);</script>` }));
+    const map = await crawl(page, url, policy, { audit: true, maxPages: 1, perTemplate: 1, timeoutMs: 1200 });
+    const covered = map.audit?.[0].findings.filter(f => f.kind === 'covered-control');
+    assert.deepEqual(covered?.map(f => [f.viewport, f.confirmed]), [['desktop', true], ['mobile', false]]);
+    assert.match(map.auditErrors?.join(' ') ?? '', /모바일 화면이 안정되지 않음/);
+  } finally { await g.context.close(); }
+});
+
+test('탐색 자원: 단발 실패와 정책 차단은 관찰로 남고, 동일 조건 재시도의 기능 실패만 후보가 된다', async () => {
+  const policy = { origins: [origin], deny: ['/blocked-feed'] };
+  const g = await openContext(browser!, policy);
+  try {
+    for (const mode of ['recovers', 'persists', 'blocked']) {
+      const page = await g.context.newPage();
+      const url = origin + '/dispatch.html';
+      const path = mode === 'blocked' ? '/blocked-feed' : '/dispatch-feed';
+      const failure = '편성표를 불러올 수 없습니다';
+      const recovered = '편성표 3건 표시';
+      let loads = 0;
+      await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset=utf-8>
+        <h1>배차</h1><p id="status"></p><script>fetch('${path}').then(async r => { await r.text(); return r.ok ? '${recovered}' : '${failure}' })
+        .catch(() => '${failure}')
+        .then(t => document.querySelector('#status').textContent = t)</script>` }));
+      if (mode !== 'blocked') await page.route(origin + path, route => route.fulfill({ status: ++loads > 1 && mode === 'recovers' ? 200 : 503, body: '[]' }));
+      const held: Held = {};
+      const tools = exploreTools(page, { policy, startUrl: url, requirements: [] }, g.violations, undefined, undefined, held);
+      const invoke = (name: string, input: object) => tools.find(t => t.def.name === name)!.run(input);
+      const record = async (quote: string, state: 'failed' | 'recovered') => {
+        await page.getByText(quote).waitFor();
+        return invoke('report_issue', { note: quote, quote, expected: '배차 편성표를 표시한다',
+          basis: { kind: 'inference', detail: '배차 화면의 주 기능' }, resource: { url: path, state } });
+      };
+      await invoke('navigate', { url });
+      const first = await record(failure, 'failed');
+      assert.equal(held.issues?.[0].kind, mode === 'blocked' ? 'env' : 'note');
+      if (mode === 'blocked') {
+        assert.match(first.text, /정책 차단 관련/);
+        assert.equal(held.issues?.[0].resource?.status, 'policy-blocked');
+        continue;
+      }
+      assert.match(first.text, /한 번만 다시/);
+      await record(failure, 'failed');
+      assert.equal(held.issues?.at(-1)?.kind, 'note', '같은 자원 응답을 재시도로 사용할 수 없다');
+      await invoke('navigate', { url });
+      await record(mode === 'recovers' ? recovered : failure, mode === 'recovers' ? 'recovered' : 'failed');
+      assert.equal(held.issues?.at(-1)?.kind, mode === 'recovers' ? 'note' : 'bug');
+      assert.equal(held.issues?.at(-1)?.resource?.status, mode === 'recovers' ? 'recovered' : 'repeated-function-failure', JSON.stringify(held.issues));
+      assert.equal(loads, 2);
+    }
   } finally { await g.context.close(); }
 });
 

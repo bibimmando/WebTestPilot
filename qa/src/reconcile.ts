@@ -5,10 +5,11 @@ import { compareValues, unreadable, expectedOf as expectedFor, type Plan, type C
 import { sequence } from './generate.ts';
 import type { AuditFinding, Signal } from './browser.ts';
 import type { ScreenBox } from './screenshot.ts';
+export type StepAudit = { after: string; url?: string; findings: AuditFinding[] };
 
 export type Entry = { kind: 'start' | 'act' | 'check' | 'policy'; at: string; scenario?: string; id?: string; status?: string;
   actual?: string; raw?: string; expected?: string; count?: number; reason?: string; error?: string; fieldInvalid?: string; blocked?: string[]; violations?: string[]; signals?: Signal[]; signalsDropped?: number;
-  audits?: { after: string; findings: AuditFinding[] }[];
+  audits?: StepAudit[];
   ready?: boolean; evidence?: string[];
   /** 기록을 남긴 탭(페이지) 식별자, 증거 수집 실패, 시나리오 중에 새로 열린 탭(policy) */
   tab?: string; captureErrors?: string[]; newTabs?: { after: string; url: string }[];
@@ -27,7 +28,7 @@ export type Entry = { kind: 'start' | 'act' | 'check' | 'policy'; at: string; sc
   visual?: VisualShot };
 // maskBoxes는 이전 실행에 없을 수 있다. null은 이번 촬영에서 가림 위치를 읽지 못했다는 뜻이다.
 export type VisualShot = { viewport: { width: number; height: number } | null; scroll: { x: number; y: number }; box: ScreenBox | null;
-  image: string; ready?: boolean; maskBoxes?: ScreenBox[] | null };
+  image: string; url?: string; geometry?: string; ready?: boolean; maskBoxes?: ScreenBox[] | null };
 
 export type StepResult = { id: string; status: 'ok' | 'not_executed' | 'uncertain_execution' | 'not_run'; reason?: string; error?: string;
   count?: number; evidence?: string[]; pressed?: Entry['pressed']; urlBefore?: string; url?: string; before?: string[]; captureErrors?: string[] };
@@ -60,7 +61,7 @@ export type ScenarioResult = {
   /** 단계별 상한을 넘어 버린 신호 수 */
   signalsDropped?: number;
   /** 행동 뒤 화면 점검(AI 없음)에서 새로 생겨 두 번 다 나온 문제. after = 그 행동 */
-  audits?: { after: string; findings: AuditFinding[] }[];
+  audits?: StepAudit[];
 };
 /** checks의 invalid는 무효 시나리오에 속해 결과를 믿을 수 없는 검사 수다. */
 export type RequirementResult = { id: string; plan: 'planned' | 'unplanned' | 'missing'; checks: Record<CheckStatus | 'invalid', number> };

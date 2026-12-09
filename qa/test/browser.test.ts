@@ -172,8 +172,9 @@ test('잘린 스크롤 영역 점검: 모바일에서 작은 세로 스크롤 �
   const cut = async (html: string, vp: 'mobile' | 'desktop' = 'mobile') => (await auditPage(await page(html), vp)).filter(f => f.kind === 'clipped-content').map(f => f.detail);
   const rail = (h: number) => `<aside style="height:${h}px;overflow-y:auto">${['Inbox', 'Sent', 'important', 'work', 'success'].map(x => `<button style="display:block;height:40px">${x}</button>`).join('')}</aside>`;
   const found = await cut(rail(120));
-  assert.equal(found.length, 1, JSON.stringify(found));
-  assert.match(found[0], /조작 요소 2개가 잘려.*"work"/);
+  assert.equal(found.length, 2, JSON.stringify(found));
+  assert.match(found[0], /"work".*잘려/);
+  assert.match(found[1], /"success".*잘려/);
   assert.deepEqual(await cut(rail(120), 'desktop'), [], '데스크톱은 보지 않는다');
   assert.deepEqual(await cut(rail(400)), [], '다 들어가는 영역');
   assert.deepEqual(await cut(`<div style="height:${2000}px">긴 글</div><a href="#e">맨 아래</a>`), [], '페이지 전체 스크롤은 대상이 아니다');
@@ -735,12 +736,13 @@ test('뒤로 가기 상태: 주소에 담은 선택을 화면이 되살리지 �
   assert.deepEqual(await backAudit(await open(page(push, `s.value = new URLSearchParams(location.search).get('sort') ?? 'new';`)), 2000), []);
 });
 
-test('가려짐: 같은 고정 띠가 여러 요소를 가리면 하나로 세고, 펼친 버튼이 연 목록·메뉴가 바깥을 덮는 것은 세지 않는다', async () => {
+test('가려짐: 같은 고정 띠가 가린 요소도 쌍마다 기록하고, 열린 목록·메뉴가 바깥을 덮는 것은 세지 않는다', async () => {
   const bar = await page('<header style="position:fixed;top:0;left:0;right:0;height:120px;background:#fff"><a href="/">로고</a></header><nav><a href="/a">하나</a> <a href="/b">둘</a></nav><p style="height:10px"></p>');
   const f = (await auditPage(bar, 'desktop')).filter(x => x.kind === 'covered-control');
-  assert.equal(f.length, 1);
+  assert.equal(f.length, 2);
   assert.match(f[0].target, /^header .* 아래$/);
-  assert.match(f[0].detail, /하나.*둘" 를/);
+  assert.deepEqual(f.map(x => x.detail.split(' 를 ')[0]), ['a "하나"', 'a "둘"']);
+  assert.notEqual(f[0].pair?.subject, f[1].pair?.subject);
   const pop = await page('<input role="combobox" aria-expanded="true" aria-controls="list" aria-label="검색"><ul id="list" role="listbox" style="position:absolute;top:20px;left:0;width:300px;height:200px;background:#fff;margin:0"><li role="option">추천</li></ul><p style="margin-top:60px"><button>담기</button></p>');
   assert.deepEqual((await auditPage(pop, 'desktop')).filter(x => x.kind === 'covered-control'), []);
   const menu = await page('<button aria-expanded="true" aria-controls="m">메뉴</button><div id="m" style="position:absolute;top:30px;left:0;width:300px;height:200px;background:#fff">메뉴 내용</div><p style="margin-top:60px"><a href="/x">본문 링크</a></p>');
