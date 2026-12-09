@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>좌석 예약</title>
+<h1>좌석 예약</h1>
+<form>
+  <label>인원 <input type="number" min="1" max="8" value="2"></label>
+  <button>예약</button>
+</form>
+<p role="status">예약 대기</p>
+<script>
+  const status = document.querySelector('[role="status"]');
+  document.querySelector('input').oninvalid = () => { status.textContent = '인원 제한으로 제출 차단'; };
+  document.querySelector('form').onsubmit = e => { e.preventDefault(); status.textContent = '예약 완료'; };
+</script>
+</html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>카탈로그 분류</title>
+<article>
+  <h1>카탈로그 분류</h1>
+  <form>
+    <label for="code">분류 코드</label>
+    <textarea id="code" rows="1"></textarea>
+    <p>분류 코드는 입력 즉시 대문자로 보정됩니다.</p>
+  </form>
+</article>
+<script>
+  document.querySelector('textarea').oninput = e => {
+    const code = e.currentTarget;
+    code.setAttribute('aria-invalid', String(code.value !== code.value.toUpperCase()));
+  };
+</script>
+</html>

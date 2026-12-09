@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>인사말 미리 보기</title>
+<main>
+  <h1>인사말 미리 보기</h1>
+  <form id="greeting">
+    <label for="recipient">받는 사람</label>
+    <input id="recipient" name="recipient">
+    <p>이름을 비우면 방문자에게 보내는 문구가 표시됩니다.</p>
+    <button>미리 보기</button>
+  </form>
+  <section aria-label="인사말 결과">
+    <output id="preview">미리 보기 전</output>
+  </section>
+</main>
+<script>
+  document.querySelector('#greeting').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = document.querySelector('#recipient').value.trim() || '방문자';
+    document.querySelector('#preview').textContent = `환영 문구: 반갑습니다, ${name}님!`;
+  });
+</script>
+</html>

@@ -1,0 +1,16 @@
+{
+  "login": {
+    "url": "http://54.180.42.43:8003/login",
+    "username": { "role": "textbox", "name": "^이메일 주소$" },
+    "next": { "role": "button", "name": "^계속$" },
+    "password": { "role": "textbox", "name": "^비밀번호$" },
+    "submit": { "role": "button", "name": "^로그인$" },
+    "success": { "target": { "role": "button", "name": "^로그아웃$" } },
+    "env": { "username": "JIPTEO_USER", "password": "JIPTEO_PASS" }
+  },
+  "deny": ["logout", "signout", "sign-out", "log-out"],
+  "reset": {
+    "request": { "method": "POST", "url": "http://54.180.42.43:8003/_reset" },
+    "verify": { "url": "http://54.180.42.43:8003/api/home", "status": 200 }
+  }
+}

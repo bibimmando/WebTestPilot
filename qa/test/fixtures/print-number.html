@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>인쇄 번호 만들기</title>
+<main>
+  <h1>인쇄 번호 만들기</h1>
+  <fieldset>
+    <legend>번호 설정</legend>
+    <label>시작 번호 <input id="start" type="number" min="0"></label>
+    <p>0부터 허용하며 숫자 세 자리로 표시합니다.</p>
+    <button id="generate" type="button">번호 생성</button>
+  </fieldset>
+  <aside aria-label="발급 정보" role="region">
+    <dl><dt>결과</dt><dd id="number">생성 전</dd></dl>
+  </aside>
+</main>
+<script>
+  document.querySelector('#generate').addEventListener('click', () => {
+    // 경계값 0을 빈 값으로 처리하는 결함을 재현한다.
+    const start = Number(document.querySelector('#start').value) || 1;
+    document.querySelector('#number').textContent = `인쇄 번호 ${String(start).padStart(3, '0')}`;
+  });
+</script>
+</html>

@@ -1,0 +1,11 @@
+{
+  "login": {
+    "url": "http://54.180.42.43:8001/login",
+    "username": { "role": "textbox", "name": "^아이디 또는 이메일$" },
+    "password": { "role": "textbox", "name": "^비밀번호$" },
+    "submit": { "role": "button", "name": "^로그인$", "anchor": "처음 이용하시나요" },
+    "success": { "text": "카르마" },
+    "env": { "username": "AGORA_USER", "password": "AGORA_PASS" }
+  },
+  "deny": ["logout", "signout", "sign-out", "log-out"]
+}

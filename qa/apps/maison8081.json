@@ -1,0 +1,43 @@
+{
+  "login": {
+    "url": "http://13.124.7.113:8081/login",
+    "username": {
+      "role": "textbox",
+      "name": "^Email \\*$"
+    },
+    "password": {
+      "role": "textbox",
+      "name": "^Password \\*$"
+    },
+    "submit": {
+      "role": "button",
+      "name": "^Sign In$"
+    },
+    "success": {
+      "target": {
+        "role": "button",
+        "name": "^계정 메뉴 \\(.+\\)$"
+      }
+    },
+    "env": {
+      "username": "maison_id",
+      "password": "maison_pw"
+    }
+  },
+  "reset": {
+    "request": {
+      "method": "POST",
+      "url": "http://13.124.7.113:8081/_reset"
+    },
+    "verify": {
+      "url": "http://13.124.7.113:8081/api/products",
+      "status": 200
+    }
+  },
+  "deny": [
+    "logout",
+    "signout",
+    "sign-out",
+    "log-out"
+  ]
+}

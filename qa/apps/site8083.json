@@ -1,0 +1,11 @@
+{
+  "login": {
+    "url": "http://13.124.7.113:8083/signin.html",
+    "username": { "role": "textbox", "name": "^Username or internal email$" },
+    "password": { "role": "textbox", "name": "^Password$" },
+    "submit": { "role": "button", "name": "^Sign in$" },
+    "success": { "urlIncludes": "index.html" },
+    "env": { "username": "QA8083_USER", "password": "QA8083_PASS" }
+  },
+  "deny": ["logout", "signout", "sign-out", "log-out"]
+}

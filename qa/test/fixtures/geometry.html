@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>공연 편성</title>
+<style>
+  body { margin: 0; font: 20px sans-serif; }
+  h2 { position: absolute; top: 29px; left: 24px; margin: 0; }
+  aside { position: fixed; inset: 0 0 auto; height: 41px; background: #123; color: white; pointer-events: none; }
+  article { position: absolute; top: 110px; left: 24px; width: 102px; white-space: nowrap; overflow: hidden; }
+  #schedule { position: absolute; top: 190px; left: 24px; width: 160px; height: 38px; background: #eee; }
+  #shield { position: absolute; top: 190px; left: 64px; width: 46px; height: 38px; background: navy; }
+  #catalog { position: absolute; top: 270px; width: calc(100vw + 120px); height: 32px; background: gold; }
+  .normal aside { height: 24px; }
+  .normal article { width: 400px; }
+  .normal #shield { left: 185px; }
+  .normal #catalog { width: 100%; overflow: auto; }
+  .normal #catalog::before { content: ""; display: block; width: calc(100vw + 120px); height: 8px; }
+</style>
+<main>
+  <h2>여름 공연 일정</h2>
+  <article><span>오케스트라 좌석 편성표</span></article>
+  <nav><a id="schedule" href="/schedule">편성 보기</a></nav>
+  <div id="shield"></div>
+  <div id="catalog" aria-label="편성 목록"></div>
+</main>
+<aside>객석 안내</aside>
+<script>
+  if (location.search === '?normal') document.body.className = 'normal';
+  if (location.search === '?replacement') {
+    const old = document.querySelector('#schedule');
+    const replacement = old.cloneNode(true);
+    replacement.href = '/payments';
+    old.replaceWith(replacement);
+  }
+</script>
+</html>
