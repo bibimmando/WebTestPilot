@@ -219,16 +219,23 @@ $prompt | codex exec -s read-only --skip-git-repo-check `
 - `default_tools_approval_mode='approve'`가 없으면 비대화형 실행에서 도구 호출이 거부된다.
 - Windows PowerShell 5.1에서는 TOML 문자열을 작은따옴표로 쓴다.
 
-## 구독 CLI로 6개 사이트 검사하기 (팀원용, API 비용 0)
+## 최종 확인: 구독 CLI로 6개 사이트 검사하기 (API 비용 0)
 
-Claude Code(Max 구독)로 탐색·판정을 모두 돌려 6개 사이트의 보고서를 만든다. API 키를 쓰지 않으므로 API 비용은 0이고, 구독 사용 한도만 쓴다. 대상은 개발·회귀용 사이트다(상용 2곳: cssgradient.io·redketchup.io, 자체 4곳: Maison·Adminator·Agora·집터).
+최종 코드로 6개 사이트를 **처음부터 새로** 검사해 보고서를 만든다. 실전과 같은 흐름이며, API 키 대신 Claude Code 구독(Max 권장)으로 모델을 호출한다. 대상은 개발·회귀용 사이트다(상용 2곳: cssgradient.io·redketchup.io, 자체 테스트 사이트 4곳: Maison·Adminator·Agora·집터).
+
+| 구분 | 내용 |
+|---|---|
+| 모델 | 탐색·계획 Opus(`claude-opus-5-5`), 판정·분류·제목 Sonnet(`claude-sonnet-5-5`). `--provider claude-cli`의 기본값 |
+| 비용 | API 실지출 $0. 보고서 실행 정보에 구독 사용 토큰과 위 모델 단가 기준 **API 환산 추정 비용**(실제 청구 아님) |
+| 쓰기 | 상용 2곳은 쓰기 차단(읽기만). 자체 4곳은 쓰기 허용 — 가입·담기·글쓰기처럼 서버에 저장되는 흐름까지 검사. 초기화가 등록된 Maison·집터는 검사 전에 초기화 |
+| 조건 | 페이지 종류 40개, 탐색 90분, 동시 실행 2, AI 구조 검토 |
 
 ### 준비 (처음 한 번)
 
 1. 저장소를 받고 [설치](#설치)를 따른다(Node.js 24 이상, `npm ci`, `npx playwright install chromium`, `qa`에서 `npm ci`).
-2. 터미널에서 `claude`를 실행해 `/login`으로 **Max 구독 계정**에 로그인한 뒤 종료한다. `claude --version`이 나오면 된다.
+2. 터미널에서 `claude`를 실행해 `/login`으로 구독 계정에 로그인한 뒤 종료한다. `claude --version`이 나오면 된다.
 3. 저장소 루트에 `.env`를 만든다. `.env.example`의 계정 변수(`maison_id`·`maison_pw`·`QA8083_USER`·`QA8083_PASS`·`AGORA_USER`·`AGORA_PASS`·`JIPTEO_USER`·`JIPTEO_PASS`) 값은 팀에서 따로 받는다. **`.env`는 커밋하지 않는다.**
-4. `ANTHROPIC_API_KEY`가 환경에 있어도 스크립트가 자식 프로세스에서 지운다. 그래도 저장된 Console 키로 과금될 위험이 있으면 실행 시작 때 멈춘다(구독 로그인 확인).
+4. 스크립트는 자식 프로세스에서 API 키 환경 변수를 지운다. 구독 로그인이 아니면 실행 시작 때 멈춘다.
 
 ### 실행
 
@@ -236,29 +243,23 @@ Git Bash(Windows) 또는 터미널(macOS·Linux)에서:
 
 ```bash
 cd qa
-bash scripts/run-six.sh claude-cli            # 6곳 모두
+bash scripts/run-six.sh claude-cli            # 6곳 모두, 매번 새로 검사
 bash scripts/run-six.sh claude-cli maison     # 한 곳만
 ```
 
-- 사이트마다 약 20~45분, 6곳 합쳐 3~4시간 걸린다. 결과 PDF는 `qa/runs/six/<사이트>.pdf`, 전체 실행 폴더는 `qa/runs/six-<사이트>-<시각>/`(report.html에 전체 기록).
-- Maison·집터는 쓰기 허용 + 등록된 초기화(`/_reset`)로 돈다. 공유 서버이므로 같은 사이트를 두 사람이 동시에 돌리지 않는다.
-- **사용 한도(5시간)에 걸리면** 그 사이트는 보고서 없이 끝난다. 한도가 풀린 뒤 **같은 명령을 다시 실행**하면 보고서가 있는 사이트는 건너뛰고, 탐색까지 끝난 사이트는 `--resume`으로 실행부터 이어 간다.
-- ChatGPT 구독(Codex CLI, `codex login`)이 있으면 `bash scripts/run-six.sh codex-cli`로도 돌릴 수 있다.
-
-### 보고서의 비용 칸
-
-구독 실행은 API 실지출이 $0으로 나온다. 실행 정보에 구독 사용 토큰과 단가표 기준 **API 환산 추정 비용**이 따로 나온다(추정값이며 실제 청구가 아니다).
+- 사이트마다 약 20~45분, 6곳 합쳐 3~4시간. 결과 PDF는 `qa/runs/six/<사이트>.pdf`, 전체 실행 폴더는 `qa/runs/six-<사이트>-<시각>/`(report.html에 전체 기록). 이전 결과는 덮어쓰지 않는다.
+- 자체 4곳은 공유 서버에 쓰므로 같은 사이트를 두 사람이 동시에 돌리지 않는다.
+- **사용 한도(5시간)에 걸려** 보고서 없이 끝난 사이트는 한도가 풀린 뒤 그 사이트만 다시 돌린다(`bash scripts/run-six.sh claude-cli <사이트>`). 탐색이 끝난 실행이면 `node src/cli.ts --provider claude-cli --resume runs/six-<사이트>-<시각>`로 실행 단계부터 이어 갈 수도 있다.
+- ChatGPT 구독(Codex CLI, `codex login`)으로는 `bash scripts/run-six.sh codex-cli`(이때 모델은 gpt-6.2-sol).
 
 ## 지금 하지 않는 것
 
-다음은 결과에 "범위 밖"으로 표시된다.
+다음은 결과에 "범위 밖"으로 표시되거나 아직 지원하지 않는다.
 
 - 앱 설정 없는 로그인(외부 인증·2단계 인증·캡차 포함)
-- 서버에 저장되는 흐름(쓰기 차단이 기본, 등록된 초기화 없음)
-- 초기화 뒤 재현
+- 쓰기 허용(`--allow-writes`) 없이 서버에 저장되는 흐름 — 기본은 쓰기 차단. 허용하면 검사하고, 초기화가 등록된 앱은 검사 전·재현 전에 초기화한다. 초기화가 없는 앱은 앞선 검사가 남긴 데이터가 결과에 영향을 줄 수 있다
 - 터치 전용 동작(화면 크기만 바꾼다)
 - iframe·shadow DOM 안
-- 보고서 요약 문장(AI)
-- 웹 화면
+- 결제·외부 서비스 연동처럼 허용 origin 밖으로 나가는 흐름
 
-개발 fixture와 Maison 결과는 개발 사례이며 일반화 성능 근거가 아니다(독립 앱 평가는 아직 없음).
+개발·회귀 사이트(Maison 등 6곳)의 결과는 개발 사례이며 일반화 성능 근거가 아니다(독립 앱 평가는 아직 없음).
