@@ -221,6 +221,8 @@ $prompt | codex exec -s read-only --skip-git-repo-check `
 
 ## 최종 확인: 구독 CLI로 6개 사이트 검사하기 (API 비용 0)
 
+**목적:** 이 실행은 발표용 최종 성능 평가이며, dogfood·일반 모델 결과와 비교한다. API 예산이 부족해 구독 CLI로 같은 모델 구성(탐색 Opus, 판정 Sonnet)을 쓴다. 보고서의 비용(추정)은 구독 토큰을 API 단가로 환산한 값이라 API 실행과 비교할 수 있다. 실행 중 코드·옵션을 바꾸지 않고, 결과 때문에 다시 돌리지 않는다. 다시 돌린 경우에는 그 이유를 기록한다.
+
 최종 코드로 6개 사이트를 **처음부터 새로** 검사해 보고서를 만든다. 실전과 같은 흐름이며, API 키 대신 Claude Code 구독(Max 권장)으로 모델을 호출한다. 대상은 개발·회귀용 사이트다(상용 2곳: cssgradient.io·redketchup.io, 자체 테스트 사이트 4곳: Maison·Adminator·Agora·집터).
 
 | 구분 | 내용 |

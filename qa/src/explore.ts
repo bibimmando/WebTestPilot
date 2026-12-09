@@ -142,6 +142,7 @@ function quoteExcerpt(lines: string[], quote: string, norm: (value: string) => s
   return excerpt;
 }
 /** recent: 이 응답에서 고정한 대상의 결과 첫 줄("T51 = {...}"). 같은 응답의 제출이 ID를 짐작해 거부되면 실제 ID를 알려 주는 데 쓴다. */
+const SUBMIT_TOOLS = new Set(['add_scenarios', 'submit_plan', 'report_issue']);
 function pinFirst(tools: Tool[], recent: string[], steps: ObservationStep[]): Tool[] {
   // 응답이 바뀌면(남은 턴 수가 달라지면) 실패 표시를 지운다. 턴 연장 뒤 같은 남은 턴 수가 다시 와도 앞 응답의 실패가 남지 않는다.
   let turn: number | undefined, failed = false;
@@ -254,9 +255,9 @@ export type Scope = { map: SiteMap; template: Template; url: string; nextScenari
 
 type Confirmation = NonNullable<Scope['confirm']>;
 
-/** 보고마다 재생 1턴과 pin·검사 추가 및 보완 3턴, 마지막 제출 1턴을 잡는다. 기존 10~20턴 상한으로 호출 비용을 제한한다. */
+/** 보고마다 재생 1턴과 pin·검사 추가 및 보완 4턴, 마지막 제출·여유 4턴을 잡고 14~24턴으로 제한한다(12/9 Maison s18·css s14에서 10턴 한도로 끝나 계획을 못 낸 대화가 있었다). */
 export function confirmationTurns(notes: number): number {
-  return Math.min(20, Math.max(10, 4 * notes + 1));
+  return Math.min(24, Math.max(14, 5 * notes + 4));
 }
 
 type MeasurementInput = Pick<ObservationMeasurement, 'read' | 'op'> &
@@ -821,7 +822,13 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   const recentPins: string[] = [];
   const aliases = new Map<string, string | undefined>();
   const confirm = context?.confirm;
-  return pinFirst([...browserTools(page, o.policy, pinned, violations, seen, nextTarget, onUrl, steps, o.storageState,
+  // 마감 때 제출 보장: 남은 턴이 2 이하인데 받아 둔 시나리오도 통과한 계획도 없으면 탐색 도구를 실행하지 않고 제출을 요구한다.
+  // 마감 안내를 받고도 pin·click만 하다 턴 한도로 끝나 계획이 0개인 대화가 있었다(Maison 12/9 s18: 탐색 2개·확인 1개). ctx는 API·claude-cli·codex-cli가 모두 넘긴다.
+  const submitAtDeadline = (tools: Tool[]): Tool[] => tools.map(t => SUBMIT_TOOLS.has(t.def.name) ? t : { ...t, run: async (input, ctx) =>
+    ctx && ctx.turnsLeft <= 2 && !held.make && !accepted?.scenarios.length
+      ? { text: '마감입니다. 지금까지 확인한 것으로 add_scenarios 또는 submit_plan을 제출하세요. 검사로 쓸 것이 없으면 submit_plan에 unplanned와 이유를 적어 제출하세요.', isError: true }
+      : t.run(input, ctx) });
+  return submitAtDeadline(pinFirst([...browserTools(page, o.policy, pinned, violations, seen, nextTarget, onUrl, steps, o.storageState,
     confirm && { observations: confirm.observations, aliases, blocked: context?.blocked }), ...(!confirm ? [{
     def: { name: 'read_guide', strict: true, description: `기능 유형별 점검 안내(무엇을 시도하고 어떤 규칙·형식으로 검사할지)를 읽는다. 그 유형의 기능을 처음 만났을 때 한 번 읽는다. form 입력 폼, list 목록·필터·정렬·페이지 넘김, navigation 이동·링크, dialog 메뉴·모달·탭, flow 여러 화면에 걸친 결과, calc 조건·입력에 따라 계산되는 결과(요금·한도·할인)`,
       input_schema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { enum: Object.keys(GUIDES) } } } },
@@ -961,7 +968,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   }, {
     def: { name: 'submit_plan', description: '탐색을 마칠 때 마지막으로 제출한다. add_scenarios로 받아 둔 시나리오는 다시 보내지 않는다. 남은 시나리오, unplanned 전체(시나리오가 없는 기능마다 이유), 새 관찰을 보낸다. 통과하면 대화가 끝난다. 오류가 있으면 오류 목록이 돌아온다(features·observations는 보낸 것이 앞의 것에 더해진다).', input_schema: DRAFT_SCHEMA },
     run: (input: AddInput, ctx?: { turnsLeft: number; maxTurns: number }) => submit(input, 'finish', ctx),
-  }], recentPins, steps);
+  }], recentPins, steps));
 
   /** add: 받아 두고 대화를 이어 간다. finish: 마지막 제출(통과하면 대화 끝). 검사(validate)는 같고, add는 계획 전체의 완결성(모든 기능 계획·질문 기능 선언)만 보지 않는다. */
   async function submit({ withdraw = [], next, ...submitted }: AddInput, mode: 'add' | 'finish', ctx?: { turnsLeft: number; maxTurns: number }): Promise<ToolOutcome> {

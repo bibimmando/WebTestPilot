@@ -777,10 +777,10 @@ test('여러 페이지 사이트: 사이트 지도를 만들고 페이지 종류
     return send(req);
   };
   const retried = await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: origin + '/home.html',
-    requirements: [], send: stuck, model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 20, turnsPerTemplate: 4 });
+    requirements: [], send: stuck, model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 20, turnsPerTemplate: 5 });
   assert.deepEqual(retried.conversations.map(c => [c.template.replace(origin, ''), c.stop, c.planned]),
     [['/home.html', 'done', true], ['/item/:x', 'done', true], ['/cart.html', 'max_turns', false], ['/cart.html', 'done', true]]);
-  assert.ok(firsts.some(f => f.includes('앞선 대화는 턴 4개를 쓰고 계획 없이 끝났습니다')), '재시도 대화에 앞선 시도를 알린다');
+  assert.ok(firsts.some(f => f.includes('앞선 대화는 턴 5개를 쓰고 계획 없이 끝났습니다')), '재시도 대화에 앞선 시도를 알린다');
   assert.equal(retried.complete, true, '재시도에서 계획했으면 완료다');
   assert.deepEqual(retried.plan!.questions.map(q => [q.question, q.feature]), [['장바구니는 로그인 없이 유지되나요?', undefined]],
     '계획을 내지 못한 대화의 질문은 다른 대화의 같은 번호 기능에 붙이지 않는다');
@@ -885,6 +885,26 @@ test('사이트 지도 점검: 해시 주소를 새 문서로 열어 같은 덮�
     const covered = map.audit?.[0].findings.filter(f => f.kind === 'covered-control') ?? [];
     assert.deepEqual(covered.map(f => [f.viewport, f.detail.split(' 를 ')[0], f.confirmed]),
       [['desktop', 'input "운행표"', true], ['desktop', 'a "자세히"', false]]);
+  } finally { await g.context.close(); }
+});
+
+test('마감 때 제출 보장: 받아 둔 계획이 없으면 남은 턴 2 이하에서 탐색 도구를 막고, 제출·보고는 그대로 받는다', async () => {
+  const policy = { origins: [origin] };
+  const g = await openContext(browser!, policy);
+  try {
+    const page = await g.context.newPage();
+    const url = origin + '/deadline.html';
+    await page.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><button>저장</button>' }));
+    const tools = exploreTools(page, { policy, startUrl: url, requirements: [] }, g.violations, undefined, undefined, {});
+    const invoke = (name: string, input: object, turnsLeft: number) => tools.find(t => t.def.name === name)!.run(input, { turnsLeft, maxTurns: 14 });
+    assert.ok(!(await invoke('navigate', { url }, 5)).isError, '마감 전에는 탐색한다');
+    for (const [name, input] of [['click', { ref: 'e2' }], ['snapshot', {}], ['pin', { ref: 'e2', group: false }]] as const) {
+      const r = await invoke(name, input, 2);
+      assert.ok(r.isError && /^마감입니다\. .*submit_plan/.test(r.text), `${name}: ${r.text}`);
+    }
+    const submitted = await invoke('submit_plan', { features: [{ id: 'F1', name: '저장', page: url }], scenarios: [],
+      unplanned: [{ requirement: 'F1', reason: '마감까지 검사할 결과를 찾지 못함' }], observations: [] }, 2);
+    assert.doesNotMatch(submitted.text, /마감입니다/, '제출은 막지 않는다');
   } finally { await g.context.close(); }
 });
 
@@ -1086,7 +1106,7 @@ test('턴 등급: 조작할 것이 없는 화면은 짧게, 입력칸이 많거�
 });
 
 test('확인 대화 턴 상한: 보고 건수에 맞춰 늘리되 하한과 상한을 지킨다', () => {
-  assert.deepEqual([1, 2, 3, 4, 5, 6].map(confirmationTurns), [10, 10, 13, 17, 20, 20]);
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(confirmationTurns), [14, 14, 19, 24, 24, 24]);
 });
 test('턴 등급: 입력 묶음이 layout이어도 고유 입력이 5개면 승급하고 반복 머리말 검색은 제외한다', () => {
   type Map = Parameters<typeof turnTier>[0];
@@ -1476,7 +1496,7 @@ test('P1·P2·P5·P7: 가짜 모델로 즉시 보고부터 확인 검사 실행�
   assert.deepEqual(new Set(plan.scenarios.map(s => s.id)), new Set(draftIds.values()));
   assert.equal(new Set(Object.keys(plan.targets)).size, 4);
   assert.equal(plan.features[0].id, plan.unplanned[0].requirement);
-  assert.equal(result.conversations.filter(c => c.confirm && c.planned && c.maxTurns === 10).length, 2);
+  assert.equal(result.conversations.filter(c => c.confirm && c.planned && c.maxTurns === 14).length, 2);
   assert.equal(new Set(result.observations.map(o => o.observationId)).size, 3);
   writeFileSync(join(dir, 'explore.json'), JSON.stringify({ conversations: result.conversations }));
   writeFileSync(join(dir, 'plan.json'), JSON.stringify(plan));
