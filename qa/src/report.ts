@@ -1475,7 +1475,7 @@ const HOLD_TEXT: [string, string][] = [
 ];
 const holdText = (reason: string) => HOLD_TEXT.find(([k]) => reason.startsWith(k))?.[1] ?? reason;
 
-/** 저장된 실행을 요약, 수정할 버그, 확인할 사항, 검사 미완료, 통과, 부록 순으로 표시한다. */
+/** 저장된 실행을 요약, 수정할 버그, 확인할 사항, 검사 미완료, 부록 순으로 표시한다. */
 export function renderHtml(rep: Report, dir: string): string {
   const img = (path: string, alt: string) => {
     try { return `<img src="data:image/png;base64,${readFileSync(join(dir, path)).toString('base64')}" alt="${esc(alt)}">`; }
@@ -2167,11 +2167,6 @@ export function renderHtml(rep: Report, dir: string): string {
   <section class="sec${rep.incomplete.items.length ? ' next' : ''}">${sh('6', '검사 미완료 · 사유 확인', `미완료 검사 <b>${rep.levels.check_incomplete}</b>개`)}
     <p class="small">전체 검사 ${judgedTotal}개 중 미완료 검사 ${rep.levels.check_incomplete}개(${incompleteRate}%) · 별도 행동·시작 기록 ${rep.incomplete.items.filter(x => !x.check).length}개</p>
     ${incompleteSummary()}<div class="screen-only">${incompleteByReason()}</div></section>
-  <section class="sec${rep.passed.checks || rep.observations.some(o => o.outcome?.level === 'passed') ? ' next' : ''}">${sh('7', `통과 검사 ${rep.levels.passed}개`)}
-    <p>${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}개`).join(' · ') || '없음'}</p>
-    ${rep.observations.filter(o => o.outcome?.level === 'passed').map(o => observationCard(o)).join('')}
-  </section>
-
   <section class="ap sec next"><p class="kicker">부록</p><h2>A 오류 신호</h2>${joined('signals')}
     ${rep.actions.repeated.length ? `<h3 class="sub">같은 요소에서 반복된 행동 실패</h3><table class="lst">${rep.actions.repeated.map(x => `<tr><td>${esc(x.target)}</td><td>${x.failures}번</td></tr>`).join('')}</table>` : ''}</section>
   <section class="ap"><h2>B 화면 점검 기록과 개선 제안</h2>

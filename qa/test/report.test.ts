@@ -321,8 +321,10 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   assert.deepEqual([r.bugs[0].bugType, r.uiDefects[0].bugType?.type], [{ type: 'function', basis: '일반 규칙 action-has-effect' }, 'ui']);
   assert.deepEqual(r.bugTypes, { total: 2, function: 1, routing: 0, ui: 1, input: 0, byOrigin: [{ origin: 'http://app.test', total: 2, function: 1, routing: 0, ui: 1, input: 0 }],
     byPage: [{ page: url, total: 2, function: 1, routing: 0, ui: 1, input: 0 }] });
-  const sections = ['검사 범위', '유형별 버그 수', '페이지별 버그 수', '수정할 버그', '확인할 사항', '검사 미완료 · 사유 확인', '통과 검사 0개'];
+  const sections = ['검사 범위', '유형별 버그 수', '페이지별 버그 수', '수정할 버그', '확인할 사항', '검사 미완료 · 사유 확인'];
   assert.ok(sections.every((title, i) => !i || html.indexOf(`<h2>${title}</h2>`) > html.indexOf(`<h2>${sections[i - 1]}</h2>`)));
+  assert.doesNotMatch(html, /<h2>통과 검사/);
+  assert.match(html, /통과 검사 0개/);
   assert.match(html, /class="lst flist"[\s\S]*?href="#f\d+"/);
   assert.match(html, /class="lbl strong">재현 방법<\/div><div>[\s\S]*?<\/ol><figure>/);
   assert.match(html, /브라우저 계산으로 확인[\s\S]*?사진 기록 없음/);

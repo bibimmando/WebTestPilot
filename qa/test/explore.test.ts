@@ -686,7 +686,10 @@ test('여러 페이지 사이트: 사이트 지도를 만들고 페이지 종류
       content: [{ type: 'tool_use', id: `t${req.messages.length}`, name, input }],
       usage: { input_tokens: 100, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }) as unknown as Anthropic.Message;
     if (req.messages.length === 1) return call('snapshot', {});
-    if (req.messages.length === 3) return call('pin', { ref: ref(text, 'heading'), group: false });
+    const previous = req.messages.at(-2)?.content;
+    const tool = Array.isArray(previous) ? previous.find(b => b.type === 'tool_use') : undefined;
+    if (tool?.name === 'snapshot') return call('pin', { ref: ref(text, 'heading'), group: false });
+    if (tool?.name === 'submit_plan') return call('submit_plan', tool.input);
     const T = text.match(/(T\d+) =/)![1];
     const title = text.match(/"name":"\^(.*)\$"/)![1];
     return call('submit_plan', { features: [{ id: `F${F}`, name: `${title} 제목`, page: 'x' }], unplanned: [],
@@ -772,7 +775,8 @@ test('여러 페이지 사이트: 사이트 지도를 만들고 페이지 종류
     if (/범위: 페이지 종류 \S*\/cart\.html/.test(first) && !first.includes('앞선 대화는 턴')) {
       // 계획을 내지 못한 대화가 F3에 질문을 남긴다. 재시도 대화도 자기 기능을 F3으로 쓴다.
       if (req.messages.length === 1) return msg(req, [{ type: 'tool_use', id: 'q1', name: 'ask_user', input: { question: '장바구니는 로그인 없이 유지되나요?', options: ['예', '아니요'], feature: 'F3' } }]);
-      return send({ ...req, messages: req.messages.slice(0, 1) });
+      // 제출하지 않는 모델을 흉내 낸다. 마감에 snapshot이 거부돼도 턴 한도까지 반복한다.
+      return msg(req, [{ type: 'tool_use', id: `s${req.messages.length}`, name: 'snapshot', input: {} }]);
     }
     return send(req);
   };
@@ -808,7 +812,7 @@ test('여러 페이지 사이트: 사이트 지도를 만들고 페이지 종류
     return send(first.includes('S101부터') ? { ...req, messages: [{ role: 'user', content: first.replace('S101부터', 'S1부터').replace('F101부터', 'F1부터') }, ...req.messages.slice(1)] } : req);
   };
   await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: origin + '/home.html',
-    requirements: [], send: outside, model: 'claude-opus-5-5', budget: new Budget(5), maxTurns: 20, turnsPerTemplate: 4, concurrency: 3 });
+    requirements: [], send: outside, model: 'claude-opus-5-5', budget: new Budget(5), maxTurns: 20, turnsPerTemplate: 5, concurrency: 3 });
   assert.ok(results.some(t => t.includes('ID는 S101~S200, F101~F200 안에서 쓰세요: S1, F1')), results.join('\n').slice(0, 500));
 });
 
