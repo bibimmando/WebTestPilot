@@ -245,8 +245,8 @@ type Node = { ref?: string; role: string; name?: string; text?: string; ownText:
  * ref를 Target으로 바꾼다. 역할·이름·텍스트에서 값(숫자)을 패턴으로 바꾸고, 유일하지 않으면 가까운 상위 요소로 범위를 좁힌다.
  * 만든 locator가 ref와 같은 요소 하나만 가리킬 때만 성공한다.
  */
-export async function resolveRef(page: Page, ref: string): Promise<Resolved> {
-  const node = parseSnapshot(await tree(page)).get(ref);
+export async function resolveRef(page: Page, ref: string, timeout?: number): Promise<Resolved> {
+  const node = parseSnapshot(await tree(page, timeout)).get(ref);
   if (!node) return { ok: false, ref, reason: 'unknown_ref' };
   const base = describe(node);
   if (typeof base === 'string') {
@@ -467,9 +467,12 @@ export async function absentEverywhere(page: Page, t: Target, labelGone = false)
 
 /** 순서로 고정한 대상의 영역 안 같은 모양 요소 수가 고정 때와 다르면 순서가 다른 요소를 가리킬 수 있다. */
 export async function shapeChanged(page: Page, t: Target): Promise<boolean> {
-  // 라벨이 하나 더 생기면 .last()가 다른 영역을 고르므로, 실행 때도 라벨이 유일한지 본다.
-  if (t.anchor !== undefined && (await labelOf(page, t).count()) !== 1) return true;
+  // 라벨이 하나 더 생기면 .last()가 다른 영역을 고르므로, 고정할 때 쓴 범위에서 유일한지 본다.
   if (t.within && await shapeChanged(page, t.within)) return true;
+  if (t.anchor !== undefined) {
+    const label = labelOf(page, t);
+    if ((await (t.within ? toLocator(page, t.within).locator('*').and(label) : label).count()) !== 1) return true;
+  }
   return t.of !== undefined && (await toLocator(page, { ...t, nth: undefined }).count()) !== t.of;
 }
 
@@ -515,7 +518,8 @@ async function resolveAnchored(page: Page, from: Node | undefined, except: Node 
       // 라벨이 페이지 주 제목(문서의 첫 h1, 관련 상품 같은 h1이 뒤에 더 있을 수 있음)이면 상품명·글 제목처럼 페이지마다 바뀌는 값이다. 글자 대신 "주 제목"으로 고정한다.
       // shortcut: 짧은 글자 값 칸(가격)은 라벨 글자를 모양에서 빼야 해서 제목 고정을 쓰지 않는다. 다른 페이지에서는 대상이 바뀜으로 남는다.
       const h1 = page.getByRole('heading', { level: 1 });
-      const title = new RegExp(anchor).test((await h1.first().textContent({ timeout: 1000 }).catch(() => null))?.trim() ?? '') ? { anchorTitle: true as const } : {};
+      const [heading] = await h1.first().allTextContents();
+      const title = heading && new RegExp(anchor).test(heading.trim()) ? { anchorTitle: true as const } : {};
       for (const base of bases) {
         // 라벨도 짧은 텍스트라, 값 칸의 모양에서 라벨을 빼야 라벨 자신이 아닌 라벨을 담은 영역이 범위가 된다.
         const t: Target = base.text === SHORT_TEXT ? { text: String.raw`^(?!\s*${label}\s*$)\s*\S.{0,39}$`, anchor } : { ...base, anchor, ...title };
@@ -592,8 +596,8 @@ export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\
 export type AriaNode = string | { role: string; name?: string; text?: string; ref?: string; children?: AriaNode[] };
 
 /** 대상 고정용 구조화 snapshot. YAML 문자열을 파싱하지 않아 줄 형식(따옴표·속성) 변화에 영향받지 않는다. */
-function tree(page: Page): Promise<AriaNode[]> {
-  return page.locator('body').ariaSnapshotJSON({ mode: 'ai' }) as Promise<AriaNode[]>;
+function tree(page: Page, timeout?: number): Promise<AriaNode[]> {
+  return page.locator('body').ariaSnapshotJSON({ mode: 'ai', timeout }) as Promise<AriaNode[]>;
 }
 
 /**

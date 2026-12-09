@@ -301,7 +301,7 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8'));
 export type Ground = { quotes: string[]; total: number; url?: string; line?: string };
 type Turn = { request?: { messages?: { role: string; content: unknown }[] }; response?: unknown };
 type LogBlock = { type?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; content?: unknown };
-const SCREEN_ACTIONS = new Set(['click', 'fill', 'select', 'press', 'navigate', 'restart', 'viewport']);
+const SCREEN_ACTIONS = new Set(['click', 'fill', 'select', 'check', 'press', 'navigate', 'restart', 'viewport']);
 const SCREEN_LINE = /^\s*(?:- [a-z][\w-]*(?=[: \[]|$)|\/[\w-]+:)/;
 
 function screenBlock(text: string, tool?: string): { lines: string[]; url?: string } | undefined {
@@ -1152,7 +1152,7 @@ export function renderHtml(rep: Report, dir: string): string {
   const resourceText = ({ resource }: Pick<Observation, 'resource'>) => resource
     ? [RESOURCE_TEXT[resource.status], resource.url, resource.signal].filter(Boolean).map(s => esc(s!)).join(' · ') : '';
   const operation: Record<ObservationStep['op'], string> = {
-    navigate: '이동', restart: '브라우저 상태 초기화', click: '클릭', fill: '입력', select: '선택', press: '키 누르기', viewport: '화면 크기 변경',
+    navigate: '이동', restart: '브라우저 상태 초기화', click: '클릭', fill: '입력', select: '선택', check: '체크', press: '키 누르기', viewport: '화면 크기 변경',
   };
   const observationSteps = (xs: ObservationStep[]) => {
     const lines = xs.map(s => {
@@ -1163,6 +1163,7 @@ export function renderHtml(rep: Report, dir: string): string {
         case 'click': return `${s.target || '요소'} 누르기`;
         case 'fill': return `${s.target || '입력칸'}에 "${s.value}" 입력`;
         case 'select': return `${s.target || '선택 상자'}에서 "${s.value}" 선택`;
+        case 'check': return `${s.target || '체크박스'} 체크하기`;
         case 'press': return s.value === '••••' ? '문자 키 입력 (비밀번호 값 가림)' : `${s.value} 키 누르기`;
         case 'viewport': return `화면 크기를 ${viewport(s.value ?? 'desktop')}로 바꾸기`;
       }

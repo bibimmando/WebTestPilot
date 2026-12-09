@@ -68,6 +68,7 @@ test('반복 카드마다 있는 라벨 옆 값은 몇 번째 카드 안의 라�
     assert.ok(r.ok, `${value} ${JSON.stringify(r)}`);
     assert.equal(await toLocator(p, r.target).textContent(), value);
     assert.equal(r.target.within?.role, 'article', JSON.stringify(r.target));
+    assert.equal(await shapeChanged(p, r.target), false, '다른 카드에 같은 라벨이 있어도 선택한 카드 안에서는 유일하다');
   }
 });
 

@@ -1398,14 +1398,16 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
   assert.ok(!restart.uncertain);
   assert.match(restart.note!, /서버 상태/);
   assert.deepEqual(first.steps!.slice(4), [
-    { op: 'fill', target: '접근 코드', targetRole: 'searchbox', value: '••••', url },
-    { op: 'fill', target: '비밀번호 확인', targetRole: 'textbox', value: '••••', url },
-    { op: 'press', value: '••••', url },
-    { op: 'fill', target: '표시 이름', targetRole: 'textbox', value: '팀 계정', url },
-    { op: 'select', target: '모드', targetRole: 'combobox', value: '편집', url },
-    { op: 'click', target: '설정 저장', targetRole: 'button', url },
+    { op: 'fill', target: '••••', value: '••••', url },
+    { op: 'fill', target: '••••', value: '••••', url },
+    { op: 'press', target: '••••', value: '••••', url },
+    { op: 'fill', target: '표시 이름', targetRole: 'textbox', targetSpec: { role: 'textbox', name: '^표시 이름$' }, value: '팀 계정', url },
+    { op: 'select', target: '모드', targetRole: 'combobox', targetSpec: { role: 'combobox', name: '^모드$' }, value: '편집', url },
+    { op: 'click', target: '설정 저장', targetRole: 'button', targetSpec: { role: 'button', name: '^설정 저장$' }, url },
   ]);
-  assert.deepEqual(second.steps, [...first.steps!, { op: 'press', target: '설정 저장', targetRole: 'button', value: 'Tab', url }]);
+  assert.deepEqual(second.steps, [...first.steps!, {
+    op: 'press', target: '설정 저장', targetRole: 'button', targetSpec: { role: 'button', name: '^설정 저장$' }, value: 'Tab', url,
+  }]);
   assert.equal(third.url, reviewUrl);
   assert.deepEqual(third.steps, [...second.steps!, { op: 'navigate', url: reviewUrl }]);
   assert.ok(secrets.every(secret => !JSON.stringify(r.observations).includes(secret)));

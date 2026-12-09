@@ -35,7 +35,7 @@ test('MCP 서버: CLI처럼 도구를 불러 계획을 제출하면 plan.json을
   }));
   try {
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map(t => t.name).sort(), ['add_scenarios', 'ask_user', 'click', 'fill', 'navigate', 'pin', 'press', 'read_guide', 'report_issue', 'restart', 'screenshot', 'select', 'snapshot', 'submit_plan', 'viewport']);
+    assert.deepEqual(tools.map(t => t.name).sort(), ['add_scenarios', 'ask_user', 'check', 'click', 'fill', 'navigate', 'pin', 'press', 'read_guide', 'report_issue', 'restart', 'screenshot', 'select', 'snapshot', 'submit_plan', 'viewport']);
     const ops = (tools.find(t => t.name === 'submit_plan')!.inputSchema as any).properties.scenarios.items.properties.checks.items.properties.op.enum;
     // record는 12/1부터 모델이 쓸 수 있는 판정 없는 읽기다(뒤 검사의 expected_from 기준).
     assert.ok(ops.includes('sorted_asc') && ops.includes('sorted_desc') && ops.includes('record'), '도구 스키마는 계약의 연산을 그대로 연다');

@@ -1,12 +1,13 @@
 // ① 탐색·계획. 모델은 ref로 페이지를 보고 행동하며, pin으로 대상을 고정한 뒤 submit_plan으로 계획을 낸다.
 import { announce, emit, point, watch } from './live.ts';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
-import { ariaText, escapeRegExp, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
+import { ariaText, escapeRegExp, parseSnapshot, shapeChanged, toLocator, type AriaNode, type Target } from './browser.ts';
 import { deniedLink, isHistoryKey, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
 import { autoFix, validate, validatePlan, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationMeasurement, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
@@ -34,6 +35,7 @@ const AFTER_CHARS = 8_000;
 // Playwright ai 모드 ref. 접두가 붙으면 f1e12 모양이다. e12만 찾으면 같은 화면 접기가 꺼진다(Maison 11/14: 접힌 줄 0).
 const REF = String.raw`(?:f\d+)?e\d+`;
 const ACTION_TIMEOUT = 5_000;
+const ACTION_TARGET_TIMEOUT = 300;
 const SETTLE_TIMEOUT = 3_000;
 const MAX_QUESTIONS = 5;
 const MAX_START_CHECKS = 20;
@@ -66,7 +68,7 @@ export type Log = { tools: string[]; rejections: string[] };
  * pin을 이어지는 행동과 같은 응답에서 부르게 했으므로(pin만 하는 턴이 19%, Maison 11/28), 같은 응답의 pin이 실패하면 뒤따르는 화면 바꾸는 행동은 하지 않는다.
  * 행동이 먼저 일어나면 고정하지 못한 요소의 화면을 떠나 되돌아가는 행동이 더 든다. 응답 경계는 ctx의 남은 턴 수로 안다(MCP처럼 ctx가 없으면 막지 않는다).
  */
-const CHANGES_PAGE: ReadonlySet<string> = new Set<ObservationOp>(['click', 'fill', 'select', 'press', 'navigate', 'restart', 'viewport']);
+const CHANGES_PAGE: ReadonlySet<string> = new Set<ObservationOp>(['click', 'fill', 'select', 'check', 'press', 'navigate', 'restart', 'viewport']);
 const PASSWORD_MASK = '••••';
 const NON_TEXT_KEY = /^(?:(?:Alt|Control|ControlOrMeta|Meta|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|Arrow(?:Left|Right|Up|Down)|Home|End|PageUp|PageDown|BrowserBack|BrowserForward)$/;
 
@@ -1212,10 +1214,20 @@ export function collapseSeen(text: string, sent: Set<string>, minLines = 6, unch
 }
 
 type RecordedStep = Extract<ObservationStep, { url: string }>;
-const TARGET_ACTIONS = ['click', 'fill', 'select'] as const;
+type ActionDetails = Pick<RecordedStep, 'target' | 'targetRole' | 'targetSpec' | 'ambiguousTarget' | 'value'>;
+const TARGET_ACTIONS = ['click', 'fill', 'select', 'check'] as const;
 type TargetAction = typeof TARGET_ACTIONS[number];
 const hasTarget = (op: ObservationOp): op is TargetAction => TARGET_ACTIONS.some(action => action === op);
-const namedActionTarget = (step: RecordedStep) => ({ role: step.targetRole!, name: `^${escapeRegExp(step.target!)}$` });
+const actionTarget = (step: RecordedStep): Target =>
+  step.targetSpec ?? { role: step.targetRole!, name: `^${escapeRegExp(step.target!)}$` };
+const targetUnknown = (step: RecordedStep) => step.ambiguousTarget ||
+  (step.targetSpec === undefined ? !step.target?.trim() || !step.targetRole?.trim() : !(step.targetSpec?.role || step.targetSpec?.text));
+
+// 실제 입력값이 이름이나 인접 라벨로 노출되어도 locator 데이터에는 넣지 않는다.
+function usesInputValue(target: Target, value: string): boolean {
+  return [target.name, target.text, target.href, target.anchor].some(part => part?.includes(escapeRegExp(value)) || part?.includes(value))
+    || !!(target.within && usesInputValue(target.within, value));
+}
 
 /** 현재 화면을 열기 전에 기록 자체에서 단정할 수 있는 재생 중단 사유다. */
 export function replayActionProblem(step: ObservationStep): string | undefined {
@@ -1224,13 +1236,13 @@ export function replayActionProblem(step: ObservationStep): string | undefined {
   if ([step.value, step.target, step.targetRole, step.requestedUrl].some(x => x !== undefined && typeof x !== 'string'))
     return '행동에 필요한 값이 불명확한 기록';
   if ([step.value, step.target, step.url, step.requestedUrl].some(x => x?.includes(PASSWORD_MASK))) return '마스크된 값이 있는 기록';
-  if (hasTarget(step.op) && (step.ambiguousTarget || !step.target?.trim() || !step.targetRole?.trim())) return '원래 대상의 이름 또는 역할이 불명확한 기록';
+  if (hasTarget(step.op) && targetUnknown(step)) return '원래 대상이 불명확한 기록';
   if (((step.op === 'fill' || step.op === 'select') && typeof step.value !== 'string') ||
       (step.op === 'press' && !step.value?.trim()) ||
       (step.op === 'viewport' && step.value !== 'desktop' && step.value !== 'mobile')) return '행동에 필요한 값이 불명확한 기록';
   if (step.op === 'press') {
     if (isHistoryKey(step.value!)) return '원래 탭의 브라우저 방문 기록을 확인할 수 없음';
-    if (step.ambiguousTarget || !step.target?.trim() || !step.targetRole?.trim()) return '원래 키 입력의 포커스가 불명확한 기록';
+    if (targetUnknown(step)) return '원래 키 입력의 포커스가 불명확한 기록';
   }
 }
 
@@ -1320,25 +1332,44 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   };
   const ref = { type: 'string', description: 'snapshot의 ref (예: e12)' } as const;
   const viewportNow = (): Viewport => page.viewportSize()?.width === MOBILE.width ? 'mobile' : 'desktop';
-  // 화면 중계가 꺼져도 행동 전에 ref의 접근성 이름을 읽는다. 입력칸 종류나 이름을 읽지 못하면 값은 가린다.
-  const describeAction = async (loc: Locator, ref?: string, value?: string): Promise<Pick<RecordedStep, 'target' | 'targetRole' | 'ambiguousTarget' | 'value'>> => {
-    const nodes = await loc.ariaSnapshotJSON({ mode: 'ai', depth: 1, timeout: ACTION_TIMEOUT }).catch(() => []) as AriaNode[];
+  // 행동 전에 pin과 같은 해석을 한 번 시도한다. 느리거나 실패한 해석 때문에 원래 행동을 막지 않는다.
+  const describeAction = async (loc: Locator, ref?: string, value?: string): Promise<ActionDetails> => {
+    const [nodes, element] = await Promise.all([
+      loc.ariaSnapshotJSON({ mode: 'ai', depth: 1, timeout: ACTION_TARGET_TIMEOUT }).catch(() => []) as Promise<AriaNode[]>,
+      loc.evaluate((el, pattern) => {
+        const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+        const editable = el instanceof HTMLElement && el.isContentEditable;
+        const named = [el.getAttribute('placeholder'), el.getAttribute('title')].some(s => s && new RegExp(pattern, 'i').test(s));
+        const secret = (el instanceof HTMLInputElement && el.type === 'password') || ((input || editable) && named);
+        return { secret, field: input || editable, mainFrame: el.ownerDocument.defaultView === el.ownerDocument.defaultView?.top,
+          frame: el.matches('iframe, frame'), input: secret ? '' : input ? el.value : editable ? el.textContent ?? '' : '' };
+      }, PASSWORD_NAME.source, { timeout: ACTION_TARGET_TIMEOUT }).catch(() => undefined),
+    ]);
     const byRef = parseSnapshot(nodes);
     const node = ref ? byRef.get(ref) : byRef.size === 1 ? byRef.values().next().value : undefined;
+    if (!element || element.secret || node?.role === 'password' || (element.field && PASSWORD_NAME.test(node?.name ?? '')) ||
+        (value !== undefined && (!node || element.frame))) {
+      return { target: PASSWORD_MASK, ...(value === undefined ? {} : { value: PASSWORD_MASK }) };
+    }
     const target = node?.name || node?.role;
     const targetRole = node?.role;
-    if (value !== undefined) {
-      const type = await loc.evaluate(el => el instanceof HTMLInputElement ? el.type : '', undefined, { timeout: ACTION_TIMEOUT }).catch(() => undefined);
-      if (type === undefined || !node || type === 'password' || PASSWORD_NAME.test(node.name ?? '')) return { target, targetRole, value: PASSWORD_MASK };
+    const details = { target, targetRole, ...(value === undefined ? {} : { value }) };
+    const actionRef = node?.ref;
+    if (element.mainFrame && actionRef) {
+      const timer = new AbortController();
+      try {
+        const result = await Promise.race([
+          resolveRef(page, actionRef, ACTION_TARGET_TIMEOUT),
+          delay(ACTION_TARGET_TIMEOUT, undefined, { signal: timer.signal }),
+        ]);
+        const input = element.input.replace(/\s+/g, ' ').trim();
+        if (result?.ok && (!input || (!target?.includes(input) && !usesInputValue(result.target, input)))) {
+          return { ...details, targetSpec: result.target };
+        }
+      } catch { /* 실패한 ref 해석은 기록만 생략한다. */ }
+      finally { timer.abort(); }
     }
-    // 이름과 역할만 저장하는 계약으로는 프레임 안 대상과 본문의 동명 대상을 구분할 수 없다.
-    const mainFrame = !!node?.name && await loc.evaluate(el => {
-      const window = el.ownerDocument.defaultView;
-      return !!window && window === window.top;
-    }, undefined, { timeout: ACTION_TIMEOUT }).catch(() => false);
-    const unique = mainFrame && await page.getByRole(node!.role as Parameters<Page['getByRole']>[0], { name: node!.name, exact: true })
-      .count().then(count => count === 1, () => false);
-    return { target, targetRole, ...(unique ? {} : { ambiguousTarget: true }), ...(value === undefined ? {} : { value }) };
+    return { ...details, ambiguousTarget: true };
   };
   const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[],
     run: (input: any) => Promise<string | ToolOutcome>): Tool => ({
@@ -1374,35 +1405,35 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   }
 
   async function act(op: TargetAction, loc: Locator, ref?: string, value?: string, recorded?: RecordedStep) {
-    if (op === 'click') {
+    if (op === 'click' || op === 'check') {
       const denied = await deniedLink(loc, policy);
       if (denied) throw new Error(`앱 설정에서 금지한 주소라 누르지 않음(로그인 상태를 끊는 주소): ${denied}. 이 행동은 계획에도 넣지 마세요`);
     }
     acted = true;
     const before = await beforeAction();
-    const target = recorded ? { target: recorded.target, targetRole: recorded.targetRole, ...(value !== undefined ? { value } : {}) }
+    const target = recorded ? { target: recorded.target, targetRole: recorded.targetRole, targetSpec: recorded.targetSpec, value }
       : await describeAction(loc, ref, value);
     await point(page, loc, op, target.value);
     if (op === 'click') await loc.click({ timeout: ACTION_TIMEOUT });
     else if (op === 'fill') await loc.fill(value!, { timeout: ACTION_TIMEOUT });
+    else if (op === 'check') await loc.check({ timeout: ACTION_TIMEOUT });
     else await loc.selectOption({ label: value }, { timeout: ACTION_TIMEOUT });
-    const what = { click: `${ref} 클릭함`, fill: `${ref}에 입력함`, select: `${ref}에서 선택함` }[op];
+    const what = { click: `${ref} 클릭함`, fill: `${ref}에 입력함`, select: `${ref}에서 선택함`, check: `${ref} 체크함` }[op];
     return after(what, before, { op, ...target });
   }
 
-  async function press(key: string, recorded?: RecordedStep) {
+  async function press(key: string, recorded?: RecordedStep, loc?: Locator) {
     const focus = page.locator(':focus');
-    const loc = recorded && toLocator(page, namedActionTarget(recorded));
-    if (loc && (await loc.count() !== 1 || await focus.and(loc).count() !== 1))
-      return { text: '현재 키 입력의 포커스가 원래 기록과 다르거나 대상을 유일하게 찾지 못함', isError: true };
-    // 비밀번호 칸에서 누른 문자 키도 입력값이므로 가린다. 이동·삭제 키는 재현 절차에 남긴다.
-    const secret = !NON_TEXT_KEY.test(key) && await focus.and(passwordFields(page)).count().then(n => n > 0, () => true);
-    if (replaying && secret) return { text: '현재 비밀번호 칸에 문자 키를 입력하지 않음', isError: true };
+    if (loc && await focus.and(loc).count() !== 1)
+      return { text: '현재 키 입력의 포커스가 원래 기록과 다름', isError: true };
+    const textKey = !NON_TEXT_KEY.test(key) && !isHistoryKey(key);
+    if (replaying && textKey && await focus.and(passwordFields(page)).count().then(n => n > 0, () => true))
+      return { text: '현재 비밀번호 칸에 문자 키를 입력하지 않음', isError: true };
     acted = true;
     const before = await beforeAction();
-    const target = recorded ? { target: recorded.target, targetRole: recorded.targetRole }
-      : !secret && !isHistoryKey(key) && await focus.count() === 1 ? await describeAction(focus) : {};
-    const value = secret ? PASSWORD_MASK : key;
+    const target: ActionDetails = recorded ? { target: recorded.target, targetRole: recorded.targetRole, targetSpec: recorded.targetSpec }
+      : !isHistoryKey(key) ? await describeAction(focus, undefined, textKey ? key : undefined) : {};
+    const value = target.value ?? key;
     await point(page, undefined, 'press', value);
     if (loc) await loc.press(key, { timeout: ACTION_TIMEOUT });
     else await pressKey(page, key, ACTION_TIMEOUT);
@@ -1447,21 +1478,26 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
             const url = step.requestedUrl ?? step.url;
             out = await navigate(url, i === 0 || step.op === 'restart');
           } else if (step.op === 'viewport') out = await viewport(step.value as Viewport);
-          else if (step.op === 'press') out = await press(step.value!, step);
-          else if (hasTarget(step.op)) {
-            const target = namedActionTarget(step);
+          else if (step.op === 'press' || hasTarget(step.op)) {
+            const target = actionTarget(step);
             const loc = toLocator(page, target);
             const count = await loc.count();
-            if (count !== 1) { reason = `현재 화면에서 같은 이름·역할의 대상이 ${count}개`; break; }
-            if (step.op !== 'click' && await loc.and(passwordFields(page)).count()) {
+            if (count !== 1) {
+              reason = `현재 화면에서 ${step.op === 'press' ? '포커스 ' : ''}대상이 ${count}개`; break;
+            }
+            if (step.targetSpec && await shapeChanged(page, target)) { reason = '원래 대상의 영역 구조가 바뀜'; break; }
+            if ((step.op === 'fill' || step.op === 'select') && await loc.and(passwordFields(page)).count()) {
               reason = '현재 대상이 비밀번호 칸이라 값을 입력하지 않음'; break;
             }
             if (step.op === 'select' && await loc.evaluate((el, label) => el instanceof HTMLSelectElement
               ? Array.from(el.options).filter(option => option.label === label).length : 0, step.value, { timeout: ACTION_TIMEOUT }) !== 1) {
               reason = '현재 화면에서 선택 옵션을 유일하게 찾지 못함'; break;
             }
-            pin = { target, group: false, url: page.url(), viewport: viewportNow(), pinnedAt: steps.length };
-            out = await act(step.op, loc, undefined, step.value, step);
+            if (step.op === 'press') out = await press(step.value!, step, loc);
+            else {
+              pin = { target, group: false, url: page.url(), viewport: viewportNow(), pinnedAt: steps.length };
+              out = await act(step.op, loc, undefined, step.value, step);
+            }
           } else { reason = '지원하지 않는 행동'; break; }
         } catch (e) {
           const blocked = ours.splice(0);
@@ -1513,6 +1549,8 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
       ({ ref, value }) => act('fill', page.getByRef(ref), ref, value)),
     tool('select', '선택 상자에서 옵션을 고른다.', { ref, value: { type: 'string', description: '옵션 라벨' } }, ['ref', 'value'],
       ({ ref, value }) => act('select', page.getByRef(ref), ref, value)),
+    tool('check', '체크박스나 라디오 버튼을 체크한다.', { ref }, ['ref'],
+      ({ ref }) => act('check', page.getByRef(ref), ref)),
     tool('press', '키를 누른다 (예: Enter, Escape, Tab). 브라우저 뒤로·앞으로 가기는 대상 없이 Alt+ArrowLeft·Alt+ArrowRight.', { key: { type: 'string' } }, ['key'],
       ({ key }) => press(key)),
     // 접근성 트리로는 겹침·잘림이 보이지 않는다. 시각 검사(read visual)를 계획할 근거를 보려고 지금 보이는 영역만 찍는다.

@@ -71,9 +71,10 @@ export type ObservationMeasurement = Pick<Check, 'read' | 'op' | 'expected' | 'o
 export type ResourceObservation = { status: 'unverified' | 'policy-blocked' | 'recovered' | 'repeated-function-failure';
   url?: string; signal?: string; first?: { signal: string; quote: string } };
 export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string; requirementId?: string; quote?: string };
-export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'press' | 'viewport';
+export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'check' | 'press' | 'viewport';
 export type ObservationStep = { op: ObservationOp; uncertain: true }
   | { op: ObservationOp; uncertain?: false; target?: string; targetRole?: string; ambiguousTarget?: true; value?: string; url: string; note?: string;
+      targetSpec?: Target;
       requestedUrl?: string; startViewport?: { width: number; height: number } };
 export type ObservationKind = 'bug' | 'suspect' | 'env' | 'tool' | 'note';
 export type Draft = { features?: Feature[]; scenarios: Scenario[]; unplanned: { requirement: string; reason: string }[]; observations?: Observation[] };

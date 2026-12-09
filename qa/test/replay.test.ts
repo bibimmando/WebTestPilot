@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { Budget, type Send } from '../src/agent.ts';
 import { codexConversation } from '../src/codex-cli.ts';
 import { MOBILE, openContext } from '../src/browser.ts';
@@ -26,6 +26,39 @@ const server = createServer((req, res) => {
   if (req.url?.startsWith('/flow')) {
     visits.set(req.url, (visits.get(req.url) ?? 0) + 1);
     const offset = req.url.endsWith('/broken') ? 1 : 0;
+    if (req.url.startsWith('/flow/structured/')) {
+      const button = offset ? '다음 단계' : '검토';
+      const count = visits.get(req.url)!;
+      const controls = `<label>신청 인원 <input id="people"></label>
+        <div><p>수량 설정</p><button id="quantity">${offset ? count : `보관함 (${count})`}</button></div>
+        <div><p>임시 표시</p><button id="icon"><svg aria-hidden="true" width="12" height="12"></svg></button></div>
+        <button id="next">${button}</button>`;
+      const cards = offset
+        ? `<section aria-label="첫 번째 신청"><button id="wrong">${button}</button></section><section aria-label="본 신청">${controls}</section>`
+        : `<ul><li><fieldset><legend>본 신청</legend>${controls}</fieldset></li>
+            <li><fieldset><legend>다른 신청</legend><button id="wrong">${button}</button></fieldset></li></ul>`;
+      res.end(`<main><h1>인원 접수</h1><div id="entry">${cards}</div>
+        <section aria-label="접수 결과" hidden><p></p><p id="actions"></p></section>
+        <a href="/companion">도움말</a></main>
+        <script>
+          let count = ${count}, icon = false;
+          const result = document.querySelector('main > section');
+          document.querySelector('#quantity').onclick = e => {
+            count++;
+            e.currentTarget.textContent = ${offset ? 'count' : "'보관함 (' + count + ')'"};
+          };
+          document.querySelector('#icon').onclick = () => { icon = true; };
+          document.querySelector('#wrong').onclick = () => { document.body.dataset.wrong = 'yes'; };
+          document.querySelector('#next').onclick = () => {
+            if (!icon || count !== ${count} + 1) return;
+            result.querySelector('p').textContent = '접수 인원 ' + (Number(document.querySelector('#people').value) + ${offset});
+            document.querySelector('#actions').textContent = '초기 수량 ${count}, 변경 수량 ' + count + ', 아이콘 선택';
+            result.hidden = false;
+            document.querySelector('#entry').remove();
+          };
+        </script>`);
+      return;
+    }
     res.end(`<main><h1>인원 접수</h1>
       <div id="entry"><label>신청 인원 <input id="people"></label>
       <button id="next">다음 단계</button></div>
@@ -49,6 +82,9 @@ const server = createServer((req, res) => {
     <button autofocus onclick="document.body.dataset.wrong='키'">다른 버튼</button>
     <button>원래 버튼</button>
     <input type="password" aria-label="인증 암호" value="fixture-secret">
+    <div><p>발송 설정</p><input type="checkbox" id="toggle"></div>
+    <div><p>구독 설정</p><input type="checkbox" id="other"></div>
+    <div><p>사용자 입력</p><textarea id="echo" aria-label="이전에 입력한 문자열">이전에 입력한 문자열</textarea></div>
     <button onclick="fetch('/save', {method:'POST'}).catch(() => {})">보관</button>
     <button onclick="new WebSocket(location.origin.replace('http','ws') + '/socket')">연결</button>
     <button onclick="document.body.dataset.wrong='본문'">동명 저장</button>
@@ -74,13 +110,13 @@ after(async () => {
 const hit = (op: 'fill' | 'click', targetRole: string, target: string, value?: string) =>
   ({ op, targetRole, target, value, url: origin + '/work' });
 
-async function replayFixture(t: TestContext, tail: ObservationStep[], authenticated = false, allowWrites = false) {
+async function replayFixture(t: TestContext, tail: ObservationStep[], authenticated = false, allowWrites = false, deny?: string[]) {
   const url = origin + '/work';
   const storageState = authenticated ? {
     cookies: [{ name: 'session', value: 'original', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' as const }],
     origins: [],
   } : undefined;
-  const policy = { origins: [origin], allowWrites };
+  const policy = { origins: [origin], allowWrites, deny };
   const { context, violations, blocked } = await openContext(browser, policy);
   t.after(() => context.close());
   const page = await context.newPage();
@@ -146,7 +182,7 @@ test('P2: 마스크 또는 실행 여부가 불명확한 기록에서 중단하�
     assert.match(out.text, /1\/3[^]*2번/);
     assert.match(out.text, reason);
     assert.doesNotMatch(out.text, /fixture-secret/);
-    assert.equal(await page.locator('input').inputValue(), 'fixture-secret');
+    assert.equal(await page.locator('input[type=password]').inputValue(), 'fixture-secret');
   }
 });
 
@@ -174,6 +210,112 @@ test('P3: 기존 쓰기 차단이 중단 사유에 남고 허용한 경우 같�
   assert.match((await socket.run()).text, /1\/2[^]*WebSocket \(쓰기 차단\)/);
 });
 
+test('16단계 P2·P6: 고정할 수 없는 아이콘과 변형된 구조에서는 재생을 중단하고 예전 이름도 읽는다', async t => {
+  const url = origin + '/work';
+  const { page } = await replayFixture(t, []);
+  await page.evaluate(() => {
+    document.body.innerHTML = '<button></button><button></button>';
+  });
+  const steps: ObservationStep[] = [];
+  const tools = exploreTools(page, { startUrl: url, policy: { origins: [origin] }, requirements: [] }, [], undefined, undefined, {}, steps);
+  const snap = await tools.find(t => t.def.name === 'snapshot')!.run({});
+  await tools.find(t => t.def.name === 'click')!.run({ ref: ref(snap.text, 'button [ref=') });
+  assert.ok(!steps[0].uncertain && !steps[0].targetSpec && steps[0].ambiguousTarget);
+
+  const legacy = await replayFixture(t, [hit('click', 'button', '원래 버튼')]);
+  assert.match((await legacy.run()).text, /2\/2단계 성공/);
+  for (const [name, count] of [['^없는 버튼$', 0], ['^같은 버튼$', 2]] as const) {
+    const replayed = await replayFixture(t, [{
+      ...hit('click', 'button', '원래 버튼'), targetSpec: { role: 'button', name },
+    }]);
+    const out = await replayed.run();
+    assert.ok(out.isError, out.text);
+    assert.match(out.text, new RegExp(`1/2[^]*대상이 ${count}개`));
+    assert.equal(await replayed.page.locator('body').getAttribute('data-wrong'), null);
+  }
+  const changed = await replayFixture(t, [{
+    ...hit('click', 'button', '원래 버튼'),
+    targetSpec: { role: 'button', name: '^같은 버튼$', nth: 0, of: 1 },
+  }]);
+  assert.match((await changed.run()).text, /1\/2[^]*구조/);
+  assert.equal(await changed.page.locator('body').getAttribute('data-wrong'), null);
+});
+
+test('16단계 P2·P5: 체크와 포커스 대상은 구조로 남기고 입력값과 비밀번호 이름은 보호한다', async t => {
+  const url = origin + '/work';
+  const { page } = await replayFixture(t, []);
+  const steps: ObservationStep[] = [];
+  const tools = exploreTools(page, { startUrl: url, policy: { origins: [origin] }, requirements: [] }, [], undefined, undefined, {}, steps);
+  const use = (name: string, input: object = {}) => tools.find(t => t.def.name === name)!.run(input);
+  const screen = (await use('snapshot')).text;
+  const checkbox = ref(screen.split('발송 설정')[1], 'checkbox');
+  const checked = await use('check', { ref: checkbox });
+  assert.ok(!checked.isError, checked.text);
+  const pressed = await use('press', { key: 'Tab' });
+  assert.ok(!pressed.isError, pressed.text);
+  assert.ok(!steps[0].uncertain && steps[0].targetSpec);
+  assert.ok(!steps[1].uncertain && steps[1].targetSpec);
+  const replayed = await replayFixture(t, steps.slice());
+  const out = await replayed.run();
+  assert.match(out.text, /3\/3단계 성공/);
+  assert.equal(await replayed.page.locator('#toggle').isChecked(), true);
+  assert.equal(await replayed.page.locator('#other').isChecked(), false);
+  assert.equal(await replayed.page.locator(':focus').getAttribute('id'), 'other');
+
+  const echo = ref(screen, 'textbox "이전에 입력한 문자열"');
+  await use('fill', { ref: echo, value: '새 입력값' });
+  assert.ok(!steps[2].uncertain && !steps[2].targetSpec && steps[2].ambiguousTarget);
+  const password = ref(screen, '인증 암호');
+  await use('click', { ref: password });
+  await use('fill', { ref: password, value: '저장 금지 문자열' });
+  await use('press', { key: 'KeyZ' });
+  await use('press', { key: 'Tab' });
+  assert.equal(steps.slice(3).length, 4);
+  for (const step of steps.slice(3)) {
+    assert.ok(!step.uncertain && !step.targetSpec);
+    assert.doesNotMatch(JSON.stringify(step), /인증 암호|fixture-secret|저장 금지 문자열|KeyZ/);
+  }
+});
+
+test('16단계 P7: 동작 대상 해석이 실패하거나 시간 초과되어도 클릭은 수행한다', { timeout: 5000 }, async t => {
+  const url = origin + '/work';
+  const { page } = await replayFixture(t, []);
+  const steps: ObservationStep[] = [];
+  const tools = exploreTools(page, { startUrl: url, policy: { origins: [origin] }, requirements: [] }, [], undefined, undefined, {}, steps);
+  const click = tools.find(t => t.def.name === 'click')!;
+  const screen = await tools.find(t => t.def.name === 'snapshot')!.run({});
+  const button = ref(screen.text, '동명 저장');
+  const locator = page.locator.bind(page);
+  for (const fail of [() => Promise.reject(new Error('대상 해석 실패')), () => new Promise<never>(() => {})]) {
+    const mocked = t.mock.method(page, 'locator', (...args: Parameters<Page['locator']>) => {
+      const [selector, options] = args;
+      const loc = locator(selector, options);
+      if (selector === 'body') t.mock.method(loc, 'ariaSnapshotJSON', fail);
+      return loc;
+    });
+    await page.evaluate(() => delete document.body.dataset.wrong);
+    const result = await click.run({ ref: button });
+    mocked.mock.restore();
+    assert.ok(!result.isError, result.text);
+    assert.equal(await page.locator('body').getAttribute('data-wrong'), '본문');
+    const step = steps.at(-1)!;
+    assert.ok(!step.uncertain && !step.targetSpec && step.ambiguousTarget);
+  }
+});
+
+test('16단계 P8: 구조화 대상으로 재생해도 쓰기와 금지 주소 정책을 적용한다', async t => {
+  const step = { ...hit('click', 'button', '보관'), targetSpec: { role: 'button', name: '^보관$' } };
+  const before = saves;
+  const denied = await replayFixture(t, [step], false, true, ['/save']);
+  assert.match((await denied.run()).text, /1\/2[^]*금지 주소/);
+  const readOnly = await replayFixture(t, [step]);
+  assert.match((await readOnly.run()).text, /1\/2[^]*쓰기 차단/);
+  assert.equal(saves, before);
+  const allowed = await replayFixture(t, [step], false, true);
+  assert.match((await allowed.run()).text, /2\/2단계 성공/);
+  assert.equal(saves, before + 1);
+});
+
 test('P4: 원래 로그인과 시작 화면 크기로 열고 기록된 화면 크기 전환을 다시 실행한다', async t => {
   const url = origin + '/work';
   const { page, run } = await replayFixture(t, [{ op: 'viewport', value: 'mobile', url }], true);
@@ -198,19 +340,22 @@ const ref = (snapshot: string, label: string) => {
   return line.match(/\[ref=([^\]]+)\]/)![1];
 };
 const call = (name: string, input: object = {}) => ({ type: 'tool_use' as const, id: 'use-' + name + '-' + Math.random(), name, input });
-const proposal = (id: string, url: string) => ({
+const proposal = (id: string, url: string, structured = false) => ({
   scenarios: [{ id, title: '입력한 접수 인원 표시', start: { url }, covers: ['R1'],
-    steps: [{ id: id + '.A1', op: 'fill', target: 'P1', value: '4' }, { id: id + '.A2', op: 'click', target: 'P2' }],
+    steps: [{ id: id + '.A1', op: 'fill', target: 'P1', value: '4' }, ...(structured ? [
+      { id: id + '.A3', op: 'click', target: 'P4' }, { id: id + '.A4', op: 'click', target: 'P5' },
+    ] : []), { id: id + '.A2', op: 'click', target: 'P2' }],
     checks: [{ id: id + '.C1', after: id + '.A2', target: 'P3', read: 'text', op: 'equals', expected: '4', pick: '(\\d+)',
       source: { kind: 'requirement', id: 'R1', quote: requirement.text } }] }],
 });
 
 for (const outcome of ['broken', 'normal', 'held'] as const) {
-  test(`15단계 전체 흐름 ${outcome}: 즉시 보고 뒤 재생하고 검사로 만들거나 관찰을 보존한다`, async () => {
-    const path = '/flow/' + outcome;
+  test(`16단계 P1~P4 전체 흐름 ${outcome}: 즉시 보고 뒤 같은 대상을 재생하고 검사로 만든다`, async () => {
+    const path = '/flow/structured/' + outcome;
     const url = origin + path;
     const policy = { origins: [origin] };
     let beforeReplay: number | undefined;
+    let originalCount: string | undefined;
     const send: Send = async req => {
       const initial = req.messages[0].content;
       const first = typeof initial === 'string' ? initial : initial.find(b => b.type === 'text')?.text ?? '';
@@ -228,9 +373,13 @@ for (const outcome of ['broken', 'normal', 'held'] as const) {
       } else if (!confirmation) {
         if (turn === 0) content = [call('snapshot')];
         if (turn === 1) content = [call('fill', { ref: ref(result, 'textbox "신청 인원"'), value: '4' }),
-          call('click', { ref: ref(result, 'button "다음 단계"') })];
+          call('click', { ref: ref(result.split('수량 설정')[1], 'button') }),
+          call('click', { ref: ref(result.split('임시 표시')[1], 'button [ref=') }),
+          call('click', { ref: ref(result.split('본 신청')[1], outcome === 'broken' ? 'button "다음 단계"' : 'button "검토"') })];
         if (turn === 2) {
           assert.match(result, /접수 인원/);
+          originalCount = result.match(/초기 수량 (\d+), 변경 수량 \d+, 아이콘 선택/)?.[1];
+          assert.ok(originalCount);
           content = [call('report_issue', { quote: '접수 인원 ' + (outcome === 'broken' ? '5' : '4'),
             note: '접수 인원 불일치 의심', expected: '접수 인원 4',
             basis: { kind: 'requirement', detail: 'R1', requirementId: 'R1', quote: requirement.text } })];
@@ -249,14 +398,20 @@ for (const outcome of ['broken', 'normal', 'held'] as const) {
         }
         if (turn === 1) {
           assert.equal(visits.get(path), (beforeReplay ?? 0) + 1);
-          assert.match(result, /3\/3[^]*접수 인원/);
+          assert.match(result, /5\/5[^]*접수 인원/);
+          const replayedCount = result.match(/초기 수량 (\d+), 변경 수량 (\d+), 아이콘 선택/);
+          assert.ok(replayedCount, result);
+          assert.notEqual(replayedCount[1], originalCount);
+          assert.equal(Number(replayedCount[2]), Number(replayedCount[1]) + 1);
           if (outcome !== 'held') {
             const id = first.match(/시나리오 (S\d+)부터/)![1];
             content = [
               call('pin', { ref: 'replay:2', group: false, as: 'P1' }),
-              call('pin', { ref: 'replay:3', group: false, as: 'P2' }),
+              call('pin', { ref: 'replay:5', group: false, as: 'P2' }),
               call('pin', { ref: ref(result, 'region "접수 결과"'), group: false, as: 'P3' }),
-              call('add_scenarios', proposal(id, url)),
+              call('pin', { ref: 'replay:3', group: false, as: 'P4' }),
+              call('pin', { ref: 'replay:4', group: false, as: 'P5' }),
+              call('add_scenarios', proposal(id, url, true)),
             ];
           }
         }
@@ -271,6 +426,12 @@ for (const outcome of ['broken', 'normal', 'held'] as const) {
     const result = await explore({ browser, policy, startUrl: url, requirements: [requirement], send, model: 'claude-opus-5-5',
       observationModel: 'claude-sonnet-5-5', budget: new Budget(10), maxTurns: 10, confirmObservations: true, pagesPerTemplate: 1 });
     const confirmation = result.conversations.find(c => c.confirm);
+    const recorded = result.observations.find(o => o.evidence)?.evidence?.steps;
+    assert.equal(recorded?.length, 5);
+    const [quantity, icon, next] = recorded!.slice(2);
+    assert.ok(!quantity.uncertain && quantity.targetSpec && quantity.targetSpec.name !== `^${quantity.target}$`);
+    assert.ok(!icon.uncertain && icon.target === 'button' && icon.targetSpec?.anchor);
+    assert.ok(!next.uncertain && next.targetSpec?.within?.name?.includes('본 신청'));
     assert.equal(confirmation?.turns, outcome === 'held' ? 2 : 3, JSON.stringify(result.conversations));
     assert.ok(confirmation?.tools?.includes('1:replay_report'));
     if (outcome === 'held') {
@@ -279,8 +440,8 @@ for (const outcome of ['broken', 'normal', 'held'] as const) {
       return;
     }
     assert.ok(confirmation.planned, JSON.stringify(confirmation));
-    assert.deepEqual(confirmation.tools?.filter(t => t.startsWith('2:')), ['2:pin', '2:pin', '2:pin', '2:add_scenarios']);
-    const dir = mkdtempSync(join(runs, 'test-step15-'));
+    assert.deepEqual(confirmation.tools?.filter(t => t.startsWith('2:')), [...Array(5).fill('2:pin'), '2:add_scenarios']);
+    const dir = mkdtempSync(join(runs, 'test-step16-'));
     const plan = result.plan!;
     writeFileSync(join(dir, 'plan.json'), JSON.stringify(plan));
     writeFileSync(join(dir, 'explore.json'), JSON.stringify({ conversations: result.conversations, observations: result.observations }));
