@@ -10,7 +10,7 @@ import { reconcile, type Entry } from '../src/reconcile.ts';
 import { actionsUpTo, checkQuotes, compactEvidence, judge, preclassify, systemVerdict, triage, type Verdict } from '../src/triage.ts';
 import { Budget, type Send } from '../src/agent.ts';
 import { whyNot } from '../src/browser.ts';
-import type { Plan, Source } from '../src/plan.ts';
+import type { Plan, Source, Step } from '../src/plan.ts';
 
 let server: Server | undefined;
 let origin = '';
@@ -269,32 +269,69 @@ test('Q22 제한: 결정적 관계 규칙 위반만 확신 높음, 다른 일반
   assert.equal(systemVerdict(p, v('S1.C11')).level, 'ui_defect');
 });
 
-test('시스템 판정: 근거 없이 이름으로 고정한 형제 페이지 클릭이 0건이면 판정 못 함', () => {
+test('시스템 판정: 형제 페이지 대상 0건으로 실행하지 못한 모든 행동은 판정 못 함', () => {
   const p = plan();
-  const click = { id: 'S9.A1', op: 'click' as const, target: 'T4' };
-  const check = { ...p.scenarios[1].checks[0], id: 'S9.C1', after: click.id };
-  const sibling: Plan['scenarios'][number] = { ...p.scenarios[1], id: 'S9', variantOf: 'S2', covers: [], steps: [click], checks: [] };
+  const steps: Step[] = [
+    { id: 'S9.A1', op: 'click', target: 'T4' },
+    { id: 'S9.A2', op: 'fill', target: 'T7', value: '새 제목' },
+    { id: 'S9.A3', op: 'select', target: 'T8', value: '최신순' },
+    { id: 'S9.A4', op: 'press', target: 'T7', value: 'Enter' },
+  ];
+  p.targets.T7 = { ...p.targets.T4, target: { role: 'textbox', name: '^제목$' } };
+  p.targets.T8 = { ...p.targets.T4, target: { role: 'combobox', name: '^정렬$' } };
+  const sibling: Plan['scenarios'][number] = { ...p.scenarios[1], id: 'S9', variantOf: 'S2', steps, checks: [] };
   p.scenarios.push(sibling);
-  const v: Verdict = { id: click.id, scenario: sibling.id, kind: 'act', requirements: [], observed: 'not_executed:target_changed:0', class: 'not_applicable' };
+  const v: Verdict = { id: 'S9.A1', scenario: sibling.id, kind: 'act', requirements: sibling.covers, observed: 'not_executed:target_changed:0', class: 'not_applicable' };
+  const incomplete = { level: 'incomplete', reason: '형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' };
 
-  assert.deepEqual(systemVerdict(p, v), { level: 'incomplete', reason: '형제 페이지에 같은 이름의 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' });
+  assert.deepEqual(steps.map(({ id, op }) => [op, systemVerdict(p, { ...v, id })]), steps.map(({ op }) => [op, incomplete]));
   assert.equal(systemVerdict(p, { ...v, id: 'S2.A1', scenario: 'S2' }).level, 'hold');
-  assert.equal(systemVerdict(p, { ...v, id: check.id, kind: 'check', observed: 'mismatch' }).level, 'hold');
   assert.equal(systemVerdict(p, { ...v, observed: 'not_executed:target_changed:2' }).level, 'hold');
   const unclear = { ...v, observed: 'uncertain_execution:target_changed:0' };
   assert.equal(systemVerdict(p, unclear).level, 'hold', '저장된 분류가 not_applicable인 경우');
   assert.deepEqual(systemVerdict(p, { ...unclear, class: 'uncertain_execution' }), { level: 'incomplete', reason: '실행 여부 불명확' });
-  sibling.steps = [{ ...click, op: 'fill' }];
-  assert.equal(systemVerdict(p, v).level, 'hold');
-  sibling.steps = [click];
+});
 
-  for (const source of [check.source, { kind: 'constraint', quote: '확인 버튼을 사용할 수 있습니다' }] satisfies Source[]) {
-    sibling.checks = [{ ...check, source }];
-    assert.equal(systemVerdict(p, v).level, 'hold', source.kind);
-    sibling.checks = [{ ...check, source, expected: 'false' }];
-    assert.equal(systemVerdict(p, v).level, 'incomplete', '안 보일 것을 기대하는 검사는 존재 근거가 아니다');
-    sibling.checks = [{ ...check, source, target: 'T5' }];
-    assert.equal(systemVerdict(p, v).level, 'incomplete', '다른 대상의 기대는 해당 클릭의 존재 근거가 아니다');
+test('시스템 판정: 형제 페이지 대상 0건인 검사는 판정 못 함, 원본은 보류 유지', () => {
+  const p = plan();
+  const original = p.scenarios[1];
+  const visible = { ...original.checks[0], id: 'S9.C1', after: 'start', source: { kind: 'inferred' as const } };
+  const label = { ...visible, id: 'S9.C2', read: 'text' as const, expected: '확인' };
+  p.scenarios.push({ ...original, id: 'S9', variantOf: original.id, steps: [], checks: [visible, label] });
+
+  for (const [check, observed] of [[visible, 'mismatch'], [label, 'unresolved:0']] as const) {
+    const v: Verdict = { id: check.id, scenario: 'S9', kind: 'check', requirements: [], source: check.source.kind, observed, class: 'not_applicable' };
+    assert.deepEqual(systemVerdict(p, v), { level: 'incomplete', reason: '형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' }, observed);
+    assert.equal(systemVerdict(p, { ...v, id: 'S2.C1', scenario: 'S2' }).level, 'hold');
+  }
+});
+
+test('시스템 판정: 같은 대상의 존재를 요구하는 명시 근거가 있으면 행동과 검사 모두 보류', () => {
+  const p = plan();
+  const original = p.scenarios[1];
+  const step: Step = { id: 'S9.A1', op: 'press', target: 'T4', value: 'Enter' };
+  const presence = { ...original.checks[0], id: 'S9.C1', after: 'start' };
+  const label = { ...presence, id: 'S9.C2', read: 'text' as const, expected: '확인', source: { kind: 'inferred' as const } };
+  const sibling: Plan['scenarios'][number] = { ...original, id: 'S9', variantOf: original.id, steps: [step], checks: [] };
+  p.scenarios.push(sibling);
+  const act: Verdict = { id: step.id, scenario: sibling.id, kind: 'act', requirements: [], observed: 'not_executed:target_changed:0', class: 'not_applicable' };
+  const check: Verdict = { ...act, id: label.id, kind: 'check', source: label.source.kind, observed: 'unresolved:0' };
+  const levels = () => [act, check].map(v => systemVerdict(p, v).level);
+
+  for (const source of [presence.source, { kind: 'constraint', quote: '확인 버튼을 사용할 수 있습니다' }] satisfies Source[]) {
+    assert.equal(systemVerdict(p, { ...act, source: source.kind }).level, 'hold', source.kind);
+    sibling.checks = [label, { ...presence, source }];
+    assert.deepEqual(levels(), ['hold', 'hold'], source.kind);
+    sibling.checks = [{ ...label, source }];
+    assert.equal(systemVerdict(p, { ...check, source: source.kind }).level, 'hold', '검사 자체의 명시 근거');
+    sibling.checks = [label, { ...presence, source, expected: 'false' }];
+    assert.deepEqual(levels(), ['incomplete', 'incomplete'], '안 보일 것을 기대하는 검사는 존재 근거가 아니다');
+    sibling.checks = [label, { ...presence, source, read: 'count', op: 'less', expected: '1' }];
+    assert.deepEqual(levels(), ['incomplete', 'incomplete'], '0건이 허용되는 검사는 존재 근거가 아니다');
+    sibling.checks = [label, { ...presence, source, read: 'count', op: 'greater', expected: '0' }];
+    assert.deepEqual(levels(), ['hold', 'hold'], '1건 이상을 요구하는 개수 검사는 존재 근거다');
+    sibling.checks = [label, { ...presence, source, target: 'T5' }];
+    assert.deepEqual(levels(), ['incomplete', 'incomplete'], '다른 대상의 기대는 존재 근거가 아니다');
   }
 });
 
