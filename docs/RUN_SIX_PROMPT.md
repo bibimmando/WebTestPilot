@@ -15,7 +15,7 @@
 
 할 일:
 1. 준비 확인: `node --version`(24 이상), `claude --version`, 저장소 루트에 .env가 있는지(값은 보지 말고 maison_id·QA8083_USER·AGORA_USER·JIPTEO_USER 변수 이름이 있는지만), qa/node_modules가 있는지. 빠진 게 있으면 README 설치 절차대로 설치하고, .env가 없으면 나에게 알려 주고 멈춰.
-2. qa 폴더에서 `bash scripts/run-six.sh claude-cli`를 백그라운드로 실행해. 6곳 합쳐 3~4시간 걸린다. 30분마다 qa/runs/six/ 의 로그와 PDF를 보고 진행 상황을 짧게 알려 줘.
+2. qa 폴더에서 `bash scripts/run-six.sh claude-cli`를 백그라운드로 실행해. 6곳 합쳐 3~4시간 걸리고, 끝나면 알림이 온다. 그 사이 내가 진행 상황을 물으면 qa/runs/six/ 의 로그와 PDF를 보고 짧게 알려 줘.
 3. 어떤 사이트가 "보고서 없음"으로 끝나면 qa/runs/six/<사이트>.log 끝부분을 보고 원인을 알려 줘. 사용 한도(usage limit)면 한도가 풀릴 시각을 알려 주고, 풀린 뒤 그 사이트만 `bash scripts/run-six.sh claude-cli <사이트>`로 다시 돌려. 로그인 실패면 .env 변수 이름이 맞는지 확인해 달라고 나에게 말해 줘.
 4. 6곳이 모두 끝나면 qa/runs/six/ 의 PDF 6개 목록과, 사이트마다 보고서 1쪽의 "수정할 버그" 수·유형별 수·실행 시간·구독 사용 토큰·API 환산 추정 비용(탐색 Opus, 판정 Sonnet 단가 기준)을 표로 정리해 줘.
 ```

@@ -234,7 +234,7 @@ $prompt | codex exec -s read-only --skip-git-repo-check `
 
 1. 저장소를 받고 [설치](#설치)를 따른다(Node.js 24 이상, `npm ci`, `npx playwright install chromium`, `qa`에서 `npm ci`).
 2. 터미널에서 `claude`를 실행해 `/login`으로 구독 계정에 로그인한 뒤 종료한다. `claude --version`이 나오면 된다.
-3. 저장소 루트에 `.env`를 만든다. `.env.example`의 계정 변수(`maison_id`·`maison_pw`·`QA8083_USER`·`QA8083_PASS`·`AGORA_USER`·`AGORA_PASS`·`JIPTEO_USER`·`JIPTEO_PASS`) 값은 팀에서 따로 받는다. **`.env`는 커밋하지 않는다.**
+3. 저장소 루트에 `.env`를 만든다. `.env.example`의 계정 변수(`maison_id`·`maison_pw`·`QA8083_USER`·`QA8083_PASS`·`AGORA_USER`·`AGORA_PASS`·`JIPTEO_USER`·`JIPTEO_PASS`) 값은 팀에서 따로 받는다. 값에 공백·`$`·`#`이 있으면 작은따옴표로 감싼다(`AGORA_PASS='p@ss$1'`). **`.env`는 커밋하지 않는다.**
 4. 스크립트는 자식 프로세스에서 API 키 환경 변수를 지운다. 구독 로그인이 아니면 실행 시작 때 멈춘다.
 
 ### 실행

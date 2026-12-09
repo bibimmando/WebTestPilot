@@ -10,7 +10,8 @@ set -u
 cd "$(dirname "$0")/.."
 PROVIDER=${1:-claude-cli}; [ $# -gt 0 ] && shift
 SITES=("$@"); [ ${#SITES[@]} -eq 0 ] && SITES=(cssgradient redketchup maison adminator agora jipteo)
-if [ -f ../.env ]; then set -a; . ../.env; set +a; fi
+# Windows 메모장으로 만든 .env의 CR()이 계정 값 끝에 붙지 않게 지우고 읽는다.
+if [ -f ../.env ]; then set -a; . <(tr -d '' < ../.env); set +a; else echo "저장소 루트 .env가 없다(로그인 사이트는 실패한다)"; fi
 unset ANTHROPIC_API_KEY OPENAI_API_KEY TIMELYGPT_API_KEY
 OUT=runs/six; mkdir -p "$OUT"
 
