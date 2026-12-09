@@ -83,10 +83,11 @@ test('P6: 실행 정보는 구독 토큰, 수집 누락, API 기준 추정을 �
   assert.equal(billed.run.spentUsd, 0);
   assert.deepEqual(billed.run.subscriptionUsage, usages);
   const html = renderHtml(billed, dir);
-  assert.match(html, /구독 사용 토큰\(탐색·확인\)[^]*입력 10 · 캐시 읽기 3 · 캐시 쓰기 0 · 출력 5[^]*미수집 1개/);
-  assert.match(html, /API 기준 추정 비용\(탐색·확인\)[^]*수집된 일부 대화/);
+  // 대표 보고서처럼 비용 한 값만: 구독 토큰을 단가표로 환산해 비용(추정)에 합치고, 한도·토큰 내역은 보이지 않는다.
+  assert.match(html, /비용\(추정\)[^]*\$0\.00[^]*토큰 사용량 기준 추정 · 토큰이 기록되지 않은 대화·호출은 빠짐/);
+  assert.doesNotMatch(html, /구독 사용 토큰|API 환산/);
   writeFileSync(join(dir, 'summary.json'), JSON.stringify({ startUrl: url, spentUsd: 0, subscriptionUsage: summarizeSubscriptionUsage([null]) }));
-  assert.match(renderHtml(buildReport(dir), dir), /구독 사용 토큰\(탐색·확인\)[^]*미수집 1개/);
+  assert.match(renderHtml(buildReport(dir), dir), /토큰이 기록되지 않은 대화·호출은 빠짐/);
 });
 
 test('6칸 집계는 저장된 시나리오 판정과 확정 화면 점검을 함께 센다', () => {
