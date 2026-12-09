@@ -487,7 +487,8 @@ export function buildReport(dir: string): Report {
       const c = s.checks.find(x => x.id === target.id);
       const result = resultOf.get(s.id);
       const url = c && result?.checks.find(x => x.id === c.id)?.url;
-      const expectedReferenceUrl = o.evidence?.measurement?.reference?.url;
+      const ref = s.checks.find(x => x.id === c?.expected_from);
+      const expectedReferenceUrl = o.evidence?.measurement?.reference?.url ?? (ref?.target ? plan.targets[ref.target]?.url : undefined);
       if (!c?.confirmationUrl && expectedReferenceUrl && (target.level === 'passed' || target.level === 'confirmed_bug') &&
           result?.checks.find(x => x.id === c?.expected_from)?.url !== expectedReferenceUrl) {
         return { ...linked, held: true, outcome: { level: 'needs_evidence_review', reason: '연결 검사가 관찰과 같은 URL에서 비교 기준을 읽었는지 확인하지 못함' } };

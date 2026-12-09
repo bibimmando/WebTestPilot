@@ -9,7 +9,7 @@ import { chromium, type Browser } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import { collapseSeen, confirmationTurns, depthOf, explore, exploreTools, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier, type Held } from '../src/explore.ts';
 import { Budget, type Send, type runAgent } from '../src/agent.ts';
-import { validate, type Draft, type Plan } from '../src/plan.ts';
+import { validate, validatePlan, type Draft, type Plan } from '../src/plan.ts';
 import { crawl } from '../src/sitemap.ts';
 import { siteStructure } from '../src/structure.ts';
 import { openContext } from '../src/browser.ts';
@@ -32,8 +32,8 @@ before(async () => {
     if (path === '/check-stock' || path === '/check-outgoing' || path === '/check-one') {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       const actual = path === '/check-outgoing' ? '5' : '4';
-      return res.end(`<title>정산</title><main><h1>정산</h1><p>계산 완료</p>
-        <section aria-label="정산 결과"><p>${actual}</p></section>
+      return res.end(`<title>정산</title><main><h1>정산</h1>
+        <section aria-label="정산 결과"><p>계산 완료</p><p>${actual}</p></section>
         ${path === '/check-stock' ? '<a href="/check-outgoing">다른 정산</a>' : ''}</main>`);
     }
     if (req.url === '/review-preferences') {
@@ -1389,12 +1389,12 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
   assert.ok(!restart.uncertain);
   assert.match(restart.note!, /서버 상태/);
   assert.deepEqual(first.steps!.slice(4), [
-    { op: 'fill', target: '접근 코드', value: '••••', url },
-    { op: 'fill', target: '비밀번호 확인', value: '••••', url },
+    { op: 'fill', target: '접근 코드', targetRole: 'searchbox', value: '••••', url },
+    { op: 'fill', target: '비밀번호 확인', targetRole: 'textbox', value: '••••', url },
     { op: 'press', value: '••••', url },
-    { op: 'fill', target: '표시 이름', value: '팀 계정', url },
-    { op: 'select', target: '모드', value: '편집', url },
-    { op: 'click', target: '설정 저장', url },
+    { op: 'fill', target: '표시 이름', targetRole: 'textbox', value: '팀 계정', url },
+    { op: 'select', target: '모드', targetRole: 'combobox', value: '편집', url },
+    { op: 'click', target: '설정 저장', targetRole: 'button', url },
   ]);
   assert.deepEqual(second.steps, [...first.steps!, { op: 'press', value: 'Tab', url }]);
   assert.equal(third.url, reviewUrl);
@@ -1418,7 +1418,7 @@ test('제출이 거부되고 남은 시나리오가 없어도 계획에 적은 �
 });
 
 
-test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출 실패 관찰과 기존 검사를 모두 연결한다', async () => {
+test('P7·P9: 서로 다른 대화의 관찰을 분리하고 새 측정 계약을 최종 계획과 판정까지 보존한다', async () => {
   const requirement = { id: 'R1', text: '정산 결과에 숫자 4를 표시한다.' };
   const input = { note: '정산 결과 확인', quote: '계산 완료', expected: '정산 결과 4',
     basis: { kind: 'requirement', detail: requirement.id, requirementId: requirement.id, quote: requirement.text } };
@@ -1449,7 +1449,9 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
     if (!confirming) {
       maxActive = Math.max(maxActive, ++active);
       try {
-        const report = await tool('report_issue', { ...input, measurement: { targetRef: ref(snap.text, 'region "정산 결과"'), read: 'text', op: 'equals', expected: '4', pick: '(\\d+)' } });
+        const report = await tool('report_issue', { ...input, ...(outgoing ? {} : {
+          measurement: { targetRef: ref(snap.text, 'region "정산 결과"'), read: 'text', op: 'equals', expected: '4', pick: '(\\d+)' },
+        }) });
         assert.ok(!report.isError, report.text);
         observationsByPage.set(path, report.text.match(/O-[0-9a-f-]+/)![0]);
         if (outgoing) {
@@ -1469,14 +1471,20 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
     const other = observationsByPage.get(outgoing ? '/check-stock' : '/check-outgoing')!;
     assert.ok(prompt.includes(id) && !prompt.includes(other), prompt);
     if (outgoing) {
+      assert.match(prompt, /원래 시작 URL[^\n]*pin[^\n]*add_scenarios[^\n]*link_observation/);
+      const wrongId = await tool('link_observation', { observationId: other, checkId: checks[0], measurement: '다른 확인 대화가 맡은 관찰' });
+      assert.ok(wrongId.isError, wrongId.text);
+      assert.match(wrongId.text, /^a\b/);
+      assert.ok(wrongId.text.includes(id) && !wrongId.text.includes(other), wrongId.text);
       const crossed = await tool('link_observation', { observationId: id, checkId: checks[0], measurement: '같은 인용만 다시 표시됨' });
       assert.ok(crossed.isError && crossed.text.includes('같은 페이지'), crossed.text);
       const proposal = await draft();
-      proposal.scenarios[0].checks.push({ ...proposal.scenarios[0].checks[0], id: `${scenario}.C2`, expected: '5' });
+      proposal.scenarios[0].checks.push({ ...proposal.scenarios[0].checks[0], id: `${scenario}.C2`, expected: '5',
+        source: { kind: 'requirement', id: requirement.id, quote: '정산 결과' } });
       const added = await tool('add_scenarios', proposal);
       assert.ok(!added.isError, added.text);
       const wrong = await tool('link_observation', { observationId: id, checkId: `${scenario}.C2`, measurement: '같은 대상과 인용을 다시 봄' });
-      assert.ok(wrong.isError && wrong.text.includes('기대값·연산'), wrong.text);
+      assert.ok(wrong.isError && wrong.text.includes('요구사항 ID와 원문'), wrong.text);
     }
     const checkId = outgoing ? `${scenario}.C1` : checks[0];
     const linked = await tool('link_observation', { observationId: id, checkId, measurement: '정산 결과 영역에서 숫자를 읽어 요구사항의 4와 비교' });
@@ -1514,7 +1522,9 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
   assert.equal(new Set(original.map(o => o.observationId)).size, 2);
   assert.equal(new Set(original.map(o => o.occurrence?.conversationId)).size, 2);
   assert.ok(original.every(o => o.confirmation?.checkId && o.occurrence?.login === 'anonymous' && o.occurrence?.viewport.width === 1280));
+  assert.equal(original.find(o => o.page.endsWith('/check-outgoing'))?.evidence?.measurement, undefined);
   const plan = result.plan!;
+  assert.deepEqual(validatePlan(plan, [origin]), []);
   assert.equal(plan.scenarios.length, 2, '이미 있는 정산 검사를 새로 만들지 않는다');
   assert.ok(plan.scenarios.every(s => s.checks.length === 1), '관찰의 기대를 바꾼 검사는 실행하지 않는다');
   assert.equal(unplanned.length, 1);

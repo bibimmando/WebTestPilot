@@ -64,7 +64,7 @@ export type Observation = { page: string; note: string; kind?: ObservationKind; 
   evidence?: {
   url: string; quote: string; shot?: string; shotError?: string;
   /** 기대·근거·절차가 없는 예전 저장본도 읽는다. */
-  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[]; excerpt?: string; measurement?: ObservationMeasurement;
+  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[]; excerpt?: string; ambiguousQuote?: true; measurement?: ObservationMeasurement;
 } };
 export type ObservationMeasurement = Pick<Check, 'read' | 'op' | 'expected' | 'offset' | 'unit' | 'pick'> & {
   target?: Target;
@@ -75,7 +75,7 @@ export type ResourceObservation = { status: 'unverified' | 'policy-blocked' | 'r
 export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string; requirementId?: string; quote?: string };
 export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'press' | 'viewport';
 export type ObservationStep = { op: ObservationOp; uncertain: true }
-  | { op: ObservationOp; uncertain?: false; target?: string; value?: string; url: string; note?: string };
+  | { op: ObservationOp; uncertain?: false; target?: string; targetRole?: string; ambiguousTarget?: true; value?: string; url: string; note?: string };
 export type ObservationKind = 'bug' | 'suspect' | 'env' | 'tool' | 'note';
 export type Draft = { features?: Feature[]; scenarios: Scenario[]; unplanned: { requirement: string; reason: string }[]; observations?: Observation[] };
 
@@ -584,20 +584,14 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
       if (rule.form === 'hidden') {
         if (!(c.read === 'visible' && c.expected === 'false')) errors.push(`${c.id}: rule ${rule.id} checks that the closed element is not visible; use read visible, op equals, expected "false"`);
         // 닫기 행동 뒤이고, 같은 대상이 그보다 앞선 시점에 열려 있었음을 읽어 둔 검사가 있어야 한다. 처음부터 없던 요소를 "닫힘"으로 세지 않는다.
-        const at = (x: Check) => ['start', ...s.steps.map(st => st.id)].indexOf(x.after);
-        const same = (x: Check) => x.target === c.target || (!!x.target && !!c.target && JSON.stringify(pinned.get(x.target)?.target) === JSON.stringify(pinned.get(c.target)?.target));
-        // 열림 확인은 고정값 true이거나, 앞서 읽은 값과 달라졌음(not_equals + expected_from, 예: 시작 때 안 보임 → 연 뒤 달라짐)으로 쓴다.
-        const opened = (x: Check) => x.read === 'visible' && (x.expected === 'true' || (x.op === 'not_equals' && x.expected_from !== undefined));
-        if (c.after === 'start' || !s.checks.some(x => same(x) && opened(x) && at(x) < at(c))) {
+        if (!visibilityBasis(s, c, id => pinned.get(id)?.target)) {
           errors.push(`${c.id}: rule ${rule.id} needs an earlier check of the same target showing it was open (read visible with expected "true", or not_equals with expected_from), and must run after an action`);
         }
       }
       if (rule.form === 'shown') {
         if (!(c.read === 'visible' && c.expected === 'true')) errors.push(`${c.id}: rule ${rule.id} checks that the opened element is visible; use read visible, op equals, expected "true"`);
         // 처음부터 보이던 요소를 "열림"으로 세지 않도록, 행동 전에 같은 대상이 보이지 않았다는 검사가 있어야 한다(autoFix가 시작 시점 선행조건을 넣는다).
-        const at = (x: Check) => ['start', ...s.steps.map(st => st.id)].indexOf(x.after);
-        const same = (x: Check) => x.target === c.target || (!!x.target && !!c.target && JSON.stringify(pinned.get(x.target)?.target) === JSON.stringify(pinned.get(c.target)?.target));
-        if (c.after === 'start' || !s.checks.some(x => same(x) && x.read === 'visible' && x.expected === 'false' && at(x) < at(c))) {
+        if (!visibilityBasis(s, c, id => pinned.get(id)?.target)) {
           errors.push(`${c.id}: rule ${rule.id} needs an earlier check of the same target showing it was not visible (read visible, expected "false", e.g. a start precondition), and must run after an action`);
         }
       }
@@ -623,62 +617,151 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
   }
 }
 
-/** 확정된 검사 계약이 관찰과 같은 화면·근거를 측정할 수 있는지 확인한다. */
+const observationText = (value: string) => value.replace(/\s+/g, ' ').trim();
+const maskedObservationValue = '••••';
+const targetMatches = (pattern: string, value: string): boolean => {
+  try { return new RegExp(`^(?:${pattern})$`).test(value); } catch { return false; }
+};
+const sameObservationTarget = (a?: Target, b?: Target): boolean => a === b || (!!a && !!b &&
+  Object.entries(a).filter(([k]) => k !== 'within').every(([k, v]) => b[k as keyof Target] === v) &&
+  Object.keys(a).filter(k => k !== 'within').length === Object.keys(b).filter(k => k !== 'within').length &&
+  sameObservationTarget(a.within, b.within));
+
+/** 열림·닫힘 규칙의 선행 읽기는 계약 검증과 확인 검사 보존에서 같이 사용한다. */
+function visibilityBasis(s: Scenario, c: Check, targetOf: (id: string) => Target | undefined): Check | undefined {
+  const form = c.source.kind === 'inferred' ? ruleOf(c.source.rule)?.form : undefined;
+  if ((form !== 'hidden' && form !== 'shown') || c.after === 'start') return undefined;
+  const points = ['start', ...s.steps.map(st => st.id)];
+  return s.checks.find(x => x.read === 'visible' && points.indexOf(x.after) < points.indexOf(c.after) &&
+    (x.target === c.target || (!!x.target && !!c.target && sameObservationTarget(targetOf(x.target), targetOf(c.target)))) &&
+    (form === 'shown' ? x.expected === 'false' : x.expected === 'true' || (x.op === 'not_equals' && x.expected_from !== undefined)));
+}
+
+/** 연결한 검사와 계획 검증·실행에 필요한 선행 읽기를 원래 순서로 남긴다. */
+export function confirmationChecks(s: Scenario, linked: ReadonlySet<string>, targets: Plan['targets']): Check[] {
+  const keep = new Set(s.checks.filter(c => linked.has(c.id) || c.precondition).map(c => c.id));
+  const byId = new Map(s.checks.map(c => [c.id, c]));
+  for (const id of keep) {
+    const c = byId.get(id)!;
+    if (c.expected_from && byId.has(c.expected_from)) keep.add(c.expected_from);
+    const prerequisite = visibilityBasis(s, c, target => targets[target]?.target);
+    if (prerequisite) keep.add(prerequisite.id);
+  }
+  return s.checks.filter(c => keep.has(c.id));
+}
+
+/** 발췌의 마지막 줄이 인용이고 앞 줄은 그 상위 요소다. 구조로 고정한 pin은 읽어 둔 내용으로도 확인한다. */
+function matchesObservationExcerpt(output: Pinned, excerpt: string, quote: string): boolean {
+  const lines = excerpt.trim().split('\n').map(line => observationText(line));
+  if (!lines.at(-1)?.includes(quote)) return false;
+  const path = lines.map(line => {
+    const node = /^- ([\w-]+)(?: ("(?:\\.|[^"\\])*"))?((?: \[[^\]]*\])*)(?::\s*(.*))?$/.exec(line);
+    if (!node) return undefined;
+    try {
+      return { role: node[1], name: node[2] ? observationText(JSON.parse(node[2])) : '', attrs: node[3], text: node[4] ?? '' };
+    } catch { return undefined; }
+  });
+  const owner = path.at(-1);
+  if (!owner || !observationText(`${owner.name} ${owner.text}`).includes(quote)) return false;
+  const sampleHasQuote = observationText(output.sample ?? '').includes(quote);
+  const matches = (t: Target, at: number): boolean => {
+    const n = path[at];
+    if (!n || (t.role && t.role !== n.role) || (t.name && !targetMatches(t.name, n.name)) ||
+        (t.text && !targetMatches(t.text, n.text)) || (t.mainTitle && !n.attrs.includes('[level=1]'))) return false;
+    if ((!t.name && !t.text || t.anchor || t.nth !== undefined || t.column !== undefined || t.href || t.hrefPrefix) && !sampleHasQuote)
+      return false;
+    return !t.within || path.slice(0, at).some((_, i) => matches(t.within!, i));
+  };
+  return path.filter((_, i) => matches(output.target, i)).length === 1;
+}
+
+/** 검증을 통과해 받아 둔 검사만 받는다. 보고 때 계약을 고정하지 않았다면 인용과 검사 대상부터 대조한다. */
 export function observationLinkError(observation: Observation, s: Scenario, c: Check, targets: Plan['targets'],
   login: NonNullable<Observation['occurrence']>['login']): string | undefined {
   const { occurrence, evidence } = observation;
-  if (!occurrence || !evidence?.basis || !evidence.expected || observation.kind !== 'bug') return '출처와 기대 근거가 고정된 결함 관찰이 필요합니다';
+  if (!occurrence?.url || !occurrence.viewport) return 'a (시작 조건) 관찰 출처가 없습니다. URL·로그인·화면 크기를 가진 원관찰 ID를 쓰세요.';
+  if (observation.kind !== 'bug' || s.variantOf || c.precondition || c.questionId || c.op === 'record' || c.read === 'visual' || c.source.kind === 'observed')
+    return 'e (검사 유형) 기대를 독립적으로 비교하는 원본 기능 검사를 추가하고 그 검사 ID를 쓰세요.';
   const viewport = s.viewport ?? 'desktop';
   const size = VIEWPORTS[viewport];
   const output = c.target ? targets[c.target] : undefined;
-  if (occurrence.login !== login || occurrence.viewport.width !== size.width || occurrence.viewport.height !== size.height ||
-      page(output?.url ?? s.start.url) !== page(occurrence.url)) return '관찰과 같은 페이지·로그인·화면 크기의 검사가 필요합니다';
-  if (s.variantOf || c.precondition || c.questionId || c.op === 'record' || c.read === 'visual' || c.source.kind === 'observed')
-    return '기대를 독립적으로 비교하는 원본 검사가 필요합니다';
-  const m = evidence.measurement;
-  const sameTarget = (a?: Target, b?: Target): boolean => a === b || (!!a && !!b &&
-    Object.entries(a).filter(([k]) => k !== 'within').every(([k, v]) => b[k as keyof Target] === v) &&
-    Object.keys(a).filter(k => k !== 'within').length === Object.keys(b).filter(k => k !== 'within').length &&
-    sameTarget(a.within, b.within));
-  if (!m || !sameTarget(m.target, output?.target) || m.read !== c.read || m.op !== c.op ||
-      m.expected !== c.expected || m.offset !== c.offset || m.pick !== c.pick || m.unit !== c.unit)
-    return '관찰 시 고정한 측정 대상·읽기·기대값·연산과 같은 검사가 필요합니다';
-  const history = evidence.steps ?? [];
+  const history = evidence?.steps ?? [];
   const start = history.findLastIndex(st => !st.uncertain && (st.op === 'navigate' || st.op === 'restart'));
   const from = history[start];
+  if (occurrence.login !== login || occurrence.viewport.width !== size.width || occurrence.viewport.height !== size.height ||
+      page(output?.url ?? s.start.url) !== page(occurrence.url) || !from || from.uncertain || page(from.url) !== page(s.start.url))
+    return 'a (시작 조건) 관찰과 같은 페이지·로그인·화면 크기에서 시작하고, 보고한 URL에서 결과를 읽도록 고치세요.';
+  const quote = observationText(evidence?.quote ?? '');
+  const excerpt = evidence?.excerpt;
+  if (!evidence || !excerpt || !quote || excerpt.includes(maskedObservationValue) || !observationText(excerpt).includes(quote))
+    return 'b (대상) 원관찰에서 확인할 수 있는 인용 발췌가 필요합니다. 인용이 나온 원관찰 ID를 쓰세요.';
+  const m = evidence.measurement;
+  if (!m && evidence.ambiguousQuote)
+    return 'b (대상) 같은 문구가 여러 요소에 있습니다. 인용으로 요소를 구분할 수 있는 원관찰 ID를 쓰세요.';
+  const pinned = new Map(Object.entries(targets));
+  const checkedTarget = { ...s, steps: [], checks: [c] };
+  if (m ? !sameObservationTarget(m.target, output?.target)
+    : !output || !matchesObservationExcerpt(output, excerpt, quote) ||
+      isOwnLabel(quote, { ...c, expected: undefined }, checkedTarget, pinned))
+    return 'b (대상) 원래 인용이 있는 요소나 그 상위 영역을 값과 독립적으로 pin하세요. 고정 계약이 있으면 같은 대상을 쓰세요.';
+  if (history.slice(start + 1).some(st => st.uncertain || st.value?.includes(maskedObservationValue)))
+    return 'c (행동) 원관찰에 실행이 불명확하거나 마스킹된 행동이 있습니다. 성공한 행동과 입력을 확인할 수 있는 관찰을 쓰세요.';
   const actions = history.slice(start + 1).filter(st => st.op !== 'viewport');
-  const end = c.after === 'start' ? -1 : s.steps.findIndex(st => st.id === c.after);
-  const matchesAction = (step: Step, observed: ObservationStep | undefined) => {
-    if (!observed || observed.uncertain || step.op !== observed.op || step.value !== observed.value || observed.value === '••••') return false;
+  const checkpoint = (check: Check) => check.after === 'start' ? 0 : s.steps.findIndex(st => st.id === check.after) + 1;
+  const end = checkpoint(c);
+  const ref = s.checks.find(x => x.id === c.expected_from);
+  const reference = ref?.target ? targets[ref.target] : undefined;
+  const matchesAction = (step: Step, observed: ObservationStep) => {
+    if (observed.uncertain || step.op !== observed.op || step.value !== observed.value) return false;
     if (step.op === 'press' && !step.target && !observed.target) return true;
     const target = step.target ? targets[step.target]?.target : undefined;
-    if (!target || !observed.target) return false;
-    if (!target.name && target.role === observed.target) return !!target.within || !!target.anchor;
-    try { return !!target.name && new RegExp(target.name, 'i').test(observed.target); } catch { return false; }
+    return !observed.ambiguousTarget && !!target?.name && !!observed.target &&
+      (!observed.targetRole || observed.targetRole === target.role) &&
+      (observed.targetRole || !(target.within || target.anchor || target.nth !== undefined || target.href || target.hrefPrefix || target.text)) &&
+      observed.target !== target.role && targetMatches(target.name, observationText(observed.target));
   };
-  if (!from || from.uncertain || page(from.url) !== page(s.start.url) || actions.length !== end + 1 ||
-      !s.steps.slice(0, end + 1).every((st, i) => matchesAction(st, actions[i])))
-    return '관찰과 같은 시작 화면·입력·행동 뒤 결과를 읽는 검사가 필요합니다';
+  // 계획의 읽기 시점을 원기록에 대응시킨다. 읽기가 없는 탐색 행동은 사이에 있어도 된다.
+  const readsOn = (at: number, url: string) => (at !== end || page(url) === page(occurrence.url)) &&
+    (!ref || at !== checkpoint(ref) || !reference || page(url) === page(reference.url));
+  const matched = [0];
+  for (const [i, step] of s.steps.entries()) {
+    const next = actions.findIndex((st, j) => j >= matched[i] && !st.uncertain && matchesAction(step, st) && readsOn(i + 1, st.url));
+    if (next === -1) break;
+    matched.push(next + 1);
+  }
+  if (!readsOn(0, from.url) || matched.length !== s.steps.length + 1 || (end === 0 && c.after !== 'start'))
+    return 'c (행동) 마지막 이동 뒤 성공한 행동과 대상·값·순서를 맞추고, 원래 읽기 URL에서 확인하세요.';
   const basis = evidence.basis;
-  const norm = (value: string) => value.replace(/\s+/g, ' ').trim();
-  if (basis.kind === 'requirement' && (c.source.kind !== 'requirement' || c.source.id !== basis.requirementId || !basis.quote || !norm(c.source.quote ?? '').includes(norm(basis.quote))))
-    return '관찰 시 고정한 요구사항 ID와 원문으로 비교하세요';
-  if (basis.kind === 'screen' && (c.source.kind !== 'constraint' || !basis.quote || norm(c.source.quote ?? '') !== norm(basis.quote)))
-    return '관찰 시 고정한 화면 안내 원문으로 비교하세요';
-  if (c.expected && output && isOwnLabel(c.expected, { ...c, expected: undefined },
-      { ...s, steps: [], checks: [c] }, new Map(Object.entries(targets))))
-    return '비교할 값으로 고정한 대상은 값이 달라졌을 때 읽을 수 없습니다';
-  if (c.expected_from || m.reference || basis.kind === 'compare' || basis.kind === 'inference') {
-    const ref = s.checks.find(x => x.id === c.expected_from);
-    const reference = ref?.target ? targets[ref.target] : undefined;
-    const rule = ruleOf(c.source.rule);
-    if (!ref || !reference || !m.reference || !sameTarget(m.reference.target, reference.target) ||
-        page(m.reference.url) !== page(reference.url) || m.reference.read !== ref.read ||
-        m.reference.actionIndex !== (ref.after === 'start' ? 0 : s.steps.findIndex(st => st.id === ref.after) + 1) ||
-        (c.source.kind === 'inferred' && !(rule?.ops?.includes(c.op) || rule?.single?.includes(c.op))))
-      return '관찰 시 고정한 별도 읽기와 허용된 연산이 있는 비교 계약이 필요합니다';
-    if (ref.after === c.after && (!output || sameTarget(output.target, reference.target)))
-      return '같은 시점의 같은 요소 별칭은 비교 근거로 쓸 수 없습니다';
+  if (!basis?.detail || !evidence.expected || evidence.expected.includes(maskedObservationValue))
+    return 'd (기대 근거) 원관찰에 검증할 기대와 독립 근거를 기록하세요.';
+  if (m && (m.read !== c.read || m.op !== c.op || m.expected !== c.expected ||
+      m.offset !== c.offset || m.pick !== c.pick || m.unit !== c.unit))
+    return 'd (기대 근거) 관찰 시 고정한 읽기·기대값·연산과 같은 검사를 쓰세요.';
+  const sourceQuote = observationText(c.source.quote ?? '');
+  const basisQuote = observationText(basis.quote ?? '');
+  if (basis.kind === 'requirement' && (c.source.kind !== 'requirement' || !basis.requirementId ||
+      c.source.id !== basis.requirementId || !basisQuote || !sourceQuote.includes(basisQuote)))
+    return 'd (기대 근거) 관찰 시 고정한 요구사항 ID와 원문을 사용하세요.';
+  if (basis.kind === 'screen' && (c.source.kind !== 'constraint' || !basisQuote || sourceQuote !== basisQuote ||
+      basisQuote === quote || isOwnLabel(basisQuote, c, s, pinned)))
+    return 'd (기대 근거) 결과 문구와 독립적인 원래 화면 안내 원문을 사용하세요.';
+  const rule = c.source.kind === 'inferred' ? ruleOf(c.source.rule) : undefined;
+  if ((basis.kind === 'inference' || c.source.kind === 'inferred') &&
+      (!rule || sourceQuote.replace(/\s/g, '').length < 10))
+    return 'd (기대 근거) 등록된 일반 규칙과 이번 화면에서의 적용 조건을 source에 적으세요.';
+  if (c.expected && output && isOwnLabel(c.expected, { ...c, expected: undefined }, checkedTarget, pinned))
+    return 'b (대상) 기대값으로 고정한 대상은 값이 달라지면 읽을 수 없습니다. 값과 독립적으로 pin하세요.';
+  if (c.expected_from || m?.reference || basis.kind === 'compare' || rule?.form === 'relation') {
+    const pinnedReference = m?.reference;
+    if (ref && ref.after === c.after && (!output || sameObservationTarget(output.target, reference?.target)))
+      return 'd (기대 근거) 다른 요소나 다른 시점의 읽기를 쓰세요. 같은 시점의 같은 요소 별칭은 독립된 비교 근거가 될 수 없습니다.';
+    const ops = rule?.single && (c.read === 'text' || c.read === 'value') ? rule.single : rule?.ops;
+    if (!ref || !reference || ref.read === 'visual' || !ALLOWED[c.read].includes(c.op) || (ops && !ops.includes(c.op)))
+      return 'd (기대 근거) 허용된 연산과 expected_from으로 별도 읽기를 비교하세요.';
+    if (m && (!pinnedReference || !sameObservationTarget(pinnedReference.target, reference.target) ||
+          page(pinnedReference.url) !== page(reference.url) || pinnedReference.read !== ref.read ||
+          pinnedReference.actionIndex !== matched[checkpoint(ref)]))
+      return 'd (기대 근거) 관찰 시 고정한 비교 기준의 대상·URL·읽기·행동 시점을 그대로 쓰세요.';
   }
 }
 

@@ -8,7 +8,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
 import { ariaText, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
 import { deniedLink, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
-import { autoFix, validate, validatePlan, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, observationLinkError, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationMeasurement, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
+import { autoFix, validate, validatePlan, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, confirmationChecks, observationLinkError, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationMeasurement, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
 import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './sitemap.ts';
 import { formKey, repeatedFormKeys, siteStructure, type SiteStructure } from './structure.ts';
@@ -115,10 +115,15 @@ function quoteExcerpt(lines: string[], quote: string, norm: (value: string) => s
   const at = lines.findIndex(line => norm(line).includes(quote));
   if (at < 0) return undefined;
   const line = norm(lines[at]);
-  // 긴 줄에서는 인용이 들어 있는 부분부터 보존하고, 남는 자리에는 실제 상위 항목을 붙인다.
-  const start = Math.max(0, line.indexOf(quote) - Math.floor(Math.max(0, 400 - quote.length) / 2));
   const original = lines[at].trim();
-  let excerpt = original.length <= 400 ? original : line.slice(start, start + 400);
+  // 긴 본문을 잘라도 인용을 담은 요소의 역할과 이름은 남긴다.
+  const node = original.match(FIELD_LINE);
+  const prefix = node?.[5] && norm(node[5]).includes(quote) && node[1].length + quote.length + 2 <= 400
+    ? `${node[1]}: ` : '';
+  const body = prefix ? norm(node![5]) : line;
+  const room = 400 - prefix.length;
+  const start = Math.max(0, body.indexOf(quote) - Math.floor(Math.max(0, room - quote.length) / 2));
+  let excerpt = original.length <= 400 ? original : prefix + body.slice(start, start + room);
   let indent = indentOf(lines[at]), parents = 0;
   for (let i = at - 1; i >= 0 && parents < 2; i--) {
     const parent = lines[i].trim();
@@ -200,6 +205,7 @@ export type Held = { make?: () => Plan; ids?: string[]; partial?: () => Plan | u
   /** 대화별 원관찰과 그 대화에서 검증한 검사 연결. */
   issues?: Observation[];
   links?: Map<string, ObservationLink>;
+  linkErrors?: Map<string, string>;
   observations?: Observation[] };
 
 /** 검사 깊이 종류. 하네스가 계획 형식에서 기계적으로 센다(사이트 무관) */
@@ -253,9 +259,8 @@ type MeasurementInput = Pick<ObservationMeasurement, 'read' | 'op'> &
   { targetRef?: string | null; position?: boolean; group?: boolean; expected?: string | null; offset?: number | null; pick?: string | null; unit?: string | null;
     reference?: { pin: string; read: ObservationMeasurement['read']; when: 'earlier' | 'same' } | null };
 type ObservationLink = { checkId: string; measurement: string; contract: string };
-const contract = (s: Plan['scenarios'][number], checkId: string) => JSON.stringify({
-  start: s.start, viewport: s.viewport, steps: s.steps, checks: s.checks.filter(c => c.id === checkId || c.precondition ||
-    s.checks.some(x => x.expected_from === c.id)),
+const contract = (s: Plan['scenarios'][number], checkId: string, targets: Plan['targets']) => JSON.stringify({
+  start: s.start, viewport: s.viewport, steps: s.steps, checks: confirmationChecks(s, new Set([checkId]), targets),
 });
 const observationKey = (x: Observation) => x.observationId ?? JSON.stringify([x.page, x.note, x.resource?.url, x.resource?.status]);
 
@@ -263,8 +268,9 @@ const observationKey = (x: Observation) => x.observationId ?? JSON.stringify([x.
 export function finalizeObservationLinks(observations: Observation[], links: Held['links'], plans: Plan[]) {
   for (const [observationId, link] of links ?? []) {
     const observation = observations.find(x => x.observationId === observationId);
-    const scenario = plans.flatMap(p => p.scenarios).find(s => s.checks.some(c => c.id === link.checkId));
-    if (observation && scenario && contract(scenario, link.checkId) === link.contract)
+    const plan = plans.find(p => p.scenarios.some(s => s.checks.some(c => c.id === link.checkId)));
+    const scenario = plan?.scenarios.find(s => s.checks.some(c => c.id === link.checkId));
+    if (observation && plan && scenario && contract(scenario, link.checkId, plan.targets) === link.contract)
       observation.confirmation = { checkId: link.checkId, measurement: link.measurement };
     else if (observation) observation.confirmation = { reason: '연결을 제안한 검사 계약이 최종 계획에 남지 않음' };
   }
@@ -275,13 +281,7 @@ export function retainConfirmationChecks(plan: Plan, linked: ReadonlySet<string>
   plan.scenarios = plan.scenarios.filter(s => s.checks.some(c => linked.has(c.id)));
   const features = new Set(plan.features.map(f => f.id));
   for (const s of plan.scenarios) {
-    const keep = new Set(s.checks.filter(c => linked.has(c.id) || c.precondition).map(c => c.id));
-    const byId = new Map(s.checks.map(c => [c.id, c]));
-    for (const id of keep) {
-      const ref = byId.get(id)?.expected_from;
-      if (ref) keep.add(ref);
-    }
-    s.checks = s.checks.filter(c => keep.has(c.id));
+    s.checks = confirmationChecks(s, linked, plan.targets);
     const reqs = new Set(s.checks.flatMap(c => c.source.kind === 'requirement' ? c.source.id ?? [] : []));
     const hasRule = s.checks.some(c => !c.precondition && (c.source.kind === 'constraint' || c.source.kind === 'inferred'));
     s.covers = s.covers.filter(id => reqs.has(id) || (hasRule && features.has(id)));
@@ -367,7 +367,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const part: Part = { taken: new Set(), next: { T: 1, Q: 1 }, questions: [], urls: new Set() };
     /** confirm: 확인 대화가 다시 볼 버그 후보 관찰 메모(이 종류에서 나온 것) */
     type Job = { template: Template; group?: Template[]; retryOf?: number; confirm?: Confirmation };
-    type Done = { job: Job; url: string; result: AgentResult; limit?: ReturnType<typeof turnTier>; log?: Log; observations?: Observation[]; issues?: Observation[]; links?: Map<string, ObservationLink>; id?: string };
+    type Done = { job: Job; url: string; result: AgentResult; limit?: ReturnType<typeof turnTier>; log?: Log; observations?: Observation[]; issues?: Observation[]; links?: Held['links']; linkErrors?: Held['linkErrors']; id?: string };
     const done: Done[] = [];
     let stopped: string | undefined;
     let started = 0;
@@ -420,7 +420,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         const result = await (o.agent ?? runAgent)({ send: o.send, model: o.model, system: SYSTEM, tools, user, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}),
           maxTurns: limit.maxTurns, status: held.status, ...(extend ? { extend } : {}) });
         if (result.stop === 'budget') stopped = '예산 소진';
-        const collected = { id, observations: held.observations, issues: held.issues, links: held.links };
+        const collected = { id, observations: held.observations, issues: held.issues, links: held.links, linkErrors: held.linkErrors };
         // "한 번 더 묻기" 뒤 다시 제출하지 않고 끝났으면 그때 통과한 계획을 쓴다(이메일 사이트 11/3: 통과한 계획이 버려짐).
         if (!result.result) {
           const kept = held.make?.(), partial = kept ? undefined : held.partial?.();
@@ -537,7 +537,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         for (const x of confirming) x.confirmation = {
           reason: !d.result ? stopped ?? '확인 대화를 시작하지 못함'
             : d.result.stop === 'budget' ? '관찰 확인 중 예산 소진'
-            : `동일 주장을 측정하는 검사 계약을 확정하지 못함 (${d.result.stop})`,
+            : d.linkErrors?.get(x.observationId ?? '') ?? `동일 주장을 측정하는 검사 계약을 확정하지 못함 (${d.result.stop})`,
         };
         let p = planOf(d);
         applyLinks(d, p ? [...originalPlans, p] : originalPlans);
@@ -551,10 +551,12 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
           }
         }
         for (const x of confirming) {
-          const c = p?.scenarios.flatMap(s => s.checks).find(c => c.id === x.confirmation?.checkId);
+          const s = p?.scenarios.find(s => s.checks.some(c => c.id === x.confirmation?.checkId));
+          const c = s?.checks.find(c => c.id === x.confirmation?.checkId);
           if (c && x.occurrence) {
             c.confirmationUrl = x.occurrence.url;
-            c.confirmationReferenceUrl = x.evidence?.measurement?.reference?.url;
+            const ref = s?.checks.find(y => y.id === c.expected_from);
+            c.confirmationReferenceUrl = x.evidence?.measurement?.reference?.url ?? (ref?.target ? p?.targets[ref.target]?.url : undefined);
           }
         }
       }
@@ -751,15 +753,19 @@ export function taskMessage(o: Task, scope?: Scope): string {
       ...(scope.retry === undefined ? [] : [`이 페이지 종류의 앞선 대화는 턴 ${scope.retry}개를 쓰고 계획 없이 끝났습니다. 핵심 기능부터 대조하고, 확인을 마친 기능 중 검사로 쓸 수 있는 것을 add_scenarios로 추가하세요.`]),
       ...(scope.confirm ? ['이 대화는 관찰 확인 대화입니다. 앞선 탐색 대화가 이 페이지 종류에서 다음 이상을 관찰했지만 검사로 만들지 못했습니다:',
         ...scope.confirm.notes.map(n => `- ${n}`),
-        ...(scope.confirm.observations ?? []).filter(o => o.observationId).map(o =>
-          `- ${JSON.stringify({ observationId: o.observationId, occurrence: o.occurrence, claim: o.note, quote: o.evidence?.quote, expected: o.evidence?.expected, basis: o.evidence?.basis, measurement: o.evidence?.measurement, steps: o.evidence?.steps?.slice(-12) })}`),
+        ...(scope.confirm.observations ?? []).filter(o => o.observationId).map(o => {
+          const history = o.evidence?.steps ?? [];
+          const start = history.findLast(st => !st.uncertain && (st.op === 'navigate' || st.op === 'restart'));
+          return `- ${JSON.stringify({ observationId: o.observationId, occurrence: o.occurrence, start: start && !start.uncertain ? start.url : undefined,
+            claim: o.note, quote: o.evidence?.quote, excerpt: o.evidence?.excerpt, expected: o.evidence?.expected, basis: o.evidence?.basis,
+            measurement: o.evidence?.measurement, steps: history.slice(-12) })}`;
+        }),
         ...(scope.confirm.observations?.some(o => o.observationId) ? [
           '먼저 아래 검사 중 같은 조건·대상·기대를 측정하는 것이 있는지 확인하고 link_observation으로 관찰 ID와 검사 ID를 연결하세요. 제목이나 같은 문구만으로 연결하지 마세요.',
-          '새 검사를 추가한 뒤에는 link_observation으로 관찰과 연결하세요.',
+          '관찰마다 원래 시작 URL과 로그인·화면 크기에서 같은 행동을 순서대로 다시 하고, 인용이 있는 요소나 상위 영역을 값과 별개로 pin하세요. 기대 근거로 add_scenarios에 검사를 추가한 뒤 link_observation을 호출하세요. 보고 때 고정한 측정이 있으면 같은 계약을 쓰세요.',
           ...(scope.confirm.plans ?? []).flatMap(p => p.scenarios.flatMap(s => s.checks.filter(c => !c.precondition && c.op !== 'record' && scope.confirm!.observations?.some(o =>
             (c.target ? p.targets[c.target]?.url : s.start.url) === o.occurrence?.url)).map(c => JSON.stringify({ id: c.id, title: s.title, c, target: c.target ? p.targets[c.target]?.target : undefined })))).slice(0, 40),
-        ] : []),
-        '보고마다 원래 로그인·화면 크기·입력 조건으로 화면을 열고, 새 검사가 필요하면 snapshot에서 읽을 대상을 찾아 pin한 뒤 add_scenarios로 검사를 추가하세요.',
+        ] : ['보고마다 원래 로그인·화면 크기·입력 조건으로 화면을 열고, 새 검사가 필요하면 snapshot에서 읽을 대상을 찾아 pin한 뒤 add_scenarios로 검사를 추가하세요.']),
         '새 기능을 넓게 탐색하지 말고 이 관찰들만 확인합니다. 확인해 보니 정상이거나 검사로 쓸 수 없으면 시나리오 없이 submit_plan으로 마치고, 그 이유를 observations에 적으세요.',
         ...(scope.confirm.planned.length ? ['이 종류에서 이미 계획한 시나리오(같은 것을 다시 만들지 마세요):', ...scope.confirm.planned.slice(0, 40).map(t => `- ${t}`)] : [])] : []),
     ] : []),
@@ -908,16 +914,19 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       const currentQuote = norm(quote);
       const values = [...new Set(screen?.values.map(norm))].filter(Boolean).sort((a, b) => b.length - a.length);
       const redact = (text: string) => values.reduce((result, value) => result.replaceAll(value, PASSWORD_MASK), text);
+      const visible = screen?.lines.map(redact) ?? [];
       const excerpt = screen && page.url() === url && !currentQuote.includes(PASSWORD_MASK) && redact(currentQuote) === currentQuote
-        ? quoteExcerpt(screen.lines.map(redact), currentQuote, norm) : undefined;
+        ? quoteExcerpt(visible, currentQuote, norm) : undefined;
       if (!excerpt) return { text: '지금 화면에 없는 글자입니다. 변경 전 값·사라진 요소·도구 안내는 인용할 수 없습니다. 필요하면 snapshot으로 현재 화면을 보고 인용하세요', isError: true };
+      // 여럿에서 같은 문구를 봤으면 발췌의 첫 줄만으로 원래 요소를 식별할 수 없다.
+      const ambiguousQuote = visible.filter(line => norm(line).includes(currentQuote)).length > 1;
       const viewport = page.viewportSize();
       const requirementId = basis.kind === 'requirement' ? basis.requirementId ?? basis.detail.match(/\bR\d+\b/)?.[0] : undefined;
       const requirement = o.requirements.find(r => r.id === requirementId);
       const notice = norm(basis.quote ?? (basis.kind === 'screen' ? basis.detail : ''));
       const basisQuote = notice && !notice.includes(PASSWORD_MASK) && redact(notice) === notice &&
         (basis.kind === 'requirement' ? norm(requirement?.text ?? '').includes(notice)
-          : basis.kind === 'screen' && notice !== currentQuote && !!screen && !!quoteExcerpt(screen.lines.map(redact), notice, norm)) ? notice : undefined;
+          : basis.kind === 'screen' && notice !== currentQuote && !!quoteExcerpt(visible, notice, norm)) ? notice : undefined;
       const list = held.issues ??= [];
       const observationId = `O-${randomUUID()}`;
       const history = [...steps];
@@ -946,7 +955,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         }
       }
       const load = resource && typeof resource.url === 'string' && ['failed', 'recovered'].includes(resource.state)
-        ? await resources.assess(resource, history, redact(norm(expected)), currentQuote, norm(screen!.lines.map(redact).join(' ')))
+        ? await resources.assess(resource, history, redact(norm(expected)), currentQuote, norm(visible.join(' ')))
         : resource ? { status: 'unverified' as const } : resourceNote(`${note} ${currentQuote}`);
       if (load?.url) load.url = redact(load.url);
       let shot: string | undefined;
@@ -965,6 +974,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       } else shotError = '스크린샷 저장 폴더가 지정되지 않음';
       list.push({ page: url, observationId, occurrence: { conversationId: context?.id ?? 'D1', url, login: o.storageState ? 'authenticated' : 'anonymous', viewport: viewport ?? DESKTOP }, note: redact(note.trim()), kind: load ? observationKind(load) : 'bug', ...(load ? { resource: load } : {}), evidence: {
         url, quote: currentQuote, excerpt, expected: redact(norm(expected)), basis: { kind: basis.kind, detail: redact(basis.detail.trim()), ...(requirementId ? { requirementId } : {}), ...(basisQuote ? { quote: basisQuote } : {}) }, steps: history,
+        ...(ambiguousQuote ? { ambiguousQuote: true } : {}),
         ...(shot ? { shot } : { shotError }), ...(measured ? { measurement: measured } : {}),
       } });
       reportedIssues++;
@@ -980,29 +990,39 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
         properties: { observationId: { type: 'string' }, checkId: { type: 'string' },
           measurement: { type: 'string', description: '같은 입력과 상태, 무엇을 읽고 어떤 기대 기준·연산으로 비교하는지 설명' } } } },
     run: async ({ observationId, checkId, measurement }: { observationId: string; checkId: string; measurement: string }) => {
-      const original = (context?.confirmation ? context.confirmation.observations : held.issues)?.find(x => x.observationId === observationId);
-      if (!original || !measurement?.trim()) return { text: '이번 대화가 연결할 수 있는 관찰 ID와 같은 주장에 대한 측정 설명이 필요합니다.', isError: true };
+      const observations = (context?.confirmation ? context.confirmation.observations : held.issues) ?? [];
+      const original = observations.find(x => x.observationId && x.observationId === observationId);
+      const reject = (reason: string): ToolOutcome => {
+        if (original) (held.linkErrors ??= new Map()).set(observationId, reason);
+        const ids = observations.flatMap(o => o.observationId ? [o.observationId] : []);
+        return { text: `${reason}\n이번 대화에서 연결할 수 있는 관찰 ID는 ${ids.join(', ') || '없습니다'}${ids.length ? '입니다.' : '.'}`, isError: true };
+      };
+      if (!original) return reject('a (관찰 출처) 이번 대화에 배정된 원관찰 ID를 쓰세요.');
+      if (!measurement?.trim()) return reject('d (기대 근거) 무엇을 읽고 어떤 기대 근거·연산으로 비교하는지 설명하세요.');
       const previous = context?.confirmation?.plans?.find(p => p.scenarios.some(s => s.checks.some(c => c.id === checkId)));
       const s = (previous?.scenarios ?? accepted?.scenarios)?.find(s => s.checks.some(c => c.id === checkId));
       const c = s?.checks.find(c => c.id === checkId);
-      if (!s || !c) return { text: '받아 둔 검사 ID가 아닙니다. 기존 검사를 고르거나 add_scenarios 결과를 확인하세요.', isError: true };
+      if (!s || !c) return reject('e (검사 유형) 기존 검사나 add_scenarios에서 받아 둔 검사 ID를 쓰세요.');
       const login = s.auth === 'anon' || !(previous ? context?.authenticated : o.storageState) ? 'anonymous' : 'authenticated';
       const targets = previous?.targets ?? Object.fromEntries(pinned);
       const error = observationLinkError(original, s, c, targets, login);
-      if (error) return { text: error, isError: true };
+      if (error) return reject(error);
       const ref = s.checks.find(x => x.id === c.expected_from);
       if (ref?.after === c.after && ref.target && c.target) {
-        if (page.url() !== original.occurrence?.url) return { text: '관찰 URL에서 두 비교 대상을 확인하세요.', isError: true };
+        if (page.url() !== original.occurrence?.url) return reject('d (기대 근거) 관찰 URL에서 두 비교 대상을 확인하고 다시 연결하세요.');
         const left = toLocator(page, targets[ref.target].target);
-        const right = await toLocator(page, targets[c.target].target).elementHandles();
+        const right = await toLocator(page, targets[c.target].target).elementHandles().catch(() => []);
         try {
-          if (!right.length || !await left.count()) return { text: '두 비교 대상이 같은 화면에 있어야 별칭인지 확인할 수 있습니다.', isError: true };
+          if (!right.length || !await left.count()) return reject('d (기대 근거) 두 대상이 함께 있는 화면에서 서로 다른 요소를 pin하세요.');
           const alias = await Promise.all(right.map(node => left.evaluateAll((nodes, candidate) => nodes.some(el => el === candidate), node)));
-          if (alias.some(Boolean)) return { text: '서로 다른 locator가 같은 요소를 가리킵니다.', isError: true };
+          if (alias.some(Boolean)) return reject('d (기대 근거) 두 locator가 같은 요소를 가리킵니다. 다른 요소나 다른 시점의 읽기를 쓰세요.');
+        } catch {
+          return reject('d (기대 근거) 두 대상의 별칭을 확인하지 못했습니다. 화면이 안정된 뒤 다시 연결하세요.');
         } finally { await Promise.all(right.map(node => node.dispose())); }
       }
       const links = held.links ??= new Map();
-      links.set(observationId, { checkId, contract: contract(s, checkId), measurement: measurement.trim().slice(0, 600) });
+      links.set(observationId, { checkId, contract: contract(s, checkId, targets), measurement: measurement.trim().slice(0, 600) });
+      held.linkErrors?.delete(observationId);
       return { text: `관찰 ${observationId}를 검사 ${checkId}에 연결했습니다. 결과는 실행 뒤 판정합니다.` };
     },
   }, {
@@ -1332,14 +1352,19 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   const ref = { type: 'string', description: 'snapshot의 ref (예: e12)' } as const;
   const viewportNow = (): Viewport => page.viewportSize()?.width === MOBILE.width ? 'mobile' : 'desktop';
   // 화면 중계가 꺼져도 행동 전에 ref의 접근성 이름을 읽는다. 입력칸 종류나 이름을 읽지 못하면 값은 가린다.
-  const describeAction = async (ref: string, value?: string): Promise<{ target?: string; value?: string }> => {
+  const describeAction = async (ref: string, value?: string): Promise<Pick<Extract<ObservationStep, { url: string }>, 'target' | 'targetRole' | 'ambiguousTarget' | 'value'>> => {
     const loc = page.getByRef(ref);
     const nodes = await loc.ariaSnapshotJSON({ mode: 'ai', depth: 1, timeout: ACTION_TIMEOUT }).catch(() => []) as AriaNode[];
     const node = parseSnapshot(nodes).get(ref);
     const target = node?.name || node?.role;
-    if (value === undefined) return { target };
-    const type = await loc.evaluate(el => el instanceof HTMLInputElement ? el.type : '', undefined, { timeout: ACTION_TIMEOUT }).catch(() => undefined);
-    return { target, value: type === undefined || !node || type === 'password' || PASSWORD_NAME.test(node.name ?? '') ? PASSWORD_MASK : value };
+    const targetRole = node?.role;
+    if (value !== undefined) {
+      const type = await loc.evaluate(el => el instanceof HTMLInputElement ? el.type : '', undefined, { timeout: ACTION_TIMEOUT }).catch(() => undefined);
+      if (type === undefined || !node || type === 'password' || PASSWORD_NAME.test(node.name ?? '')) return { target, targetRole, value: PASSWORD_MASK };
+    }
+    const unique = !!node?.name && await page.getByRole(node.role as Parameters<Page['getByRole']>[0], { name: node.name, exact: true })
+      .count().then(count => count === 1, () => false);
+    return { target, targetRole, ...(unique ? {} : { ambiguousTarget: true }), ...(value === undefined ? {} : { value }) };
   };
   const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[],
     run: (input: any) => Promise<string | ToolOutcome>): Tool => ({
