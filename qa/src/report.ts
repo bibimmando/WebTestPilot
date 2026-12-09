@@ -20,7 +20,7 @@ import { lostReturnLinks, pathOf } from './sitemap.ts';
 import { covers, maskPasswordLines } from './explore.ts';
 import { siteStructure } from './structure.ts';
 import { ruleOf } from './rules.ts';
-import { cliTokens, subscriptionUsage, summarizeSubscriptionUsage, type SubscriptionSummary } from './agent.ts';
+import { cliTokens, subscriptionUsage, summarizeSubscriptionUsage, turnUsageSum, type SubscriptionSummary } from './agent.ts';
 
 import type { ShotGeometry } from './geometry.ts';
 import { PASSWORD_NAME } from './screenshot.ts';
@@ -556,6 +556,20 @@ function legacyReadUnverified(v: Verdict, check?: Check, result?: RunResult['sce
     (!!legacy.confirmationReferenceUrl && result?.checks.find(c => c.id === legacy.expected_from)?.url !== legacy.confirmationReferenceUrl);
 }
 
+/**
+ * 대화 합계가 빠진 대화가 있으면(구독 CLI가 result 전에 끝남) 탐색 기록에 남은 응답별 사용량을 모두 더해 대신 쓴다.
+ * 입력·캐시는 정확하고 출력은 적게 잡혀 하한값이다. 빠진 대화가 없으면 원래 합계를 그대로 쓴다.
+ */
+function recoveredUsage(s: SubscriptionSummary, turns: Turn[] | undefined, model: string | undefined): SubscriptionSummary {
+  if (!s.missingConversations || !turns?.length || !model) return s;
+  const u = subscriptionUsage(model, turnUsageSum(turns.map(t => (t.response as { usage?: Parameters<typeof turnUsageSum>[0][number] } | undefined)?.usage)));
+  if (!u) return s;
+  const r = summarizeSubscriptionUsage([u]);
+  // 합친 값이 원래 합계보다 작으면(출력 과소 등) 원래 값을 둔다.
+  if ((r.apiEquivalentUsd ?? 0) <= (s.apiEquivalentUsd ?? 0)) return s;
+  return { ...r, collectedConversations: s.collectedConversations, missingConversations: s.missingConversations, pricedConversations: s.pricedConversations, recoveredFromTurns: true };
+}
+
 /** 구독 CLI 단발 호출만 환산한다. API 호출은 이미 spentUsd(실지출)에 들어 있다. */
 function callUsageOf(dir: string): { callUsage?: SubscriptionSummary } {
   if (!existsSync(join(dir, 'calls.json'))) return {};
@@ -911,7 +925,7 @@ export function buildReport(dir: string): Report {
       ...(summary.models ? { models: summary.models } : {}),
       ...(summary.spentUsd !== undefined ? { spentUsd: Number(summary.spentUsd.toFixed(4)) } : {}),
       ...(summary.budgetUsd !== undefined ? { budgetUsd: summary.budgetUsd } : {}),
-      ...(summary.subscriptionUsage ? { subscriptionUsage: summary.subscriptionUsage } : {}),
+      ...(summary.subscriptionUsage ? { subscriptionUsage: recoveredUsage(summary.subscriptionUsage, explore.turns, summary.models?.plan) } : {}),
       ...callUsageOf(dir),
       ...(summary.timingMs?.total !== undefined ? { durationMs: summary.timingMs.total } : {}),
     },
@@ -1509,7 +1523,7 @@ export function renderHtml(rep: Report, dir: string): string {
   // 비용은 대표 보고서처럼 한 값만 보인다: API 호출 비용 + 구독 CLI 호출을 같은 단가표로 환산한 값(둘 다 토큰 기준 추정).
   const cost = r.spentUsd === undefined && apiEquivalentTotal === undefined ? undefined : (r.spentUsd ?? 0) + (apiEquivalentTotal ?? 0);
   const costRows: [string, string][] = [
-    ['비용', cost === undefined ? '사용량 비용 기록이 없음' : `<span class="small">비용(추정)</span> $${cost.toFixed(2)} <span class="small">${r.budgetUsd && apiEquivalentTotal === undefined ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정${missing || calls?.missingConversations ? ' · 토큰이 기록되지 않은 대화·호출은 빠짐' : ''}</span>`],
+    ['비용', cost === undefined ? '사용량 비용 기록이 없음' : `<span class="small">비용(추정)</span> $${cost.toFixed(2)} <span class="small">${r.budgetUsd && apiEquivalentTotal === undefined ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정${usage?.recoveredFromTurns ? ' · 일부 대화는 응답별 기록으로 추정(출력 토큰 과소, 하한)' : missing || calls?.missingConversations ? ' · 토큰이 기록되지 않은 대화·호출은 빠짐' : ''}</span>`],
   ];
   const TYPES = Object.keys(BUG_TYPE_TEXT) as BugType[];
   const dot = (t: BugType) => `<i class="dot t-${t}"></i>`;

@@ -47,7 +47,7 @@ test('구독 CLI 대화: MCP로 도구를 부르고, 응답의 마지막 도구 
   assert.deepEqual((r.turns[1].request.messages[1].content as { tool_use_id: string }[]).map(b => b.tool_use_id), ['tu_0_0', 'tu_0_1']);
 });
 
-test('P6: Claude 탐색은 늦게 온 result의 토큰을 단가표로 환산하고 누락·잘못된 형식은 null로 기록한다', async () => {
+test('P6: Claude 탐색은 늦게 온 result의 토큰을 단가표로 환산하고 누락·잘못된 형식이면 응답별 합계로 대신한다', async () => {
   const usage = { input_tokens: 20, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 30,
     cache_creation: { ephemeral_1h_input_tokens: 10, ephemeral_5m_input_tokens: 20 } };
   const { run, budget } = setup([[{ name: 'submit' }]], 1, { delayMs: 450, usage });
@@ -60,7 +60,8 @@ test('P6: Claude 탐색은 늦게 온 result의 토큰을 단가표로 환산하
   for (const terminal of [{}, { usage: { input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 'unknown' } }]) {
     const other = await setup([[{ name: 'submit' }]], 1, terminal).run();
     assert.equal(other.stop, 'done');
-    assert.equal(other.usage, null);
+    // result 합계가 없거나 형식이 틀리면 응답별 사용량 합계로 대신 쓴다(가짜 CLI의 응답 사용량: 입력 10·출력 5).
+    assert.deepEqual([other.usage?.tokens.input_tokens, other.usage?.tokens.output_tokens], [10, 5]);
   }
 });
 

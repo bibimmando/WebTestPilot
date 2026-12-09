@@ -58,6 +58,19 @@ export function cliTokens(raw: unknown): Anthropic.Usage | undefined {
     inference_geo: null, output_tokens_details: null, server_tool_use: null, service_tier: null };
 }
 
+/**
+ * CLI가 마지막 result 이벤트(대화 합계) 없이 끝났을 때 쓰는 대체 합계: 응답마다 기록된 사용량을 더한다.
+ * 입력·캐시 토큰은 result 합계와 같고, 출력 토큰은 응답 시작 시점 값이라 적게 잡힌다(시험 실행: 출력 195 vs 1955).
+ * shortcut: 출력이 과소라 비용이 10~20% 낮게 나온다. 정확히 하려면 응답 끝 이벤트의 출력 토큰을 모아야 한다.
+ */
+export function turnUsageSum(usages: (Partial<Anthropic.Usage> | undefined)[]): Anthropic.Usage | undefined {
+  const xs = usages.filter((u): u is Partial<Anthropic.Usage> => !!u && tokenCount(u.input_tokens) && tokenCount(u.output_tokens));
+  if (!xs.length) return undefined;
+  const sum = (k: 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens') => xs.reduce((a, u) => a + (u[k] ?? 0), 0);
+  return cliTokens({ input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens'),
+    cache_read_input_tokens: sum('cache_read_input_tokens'), cache_creation_input_tokens: sum('cache_creation_input_tokens') });
+}
+
 export type SubscriptionUsage = { tokens: Anthropic.Usage; apiEquivalentUsd?: number };
 
 export function subscriptionUsage(model: string, tokens: Anthropic.Usage | undefined): SubscriptionUsage | null {
@@ -72,6 +85,8 @@ export type SubscriptionSummary = {
   collectedConversations: number; missingConversations: number; pricedConversations: number;
   tokens?: { input: number; cacheRead: number; cacheCreation: number; output: number };
   apiEquivalentUsd?: number;
+  /** 대화 합계가 빠져 응답별 사용량을 더해 대신 쓴 값(출력 토큰 과소, 하한) */
+  recoveredFromTurns?: boolean;
 };
 
 /** 분류·판정 단발 호출은 calls.json에 남는다. 이 집계는 탐색·확인 대화만 센다. */
