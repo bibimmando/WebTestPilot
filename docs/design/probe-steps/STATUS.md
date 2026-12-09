@@ -56,3 +56,4 @@
   - 다시 시작: WebTeste-probe-dev에서 `git diff`로 상태 확인 → 같은 지시(docs/design/probe-steps/step10.md)로 Codex에 "작업 트리의 진행 중 변경을 이어서 마무리하고 테스트" 요청 → 검토·전체 테스트(`node --test --test-concurrency=3 test/*.test.ts`) → 커밋. 버리려면 `git -C WebTeste-probe-dev checkout -- qa && git clean -fd qa`(사용자 확인 후).
 - 그 밖에 남은 일: 집터 서버 디스크 가득 참 확인, cssgradient 생성기 출력 정확성(dogfood만 찾은 계열), 미사용 앱 일반화 평가.
 - 12/9 오전: 사용자가 집터 디스크 정리. 9단계 코드로 집터(40분: 버그 0·후보 6·화면 판정 6·화면 점검 6·미완료 6)·Agora(45분: 버그 0·보류 0·화면 판정 11·후보 10·미완료 46) 재실행, 로그인·초기화 정상. 사용자 결정으로 개발 중에는 외부 재현 검증 생략(발표 숫자 낼 때만) → 두 곳 검증은 중간에 멈춤(eval/*-s9는 미완성).
+- 12/9 오후: 10단계(28d75a9, 기하 확인)·11단계(등급 6칸·UI 버그 통합·즉시 보고 A안) 커밋, 실행 브랜치에 합침. 저장 실행 재분류: 수정할 버그 Maison 7·Adminator 2·Agora 0·집터 2·RedKetchup 2·cssgradient 4(A안 효과는 새 실행 필요).
