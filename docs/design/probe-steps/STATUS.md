@@ -47,3 +47,4 @@
 - 진행 중(백그라운드, 결과 미확인): 9단계 Codex 작성(WebTeste-probe-dev, 결과 scratchpad/step9-a.md), Maison·Adminator 8단계 코드 재실행(runs/maison-probe-s8*, adminator-probe-s8*).
 - 다음 할 일: 9단계 검토·전체 테스트·커밋 → 10단계(step10.md) Codex에 맡기기 → s8 재실행 두 곳 재현 검증(eval/BRIEF_probe.md, gpt-5.6-sol medium) → 가림 오탐 9건 해소 여부 확인.
 - 집터 서버 디스크 가득 참 문제는 사용자 확인 필요.
+- 12/9 09:50 Maison 8단계 코드 재실행 검증(eval/maison-s8): 27건 중 TP_SPEC 26·FP 1, 고유 실제 11·**명세 적중 11/17**(이전 최고 10), 정밀도 96%(6단계 81%). 가림 오인 오탐 5건 사라짐. 9단계 커밋 1522d0d(테스트 282 통과)·실행 브랜치 합침 28cf59a.
