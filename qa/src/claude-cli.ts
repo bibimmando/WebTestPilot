@@ -15,7 +15,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { CLI_FINISH_MESSAGE, CLI_RESULT_GRACE_MS, cliTokens, subscriptionUsage, turnNotes,
+import { CLI_FINISH_MESSAGE, CLI_RESULT_GRACE_MS, cliTokens, subscriptionUsage, turnNotes, turnUsageSum,
   type AgentResult, type runAgent, type Send, type ToolOutcome } from './agent.ts';
 
 /** QA_CLAUDE_BIN: claude 실행 파일(.js·.mjs·.ts면 node로 실행, 테스트용 가짜 CLI). 없으면 npm 전역 설치의 claude.exe, 그다음 PATH의 claude */
@@ -242,7 +242,8 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
   // 빈 작업 폴더: 프로젝트 CLAUDE.md·설정을 읽지 않는다. --setting-sources project로 사용자 설정의 훅·플러그인도 싣지 않는다.
   const cwd = mkdtempSync(join(tmpdir(), 'qa-cli-'));
   const { cmd, pre } = bin();
-  const args = [...pre, '-p', '--output-format', 'stream-json', '--verbose', '--model', o.model, '--system-prompt', o.system,
+  // --include-partial-messages: 응답마다 끝에 오는 message_delta에 출력까지 포함한 정확한 사용량이 있다(result가 없을 때의 합계용).
+  const args = [...pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', o.model, '--system-prompt', o.system,
     '--mcp-config', JSON.stringify({ mcpServers: { qa: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }), '--strict-mcp-config',
     '--tools', '', '--allowedTools', 'mcp__qa', '--setting-sources', 'project', '--no-session-persistence', ...(o.effort ? ['--effort', o.effort] : [])];
   const child = spawn(cmd, args, { cwd, env: childEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -254,7 +255,8 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
     if (final) return;
     final = { stop, ...extra };
     // 새 도구를 실행하지 않고 result 사용량이 도착할 때까지 잠시 기다린다.
-    stopTimer = setTimeout(() => child.kill(), CLI_RESULT_GRACE_MS).unref();
+    // 제출로 끝나면 마지막 답과 result가 5초 안에 오지 않아 토큰이 빠졌다(최종 평가 12/10: 탐색 15개 중 11개 미수집).
+    stopTimer = setTimeout(() => child.kill(), CLI_RESULT_GRACE_MS * 6).unref();
   }
 
   createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
@@ -278,6 +280,11 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
         // 이 사용량은 응답 시작 때 값이라 출력 토큰이 적게 잡힌다. 대화 합계는 result 이벤트의 값을 쓴다(usage 필드).
         if (m.usage) current.usage = m.usage;
         turns[turns.length - 1].response = { ...m, content: current.content, usage: current.usage } as Anthropic.Message;
+      } else if (ev?.type === 'stream_event' && ev.event?.type === 'message_delta' && ev.event.usage && current) {
+        // 응답 끝의 최종 사용량(출력 포함)으로 이 턴의 값을 바꾼다. 대화가 끝난 뒤 온 값도 받는다.
+        current.usage = { ...current.usage, ...ev.event.usage };
+        const t = turns[turns.length - 1];
+        if (t?.response) t.response = { ...t.response, usage: current.usage } as Anthropic.Message;
       } else if (ev?.type === 'result') lastResult = ev;
   });
 
@@ -288,7 +295,7 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
   rmSync(cwd, { recursive: true, force: true });
   if (current) messages.push({ role: 'assistant', content: current.content }, ...(current.results.length ? [{ role: 'user' as const, content: current.results }] : []));
   // CLI 자체 비용 추정 대신 실행에서 사용하는 모델 단가표로 환산한다.
-  const usage = { usage: subscriptionUsage(o.model, cliTokens(lastResult?.usage)) };
+  const usage = { usage: subscriptionUsage(o.model, cliTokens(lastResult?.usage) ?? turnUsageSum(turns.map(t => t.response?.usage))) };
   if (final) return { ...final, messages, turns, ...usage };
   // 도구 없이 글로 끝났으면 제출 없이 끝난 것(runAgent의 end_turn과 같다). CLI 오류(로그인 만료·사용 한도 등)는 error로 남긴다.
   if (lastResult && !lastResult.is_error && lastResult.subtype === 'success') return { stop: 'no_submit', messages, turns, ...usage };
