@@ -127,6 +127,42 @@ test('같은 촬영 조건의 같은 DOM 가림 쌍은 시각 판정과 화면 �
   assert.notEqual(report.bugs[0].findingId, report.bugs[2].findingId);
 });
 
+test('화면 점검 집계는 화면 크기와 페이지를 넘나드는 기존 묶음에 같은 덮개를 합친다', () => {
+  const dir = savedRun();
+  const explore = join(dir, 'explore.json');
+  const { sitemap } = JSON.parse(readFileSync(explore, 'utf8'));
+  const cart = 'http://app.test/cart', help = 'http://app.test/help';
+  const focus = { kind: 'focus-invisible', target: 'focus', detail: '포커스 표시 없음', viewport: 'desktop', level: 'ui_defect', confirmed: true };
+  const cover = (subject: string, blocker: string, viewport: string, scrollY = 0) => ({
+    ...focus, kind: 'covered-control', target: 'div "가림막" 아래', detail: subject, viewport,
+    pair: { subject, blocker, size: viewport === 'desktop' ? [1280, 720] : [390, 844], scroll: [0, scrollY] },
+  });
+  sitemap.visited = [url, cart, help];
+  sitemap.audit = [
+    { url, findings: [focus, cover('저장', '배너', 'desktop'), cover('저장', '배너', 'mobile'),
+      cover('취소', '배너', 'desktop'), cover('검색', '다른 덮개', 'desktop'), cover('다음', '배너', 'desktop', 80)] },
+    { url: cart, findings: [focus, { ...focus, viewport: 'mobile' }, { ...focus, target: '다른 대상' }] },
+    { url: help, findings: [focus, { ...focus, kind: 'low-contrast-text' }] },
+  ];
+  writeFileSync(explore, JSON.stringify({ sitemap }));
+  const report = buildReport(dir);
+  const ids = (kind: string, target?: string) => report.bugs.filter(x => x.audit?.kind === kind &&
+    (target === undefined || x.audit.target === target)).map(x => x.findingId);
+  assert.equal(new Set(ids('focus-invisible', 'focus')).size, 1);
+  assert.deepEqual(report.commonAudit?.map(a => [a.kind, a.pages]), [['focus-invisible', 3]]);
+  const [desktop, mobile, sameCover, otherCover, otherScroll] = ids('covered-control');
+  assert.deepEqual([mobile, sameCover], [desktop, desktop]);
+  assert.equal(new Set([desktop, otherCover, otherScroll]).size, 3);
+  assert.equal(report.uiDefects.length, 11);
+  assert.equal(report.levels.confirmed_bug, 7);
+  const { reportSummary } = createRequire(import.meta.url)('../../desktop/report-summary.cjs');
+  assert.equal(reportSummary(report).bugTypes.total, 7);
+  const html = renderHtml(report, dir);
+  assert.match(html, /<h2>수정할 버그 7건<\/h2>/);
+  assert.match(html, /고유 발견 <b>7<\/b>건/);
+  assert.equal([...html.matchAll(/<section class="finding" id="f\d+"/g)].length, 7);
+});
+
 test('데스크톱은 report/3 숫자를 그대로 읽고, 구버전의 보류와 자동화 실패를 매핑한다', () => {
   const { reportSummary } = createRequire(import.meta.url)('../../desktop/report-summary.cjs');
   const report = buildReport(savedRun());
@@ -495,7 +531,7 @@ test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료
   assert.equal(readFileSync(r.pdf).subarray(0, 5).toString(), '%PDF-');
   const html = readFileSync(join(dir, 'report.html'), 'utf8');
   const card = html.slice(html.indexOf('이상 징후 검토 <b>1건</b></h3>'), html.indexOf('<h2>검사 미완료 · 사유 확인</h2>'));
-  for (const text of ['기대 동작', issue.evidence.expected, '요구사항 R3', '실제 동작', issue.note, '근거', '본 순간 보고', '재현 방법',
+  for (const text of ['기대 동작', issue.evidence.expected, '요구사항 R3', '실제 동작', issue.note, '증거', '본 순간 보고', '발견 과정',
     '보고 시점 촬영 실패: 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기', 'region &quot;저장 결과&quot;']) assert.ok(card.includes(text), text);
   assert.match(card, /<details[^>]*>[^]*기록 추가[^]*<\/details>/);
   assert.match(html, /실행 검사 0개/);
@@ -526,7 +562,7 @@ test('보류 카드: 같은 시나리오의 다른 판정이 있어도 관찰을
   const card = html.slice(html.indexOf('이상 징후 검토 <b>1건</b></h3>'), html.indexOf('<h2>검사 미완료 · 사유 확인</h2>'));
   assert.match(card, /관련 시나리오\(메모\): S1 \(판정: 수정할 버그, 통과\), S2 \(판정: 검사 미완료 · 사유 확인\)/);
   assert.ok(card.includes(note));
-  assert.match(card, /<th>근거<\/th>/, '기대가 없는 예전 관찰도 근거를 보인다');
+  assert.match(card, /<th>증거<\/th>/, '기대가 없는 예전 관찰도 증거를 보인다');
   assert.doesNotMatch(card, /<th>기대 동작<\/th>/);
   const appendix = html.slice(html.indexOf('C 탐색 중 관찰한 이상'), html.indexOf('D 실행 정보'));
   assert.ok(!appendix.includes(note));
