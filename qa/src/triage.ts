@@ -133,7 +133,8 @@ export function preclassify(plan: Plan, run: RunResult): Verdict[] {
           cause ??= c.id;
           out.push({ ...base, observed: `precondition:${[res.status, res.count].filter(v => v !== undefined).join(':')}`, class: 'precondition_failed' });
         }
-        // 복제 실행에서 이름으로 고정한 대상이 그 페이지에 없으면(개수 읽기 제외) 판단 보류. 구조로 고정한 대상이 없으면 요소 누락일 수 있어 그대로 불일치로 둔다.
+        // 복제 실행에서 이름으로 고정한 대상이 그 페이지에 없으면(개수 읽기 제외) 별도 분류하고 시스템 판정에서 가른다.
+        // 구조로 고정한 대상이 없으면 요소 누락일 수 있어 그대로 불일치로 둔다.
         // visible은 대상이 없어도 "false"로 읽히므로 여기서 가른다. 원래 결과(observed)는 바꾸지 않는다.
         else if (s.variantOf && res.count === 0 && c.read !== 'count' && byName(plan, c.target)) out.push({ ...base, observed: res.status === 'mismatch' ? 'mismatch' : [res.status, res.count].join(':'), class: 'not_applicable' });
         else if (res.status === 'mismatch') out.push({ ...base, observed: 'mismatch', class: 'mismatch' });
@@ -511,16 +512,18 @@ export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): 
   }
   if (v.class === 'automation_failure') return { level: 'not_bug', reason: '자동화 실패로 분류(원래 결과는 보존)' };
   if (v.class === 'not_applicable') {
-    if (v.kind === 'act' && v.observed === 'not_executed:target_changed:0') {
-      const s = plan.scenarios.find(x => x.id === v.scenario);
-      const step = s?.steps.find(x => x.id === v.id);
-      if (s?.variantOf && step?.op === 'click') {
-        // 시나리오가 다루는 기능 전체보다 클릭 대상에 직접 연결된 명시 근거를 본다.
-        const explicit = v.source === 'requirement' || v.source === 'constraint' || s.checks.some(c =>
-          c.target === step.target && (c.source.kind === 'requirement' || c.source.kind === 'constraint') &&
+    const s = plan.scenarios.find(x => x.id === v.scenario);
+    if (s?.variantOf) {
+      // 검사에서 not_applicable은 대상 0건을 뜻한다. 관측 결과가 mismatch인 저장본은 개수를 문자열에 남기지 않는다.
+      const target = v.kind === 'check' ? s.checks.find(c => c.id === v.id)?.target
+        : v.kind === 'act' && v.observed === 'not_executed:target_changed:0' ? s.steps.find(st => st.id === v.id)?.target : undefined;
+      if (target) {
+        // 행동의 직접 근거와 같은 대상을 검사하는 명시 근거를 본다. 검사 자체의 출처도 그 검사의 기대와 함께 확인한다.
+        const explicit = (v.kind === 'act' && (v.source === 'requirement' || v.source === 'constraint')) || s.checks.some(c =>
+          c.target === target && (c.source.kind === 'requirement' || c.source.kind === 'constraint') &&
           // 0건이나 보이지 않음이 통과하는 기대는 대상의 존재를 요구하지 않는다.
           (c.expected === undefined || (c.read !== 'count' && c.read !== 'visible') || !compareValues(c.op, c.read === 'count' ? '0' : 'false', c.expected)));
-        if (!explicit) return incomplete('형제 페이지에 같은 이름의 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음');
+        if (!explicit) return incomplete('형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음');
       }
     }
     return { level: 'hold', reason: '같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음: 페이지마다 다른 이름인지 요소 누락인지 사람이 확인' };
