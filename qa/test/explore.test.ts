@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
-import { collapseSeen, depthOf, explore, exploreTools, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier, type Held } from '../src/explore.ts';
+import { collapseSeen, confirmationTurns, depthOf, explore, exploreTools, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier, type Held } from '../src/explore.ts';
 import { Budget, type Send, type runAgent } from '../src/agent.ts';
-import { validate, type Draft } from '../src/plan.ts';
+import { validate, type Draft, type Plan } from '../src/plan.ts';
 import { crawl } from '../src/sitemap.ts';
 import { siteStructure } from '../src/structure.ts';
 import { openContext } from '../src/browser.ts';
@@ -1121,6 +1121,9 @@ test('턴 등급: 조작할 것이 없는 화면은 짧게, 입력칸이 많거�
   assert.equal(withApi(false), 'simple');
 });
 
+test('확인 대화 턴 상한: 보고 건수에 맞춰 늘리되 하한과 상한을 지킨다', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(confirmationTurns), [10, 10, 13, 17, 20, 20]);
+});
 test('턴 등급: 입력 묶음이 layout이어도 고유 입력이 5개면 승급하고 반복 머리말 검색은 제외한다', () => {
   type Map = Parameters<typeof turnTier>[0];
   type Info = NonNullable<Map['structure']>[string];
@@ -1241,7 +1244,7 @@ test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡�
   assert.ok(msg(join).includes(GUIDES.form));
   const confirm = taskMessage(task, { map, template: join as never, url: join.key, nextScenario: 1, nextFeature: 1,
     confirm: { notes: ['결과가 맞지 않음'], planned: [] } });
-  assert.match(confirm, /관찰 확인 대화[^]*관찰마다 그 화면을 다시 열어 확인하세요\. 기대와 분명히 어긋나면 report_issue/);
+  assert.match(confirm, /관찰 확인 대화[^]*보고마다[^]*화면을 열고[^]*pin[^]*add_scenarios/);
 });
 
 const contrastFixtures = [
@@ -1421,6 +1424,7 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
     basis: { kind: 'requirement', detail: requirement.id, requirementId: requirement.id, quote: requirement.text } };
   const checks: string[] = [];
   const observationsByPage = new Map<string, string>();
+  const unplanned: Draft['unplanned'] = [];
   let confirmations = 0;
   let active = 0;
   let maxActive = 0;
@@ -1481,7 +1485,11 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
       const fresh = await tool('report_issue', { ...input, note: '확인 중 추가로 본 관찰' });
       assert.ok(!fresh.isError, fresh.text);
     }
-    const result = await tool('submit_plan', { scenarios: [], unplanned: outgoing ? [] : [{ requirement: 'R1', reason: '기존 검사 재사용' }] });
+    const feature = prompt.match(/기능 (F\d+)부터/)![1];
+    if (!outgoing) unplanned.push({ requirement: feature, reason: '정산 결과의 날짜 표시는 기대 근거를 확보하지 못함' });
+    const result = await tool('submit_plan', outgoing ? { scenarios: [], unplanned: [] } : {
+      features: [{ id: feature, name: '정산 날짜 표시', page: url }], scenarios: [], unplanned,
+    });
     assert.ok(result.done, result.text);
     return done(result.done);
   };
@@ -1509,6 +1517,10 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
   const plan = result.plan!;
   assert.equal(plan.scenarios.length, 2, '이미 있는 정산 검사를 새로 만들지 않는다');
   assert.ok(plan.scenarios.every(s => s.checks.length === 1), '관찰의 기대를 바꾼 검사는 실행하지 않는다');
+  assert.equal(unplanned.length, 1);
+  assert.deepEqual(plan.unplanned, unplanned);
+  assert.ok(plan.features.some(f => f.id === unplanned[0].requirement), '검사로 만들지 못한 기능도 선언과 사유를 함께 남긴다');
+  assert.ok(result.conversations.filter(c => c.confirm).every(c => c.maxTurns === 10));
   writeFileSync(join(dir, 'explore.json'), JSON.stringify(result));
   writeFileSync(join(dir, 'plan.json'), JSON.stringify(plan));
   const run = await runPlan({ plan, policy, runDir: join(dir, 'run'), timeoutMs: 1500 });
@@ -1530,6 +1542,79 @@ test('즉시 보고 A안: 동시 대화의 같은 문구를 분리하고, 제출
   assert.equal(wrongPage.levels.check_incomplete, 1);
   assert.match(wrongPage.observations.find(o => o.observationId === observationsByPage.get('/check-outgoing'))?.outcome?.reason ?? '', /같은 URL/);
 
+});
+
+for (const [label, invalidId, extraRequirement] of [
+  ['미선언 기능', 'F999', false],
+  ['실행 요청에 없는 요구사항', 'R99', true],
+] as const) test(`확인 대화 계약 위반(${label}): 다른 대화의 검사는 실행한다`, async () => {
+  const requirement = { id: 'R1', text: '정산 결과에 숫자 4를 표시한다.' };
+  const unknown = { requirement: invalidId, reason: '확인하지 못함' };
+  const contractError = new RegExp(`unknown requirement or feature "${invalidId}"`);
+  const question = '입고 정산은 어떤 날짜를 기준으로 하나요?';
+  const agent: typeof runAgent = async ({ user, tools }) => {
+    const prompt = String(user);
+    const confirming = prompt.includes('이 대화는 관찰 확인 대화입니다');
+    const outgoing = prompt.split('\n')[0].includes('/check-outgoing');
+    const feature = prompt.match(/기능 (F\d+)부터/)![1];
+    const tool = (name: string, args: object) => tools.find(t => t.def.name === name)!.run(args as never);
+    const finish = (result?: unknown) => ({ stop: result ? 'done' as const : 'no_submit' as const, result, turns: [], messages: [] });
+    const snap = await tool('snapshot', {});
+    const targetRef = ref(snap.text, 'region "정산 결과"');
+    if (outgoing && !confirming) {
+      const report = await tool('report_issue', { note: '정산 숫자가 다름', quote: '계산 완료', expected: '정산 결과 4',
+        basis: { kind: 'requirement', detail: requirement.id, requirementId: requirement.id, quote: requirement.text },
+        measurement: { targetRef, read: 'text', op: 'equals', expected: '4', pick: '(\\d+)' } });
+      assert.ok(!report.isError, report.text);
+      const submitted = await tool('submit_plan', { scenarios: [], features: [{ id: feature, name: '출고 내역', page: origin + '/check-outgoing' }],
+        unplanned: [{ requirement: feature, reason: '출고 내역의 기준을 확인하지 못함' }] });
+      assert.ok(submitted.done, submitted.text);
+      return finish(submitted.done);
+    }
+    const pin = await tool('pin', { ref: targetRef, group: false });
+    assert.ok(!pin.isError, pin.text);
+    const id = prompt.match(/시나리오 (S\d+)부터/)![1];
+    const url = origin + (outgoing ? '/check-outgoing' : '/check-stock');
+    const draft: Draft = { scenarios: [{ id, title: '정산 결과', start: { url }, covers: [requirement.id], steps: [],
+      checks: [{ id: `${id}.C1`, after: 'start', target: pin.text.match(/T\d+/)![0],
+        read: 'text', op: 'equals', expected: '4', pick: '(\\d+)', source: { kind: 'requirement', id: requirement.id, quote: requirement.text } }] }], unplanned: [] };
+    if (!confirming) {
+      const added = await tool('add_scenarios', draft);
+      assert.ok(!added.isError, added.text);
+      const asked = await tool('ask_user', { question, options: ['입고일', '정산일'], feature });
+      assert.ok(!asked.isError, asked.text);
+      return finish();
+    }
+    const rejected = await tool('submit_plan', { ...draft, unplanned: [unknown] });
+    assert.ok(rejected.isError);
+    assert.match(rejected.text, contractError);
+    const linked = await tool('link_observation', { observationId: prompt.match(/O-[0-9a-f-]+/)![0], checkId: `${id}.C1`, measurement: '정산 영역에서 숫자를 읽어 4와 비교' });
+    assert.ok(!linked.isError, linked.text);
+    const submitted = await tool('submit_plan', draft);
+    assert.ok(submitted.done, submitted.text);
+    const plan = submitted.done as Plan;
+    // 제출 계약 검사 뒤 계획이 어긋났을 때 최종 방어가 동작하는지 확인한다.
+    return finish({ ...plan, unplanned: [unknown],
+      requirements: extraRequirement ? [...plan.requirements, { id: invalidId, text: '이전 실행의 요구사항' }] : plan.requirements });
+  };
+  const policy = { origins: [origin] };
+  const result = await explore({ browser: browser!, policy, startUrl: origin + '/check-stock', requirements: [requirement],
+    send: async () => assert.fail('모델 호출 없음'), agent, model: 'fake', observationModel: 'fake', confirmObservations: true,
+    budget: new Budget(1), maxTurns: 20, pagesPerTemplate: 1 });
+  const confirmation = result.conversations.find(c => c.confirm);
+  assert.equal(confirmation?.planned, false);
+  assert.equal(confirmation?.stop, 'error');
+  assert.match(confirmation?.detail ?? '', contractError);
+  const observation = result.observations.find(o => o.note === '정산 숫자가 다름');
+  assert.ok(observation?.evidence && !observation.confirmation?.checkId);
+  assert.match(observation.confirmation?.reason ?? '', contractError);
+  assert.deepEqual(result.plan?.scenarios.map(s => s.start.url), [origin + '/check-stock']);
+  assert.ok(result.plan?.features.some(f => f.id === 'F1' && f.name === '출고 내역'));
+  assert.deepEqual(result.plan?.questions.map(q => [q.question, q.feature]), [[question, undefined]]);
+  const dir = mkdtempSync(fileURLToPath(new URL('../runs/test-step12-', import.meta.url)));
+  const run = await runPlan({ plan: result.plan!, policy, runDir: join(dir, 'run'), timeoutMs: 1500 });
+  assert.deepEqual(run.problems, []);
+  assert.deepEqual(run.scenarios.flatMap(s => s.checks).map(c => c.actual), ['4']);
 });
 
 test('즉시 보고 A안: 단일 템플릿, 옵션 해제, 예산 소진에서 원관찰과 미시도 사유를 저장한다', async () => {

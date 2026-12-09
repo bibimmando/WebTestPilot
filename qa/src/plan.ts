@@ -682,6 +682,11 @@ export function observationLinkError(observation: Observation, s: Scenario, c: C
   }
 }
 
+/** 탐색에서 넘기는 계획과 실행이 받는 계획에 같은 계약을 적용한다. */
+export function validatePlan(plan: Plan, origins: string[], part?: { taken: Set<string> }): string[] {
+  return validate(plan, plan.requirements, new Map(Object.entries(plan.targets)), origins, undefined, new Set(plan.startVerified ?? []), part);
+}
+
 /**
  * 템플릿별 대화의 계획을 하나로 합친다. ID(S#·F#·T#·Q#)는 대화 사이에 겹치지 않게 만들어졌다.
  * 어느 대화에서도 계획하지 않은 요구사항은 미계획으로 남겨 분모에서 숨기지 않는다. 한 대화에서 미계획이어도 다른 대화가 다뤘으면 지운다.

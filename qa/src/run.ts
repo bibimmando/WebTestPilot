@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Policy } from './browser.ts';
 import type { StorageState } from './login.ts';
-import { validate, type Plan } from './plan.ts';
+import { validatePlan, type Plan } from './plan.ts';
 import { specs } from './generate.ts';
 import { reconcile, type Entry, type Reconciled, type ScenarioResult } from './reconcile.ts';
 
@@ -27,7 +27,7 @@ export async function runPlan(o: { plan: Plan; policy: Policy; runDir: string; t
   // 실행 프로세스는 실행 폴더에서 돌므로 상대 경로면 폴더 경로가 두 번 붙는다. 처음에 절대 경로로 고정한다.
   o = { ...o, runDir: resolve(o.runDir) };
   if (existsSync(o.runDir)) throw new Error(`실행 폴더가 이미 있음 (덮어쓰지 않음): ${o.runDir}`);
-  const errors = validate(o.plan, o.plan.requirements, new Map(Object.entries(o.plan.targets)), o.policy.origins, undefined, new Set(o.plan.startVerified ?? []));
+  const errors = validatePlan(o.plan, o.policy.origins);
   if (errors.length) throw new Error(`plan이 계약을 통과하지 못함:\n- ${errors.join('\n- ')}`);
   mkdirSync(join(o.runDir, 'specs'), { recursive: true });
   mkdirSync(join(o.runDir, 'src'));

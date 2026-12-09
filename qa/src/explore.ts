@@ -8,7 +8,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
 import { ariaText, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
 import { deniedLink, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
-import { autoFix, validate, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, observationLinkError, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationMeasurement, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
+import { autoFix, validate, validatePlan, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, observationLinkError, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationMeasurement, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
 import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './sitemap.ts';
 import { formKey, repeatedFormKeys, siteStructure, type SiteStructure } from './structure.ts';
@@ -243,6 +243,12 @@ export type Scope = { map: SiteMap; template: Template; url: string; nextScenari
   confirm?: { notes: string[]; planned: string[]; observations?: Observation[]; plans?: Plan[] } };
 
 type Confirmation = NonNullable<Scope['confirm']>;
+
+/** 보고마다 화면 열기·snapshot·pin·검사 추가 4턴, 마지막 제출 1턴을 잡는다. 하한은 연결·재시도 시간을, 상한은 호출 비용을 제한한다. */
+export function confirmationTurns(notes: number): number {
+  return Math.min(20, Math.max(10, 4 * notes + 1));
+}
+
 type MeasurementInput = Pick<ObservationMeasurement, 'read' | 'op'> &
   { targetRef?: string | null; position?: boolean; group?: boolean; expected?: string | null; offset?: number | null; pick?: string | null; unit?: string | null;
     reference?: { pin: string; read: ObservationMeasurement['read']; when: 'earlier' | 'same' } | null };
@@ -262,6 +268,26 @@ export function finalizeObservationLinks(observations: Observation[], links: Hel
       observation.confirmation = { checkId: link.checkId, measurement: link.measurement };
     else if (observation) observation.confirmation = { reason: '연결을 제안한 검사 계약이 최종 계획에 남지 않음' };
   }
+}
+
+/** 즉시 보고와 연결된 검사와 선행 읽기를 남긴다. 미계획 기능은 선언과 사유를 함께 보존한다. */
+export function retainConfirmationChecks(plan: Plan, linked: ReadonlySet<string>): void {
+  plan.scenarios = plan.scenarios.filter(s => s.checks.some(c => linked.has(c.id)));
+  const features = new Set(plan.features.map(f => f.id));
+  for (const s of plan.scenarios) {
+    const keep = new Set(s.checks.filter(c => linked.has(c.id) || c.precondition).map(c => c.id));
+    const byId = new Map(s.checks.map(c => [c.id, c]));
+    for (const id of keep) {
+      const ref = byId.get(id)?.expected_from;
+      if (ref) keep.add(ref);
+    }
+    s.checks = s.checks.filter(c => keep.has(c.id));
+    const reqs = new Set(s.checks.flatMap(c => c.source.kind === 'requirement' ? c.source.id ?? [] : []));
+    const hasRule = s.checks.some(c => !c.precondition && (c.source.kind === 'constraint' || c.source.kind === 'inferred'));
+    s.covers = s.covers.filter(id => reqs.has(id) || (hasRule && features.has(id)));
+  }
+  const kept = new Set([...plan.scenarios.flatMap(s => s.covers), ...plan.unplanned.map(u => u.requirement)]);
+  plan.features = plan.features.filter(f => kept.has(f.id));
 }
 
 /**
@@ -383,8 +409,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         const group = job.group && job.group.length > 1 ? { templates: job.group, lines: groupLines(structure!, job.group, map), previous } : undefined;
         const user = taskMessage(o, single ? undefined : { map, template, url, nextScenario: next('S'), nextFeature: next('F'), retry, ...(group ? { group } : {}), ...(job.confirm ? { confirm: job.confirm } : {}) });
         const base = o.turnsPerTemplate ?? 20;
-        // 확인 대화는 관찰 몇 건만 다시 보므로 짧게 준다(관찰 1건에 3턴, 6~15턴).
-        const limit = job.confirm ? { tier: 'normal' as const, maxTurns: Math.min(15, Math.max(6, job.confirm.notes.length * 3)) }
+        const limit = job.confirm ? { tier: 'normal' as const, maxTurns: confirmationTurns(job.confirm.notes.length) }
           : single ? { tier: 'normal' as const, maxTurns: o.maxTurns } : o.fixedTurns ? { tier: 'normal' as const, maxTurns: base } : turnTier(map, template, base);
         // 턴 연장: 상한에 다다랐을 때 할 일이 남아 있으면 한 번 상한의 40%를 더 준다. 예산이 분류 몫 + $1보다 적으면 늘리지 않는다.
         const extend = o.extendTurns !== true || job.confirm ? undefined : () => {
@@ -444,10 +469,29 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     await drain(single || !groups ? jobs.map(j => [j]) : groups.map(g => jobs.filter(j => j.group === g)));
     // 큐 순환(설계 5장 2단계): 턴 한도로 계획 없이 끝난 템플릿은 첫 순회 뒤 새 대화로 한 번 더 시도한다.
     if (!single) await drain(done.flatMap((d, i) => d.result?.stop === 'max_turns' && !d.result.result ? [[{ ...d.job, retryOf: i }]] : []));
+    // 계획 검사와 병합은 완료 순서 대신 큐 순서를 따른다(재시도·확인은 뒤).
+    const order = (d: Done) => (d.job.confirm ? 2 * jobs.length : d.job.retryOf === undefined ? 0 : jobs.length) + jobs.findIndex(j => j.template === d.job.template);
+    const byQueue = (a: Done, b: Done) => order(a) - order(b);
     // 완료한 대화 단위로 모아 제출 실패와 동일 문구의 별개 출처도 보존한다.
     const originals = done.filter(d => d.result);
     const planOf = (d: Done) => d.result?.result as Plan | undefined;
-    const originalPlans = originals.flatMap(d => planOf(d) ?? []);
+    const acceptedIds = new Set<string>();
+    const acceptPlan = (d: Done): Plan | undefined => {
+      const p = planOf(d);
+      if (!p) return undefined;
+      const errors = validatePlan({ ...p, requirements: o.requirements }, o.policy.origins, single ? undefined : { taken: acceptedIds });
+      const targets = Object.keys(p.targets);
+      for (const id of targets) if (acceptedIds.has(id)) errors.push(`대상 ${id}: 다른 대화의 계획이 이미 쓰는 ID`);
+      if (errors.length) {
+        // 실행에서 뺀 대화의 관찰과 이유도 보고서에 남긴다.
+        d.observations = [...(d.observations ?? []), ...(p.observations ?? [])];
+        d.result = { ...d.result, result: undefined, stop: 'error', detail: `계획 계약 위반으로 대화 계획 제외: ${errors.join(' / ')}` };
+        return undefined;
+      }
+      for (const id of [...targets, ...p.scenarios.map(s => s.id), ...p.features.map(f => f.id)]) acceptedIds.add(id);
+      return p;
+    };
+    const originalPlans = [...originals].sort(byQueue).flatMap(d => acceptPlan(d) ?? []);
     const candidatesOf = (d: Done) => {
       const issues = d.issues ?? [];
       const reported = new Set(issues.map(x => JSON.stringify([x.page, x.note])));
@@ -482,52 +526,40 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         x.confirmation = { reason: '관찰 확인 종류·건수 한도' };
       }
       for (const [t, c] of confirm) c.planned = originals.filter(d => d.job.template === t).flatMap(d => (planOf(d)?.scenarios ?? []).map(s => s.title));
-      // 기존 한도: 종류 수 상한, 대화마다 최대 다섯 건과 6~15턴.
+      // 대화마다 최대 다섯 건과 10~20턴을 준다.
       const picks = [...confirm].sort((a, b) => b[1].notes.length - a[1].notes.length).slice(0, Math.max(1, o.maxTemplates ?? 8));
       if (picks.length) {
         emit({ type: 'phase', phase: 'confirm', conversations: picks.length, candidates: picks.reduce((n, [, c]) => n + Math.min(5, c.notes.length), 0) });
         await drain(picks.map(([template, c]) => [{ template, confirm: { ...c, notes: c.notes.slice(0, 5), observations: c.observations!.slice(0, 5) } }]));
       }
-      for (const d of done.filter(d => d.job.confirm)) {
-        for (const x of d.job.confirm!.observations ?? []) x.confirmation = {
+      for (const d of done.filter(d => d.job.confirm).sort(byQueue)) {
+        const confirming = d.job.confirm!.observations ?? [];
+        for (const x of confirming) x.confirmation = {
           reason: !d.result ? stopped ?? '확인 대화를 시작하지 못함'
             : d.result.stop === 'budget' ? '관찰 확인 중 예산 소진'
             : `동일 주장을 측정하는 검사 계약을 확정하지 못함 (${d.result.stop})`,
         };
-        const p = planOf(d);
+        let p = planOf(d);
         applyLinks(d, p ? [...originalPlans, p] : originalPlans);
-        for (const x of d.job.confirm!.observations ?? []) {
+        if (p) {
+          // 계획 메모도 확인한 대화에서는 기존 검사 제안 경로를 보존한다.
+          if (confirming.every(x => x.observationId)) retainConfirmationChecks(p, new Set(confirming.flatMap(x => x.confirmation?.checkId ?? [])));
+          p = acceptPlan(d);
+          if (!p) {
+            applyLinks(d, originalPlans);
+            for (const x of confirming) if (!x.confirmation?.checkId) x.confirmation = { reason: d.result.detail };
+          }
+        }
+        for (const x of confirming) {
           const c = p?.scenarios.flatMap(s => s.checks).find(c => c.id === x.confirmation?.checkId);
           if (c && x.occurrence) {
             c.confirmationUrl = x.occurrence.url;
             c.confirmationReferenceUrl = x.evidence?.measurement?.reference?.url;
           }
         }
-        // 즉시 보고 확인 대화가 제안한 새 검사는 유효한 연결과 그 선행 읽기만 실행한다.
-        // 계획 메모도 확인한 대화에서는 기존 검사 제안 경로를 보존한다.
-        if (p && d.job.confirm!.observations?.every(x => x.observationId)) {
-          const linked = new Set(d.job.confirm!.observations.flatMap(x => x.confirmation?.checkId ?? []));
-          p.scenarios = p.scenarios.filter(s => s.checks.some(c => linked.has(c.id)));
-          for (const s of p.scenarios) {
-            const keep = new Set(s.checks.filter(c => linked.has(c.id) || c.precondition).map(c => c.id));
-            const byId = new Map(s.checks.map(c => [c.id, c]));
-            for (const id of keep) {
-              const ref = byId.get(id)?.expected_from;
-              if (ref) keep.add(ref);
-            }
-            s.checks = s.checks.filter(c => keep.has(c.id));
-            const reqs = new Set(s.checks.flatMap(c => c.source.kind === 'requirement' ? c.source.id ?? [] : []));
-            const hasRule = s.checks.some(c => !c.precondition && (c.source.kind === 'constraint' || c.source.kind === 'inferred'));
-            s.covers = s.covers.filter(id => reqs.has(id) || (hasRule && p.features.some(f => f.id === id)));
-          }
-          const covered = new Set(p.scenarios.flatMap(s => s.covers));
-          p.features = p.features.filter(f => covered.has(f.id));
-        }
       }
     }
-    // 결과는 시작 순서가 아니라 큐 순서(템플릿 순서, 재시도·확인은 뒤)로 정렬해 동시 실행에서도 같은 순서로 합친다.
-    const order = (d: Done) => (d.job.confirm ? 2 * jobs.length : d.job.retryOf === undefined ? 0 : jobs.length) + jobs.findIndex(j => j.template === d.job.template);
-    done.sort((a, b) => order(a) - order(b));
+    done.sort(byQueue);
     const keys = (job: Job) => job.group && job.group.length > 1 ? { cluster: job.group[0].key } : {};
     const conversations: ExploreResult['conversations'] = done.map(({ job, url, result, limit, log, id }) => result
       ? { template: job.template.key, ...(id ? { conversationId: id } : {}), ...keys(job), ...(job.confirm ? { confirm: job.confirm.notes.length } : {}), url, stop: result.stop, ...(result.detail ? { detail: result.detail } : {}), turns: result.turns.length, planned: !!result.result,
@@ -539,10 +571,13 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     const last = ran.at(-1)?.result;
 
     for (const t of ordered.filter(x => !templates.includes(x))) conversations.push({ template: t.key, url: t.pages[0], stop: 'not_attempted', detail: `페이지 종류 수 한도(${templates.length})`, turns: 0, planned: false });
-    // 실패한 대화의 질문도 버리지 않고 남긴다.
-    const submitted = new Set(plans.flatMap(p => p.questions.map(q => q.id)));
-    const questions = part.questions.map(q => submitted.has(q.id) || !q.feature ? q : (({ feature: _, ...rest }) => rest)(q));
-    const merged = plans.length ? (single ? plans[0] : { ...mergePlans(plans, o.requirements), questions }) : undefined;
+    // 질문은 실패한 대화에서도 보존하되, 기능 연결은 질문을 낸 대화의 확정 계획에서만 가져온다.
+    const submitted = new Map(plans.flatMap(p => {
+      const features = new Set(p.features.map(f => f.id));
+      return p.questions.filter(q => !q.feature || features.has(q.feature)).map(q => [q.id, q] as const);
+    }));
+    const questions = part.questions.map(q => submitted.get(q.id) ?? (q.feature ? (({ feature: _, ...rest }) => rest)(q) : q));
+    const merged = plans.length ? (single ? { ...plans[0], requirements: o.requirements } : { ...mergePlans(plans, o.requirements), questions }) : undefined;
     // 시나리오가 남지 않은 대화의 메모도 모으고, 같은 메모는 본 순간의 근거가 붙은 쪽을 쓴다.
     const byNote = new Map<string, Observation>();
     for (const observation of ran.flatMap(candidatesOf)) {
@@ -561,10 +596,13 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
     for (const id of promotedScenarios) delete variants[id];
     const cloned = tainted ? undefined : merged && cloneScenarios(merged, variants, u => map.heads?.[u]?.heading);
     // 계획한 종류뿐 아니라 사이트 지도의 모든 종류에 기본 화면 판정을 넣는다(종류 수 한도로 대화를 열지 못한 종류도 화면은 본다).
-    const plan = cloned && o.autoVisual === true ? autoVisual(cloned, single ? [{ key: startKey ?? o.startUrl, pages: [o.startUrl] }] : ordered, map, o.startUrl, startKey) : cloned;
+    const final = cloned && o.autoVisual === true ? autoVisual(cloned, single ? [{ key: startKey ?? o.startUrl, pages: [o.startUrl] }] : ordered, map, o.startUrl, startKey) : cloned;
+    const errors = final ? validatePlan(final, o.policy.origins) : [];
+    const plan = errors.length ? undefined : final;
     // 한도 때문에 대화를 하나도 시작하지 못했으면 한도 사유로 끝난다.
-    return { messages: [], ...last, stop: plan ? 'done' : tainted ? 'error' : last?.stop ?? 'budget',
-      ...(tainted ? { detail: `정책 위반이 있어 계획을 버림: ${violations.join(', ')}` } : last ? {} : { detail: stopped }),
+    return { messages: [], ...last, stop: plan ? 'done' : tainted || errors.length ? 'error' : last?.stop ?? 'budget',
+      ...(tainted ? { detail: `정책 위반이 있어 계획을 버림: ${violations.join(', ')}` }
+        : errors.length ? { detail: `최종 계획 계약 위반: ${errors.join(' / ')}` } : last ? {} : { detail: stopped }),
       turns, plan, observations, blocked, violations, sitemap: map, conversations,
       complete: (single ? [{ key: startKey ?? o.startUrl }] : ordered).every(t => conversations.some(c => covers(c, t.key) && c.planned)), exploredUrls: [...part.urls] };
   }
@@ -717,11 +755,11 @@ export function taskMessage(o: Task, scope?: Scope): string {
           `- ${JSON.stringify({ observationId: o.observationId, occurrence: o.occurrence, claim: o.note, quote: o.evidence?.quote, expected: o.evidence?.expected, basis: o.evidence?.basis, measurement: o.evidence?.measurement, steps: o.evidence?.steps?.slice(-12) })}`),
         ...(scope.confirm.observations?.some(o => o.observationId) ? [
           '먼저 아래 검사 중 같은 조건·대상·기대를 측정하는 것이 있는지 확인하고 link_observation으로 관찰 ID와 검사 ID를 연결하세요. 제목이나 같은 문구만으로 연결하지 마세요.',
-          '기존 검사가 없으면 기대 근거를 고정하고 add_scenarios로 먼저 검사를 받아 둔 뒤 link_observation을 부르세요. 관찰마다 원래 로그인·화면 크기·입력 조건에서 같은 결과를 읽어야 합니다.',
+          '새 검사를 추가한 뒤에는 link_observation으로 관찰과 연결하세요.',
           ...(scope.confirm.plans ?? []).flatMap(p => p.scenarios.flatMap(s => s.checks.filter(c => !c.precondition && c.op !== 'record' && scope.confirm!.observations?.some(o =>
             (c.target ? p.targets[c.target]?.url : s.start.url) === o.occurrence?.url)).map(c => JSON.stringify({ id: c.id, title: s.title, c, target: c.target ? p.targets[c.target]?.target : undefined })))).slice(0, 40),
         ] : []),
-        '관찰마다 그 화면을 다시 열어 확인하세요. 기대와 분명히 어긋나면 report_issue로 현재 화면 근거를 남길 수 있습니다. 주장한 어긋남을 검사할 수 있으면 시나리오로 만들어 add_scenarios로 추가하세요. 카드 안에 숫자가 여럿이면 카드를 group으로 pin하고 unit(안 되면 pick)으로 값을 꺼내고, 숫자 범위는 all_in_range, 화면 두 곳의 같은 값은 values-agree로 비교할 수 있습니다. 대상을 고정하지 못했다면 다른 요소(라벨 영역 안, 카드 항목 group)로 다시 시도하세요.',
+        '보고마다 원래 로그인·화면 크기·입력 조건으로 화면을 열고, 새 검사가 필요하면 snapshot에서 읽을 대상을 찾아 pin한 뒤 add_scenarios로 검사를 추가하세요.',
         '새 기능을 넓게 탐색하지 말고 이 관찰들만 확인합니다. 확인해 보니 정상이거나 검사로 쓸 수 없으면 시나리오 없이 submit_plan으로 마치고, 그 이유를 observations에 적으세요.',
         ...(scope.confirm.planned.length ? ['이 종류에서 이미 계획한 시나리오(같은 것을 다시 만들지 마세요):', ...scope.confirm.planned.slice(0, 40).map(t => `- ${t}`)] : [])] : []),
     ] : []),
