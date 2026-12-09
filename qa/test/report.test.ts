@@ -158,9 +158,10 @@ test('화면 점검 집계는 화면 크기와 페이지를 넘나드는 기존 
   const { reportSummary } = createRequire(import.meta.url)('../../desktop/report-summary.cjs');
   assert.equal(reportSummary(report).bugTypes.total, 7);
   const html = renderHtml(report, dir);
-  assert.match(html, /<h2>수정할 버그 7건<\/h2>/);
+  assert.match(html, /수정할 버그 7건 · 확정 검사/);
   assert.match(html, /고유 발견 <b>7<\/b>건/);
-  assert.equal([...html.matchAll(/<section class="finding" id="f\d+"/g)].length, 7);
+  assert.equal([...html.matchAll(/class="(?:audit-)?finding" id="f\d+"/g)].length, 7);
+  assert.equal([...html.matchAll(/class="audit-finding" id="f\d+"/g)].length, 6);
 });
 
 test('데스크톱은 report/3 숫자를 그대로 읽고, 구버전의 보류와 자동화 실패를 매핑한다', () => {
@@ -319,8 +320,13 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   assert.deepEqual([r.bugs[0].bugType, r.uiDefects[0].bugType?.type], [{ type: 'function', basis: '일반 규칙 action-has-effect' }, 'ui']);
   assert.deepEqual(r.bugTypes, { total: 2, function: 1, routing: 0, ui: 1, input: 0, byOrigin: [{ origin: 'http://app.test', total: 2, function: 1, routing: 0, ui: 1, input: 0 }],
     byPage: [{ page: url, total: 2, function: 1, routing: 0, ui: 1, input: 0 }] });
-  const sections = ['요약', '수정할 버그', '확인할 사항', '검사 미완료 · 사유 확인', '통과 검사 0개'];
+  const sections = ['검사 범위', '유형별 버그 수', '페이지별 버그 수', '수정할 버그', '확인할 사항', '검사 미완료 · 사유 확인', '통과 검사 0개'];
   assert.ok(sections.every((title, i) => !i || html.indexOf(`<h2>${title}</h2>`) > html.indexOf(`<h2>${sections[i - 1]}</h2>`)));
+  assert.match(html, /class="lst flist"[\s\S]*?href="#f\d+"/);
+  assert.match(html, /class="lbl strong">재현 방법<\/div><div>[\s\S]*?<\/ol><figure>/);
+  assert.match(html, /브라우저 계산으로 확인[\s\S]*?사진 기록 없음/);
+  assert.match(html, /전체 \d+건 중 대표 \d+건 · 같은 실행의 report\.html/);
+  assert.doesNotMatch(html, /max-height: 230px|-webkit-line-clamp|text-overflow: ellipsis/);
   assert.ok(html.includes('<p class="lab">기대</p><p class="strong">1개</p>') && html.includes('<p class="lab">실제</p><p class="strong red">0개</p>'), '대상별 기대·실제');
   assert.ok(html.includes('<td>GET /api<p class="small">요청 오류 응답</p></td><td class="c"><b>500</b></td>'), '오류 신호 표: 경로 | 응답 | 난 곳');
   assert.ok(html.includes('<td>/list</td><td class="tot"><b>2</b></td>'), '페이지별 버그 수');
@@ -531,8 +537,8 @@ test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료
   assert.equal(readFileSync(r.pdf).subarray(0, 5).toString(), '%PDF-');
   const html = readFileSync(join(dir, 'report.html'), 'utf8');
   const card = html.slice(html.indexOf('이상 징후 검토 <b>1건</b></h3>'), html.indexOf('<h2>검사 미완료 · 사유 확인</h2>'));
-  for (const text of ['기대 동작', issue.evidence.expected, '요구사항 R3', '실제 동작', issue.note, '증거', '본 순간 보고', '발견 과정',
-    '보고 시점 촬영 실패: 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기', 'region &quot;저장 결과&quot;']) assert.ok(card.includes(text), text);
+  for (const text of ['class="hold"', '기대 동작', issue.evidence.expected, '요구사항 R3', issue.note, '증거', '본 순간 보고', '발견 과정',
+    '보고 시점 촬영 실패 — 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기', 'region &quot;저장 결과&quot;']) assert.ok(card.includes(text), text);
   assert.match(card, /<details[^>]*>[^]*기록 추가[^]*<\/details>/);
   assert.match(html, /실행 검사 0개/);
   assert.match(html, /no_submit[^<]*계획 제출 없이 탐색 종료/);

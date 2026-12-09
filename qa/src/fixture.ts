@@ -7,7 +7,7 @@ import { absentEverywhere, auditMatchKey, auditPage, BROKEN, areaOf, ariaText, p
 import type { StepAudit } from './reconcile.ts';
 import { compareValues, expectedOf, extract, unreadable, type Plan, type Check } from './plan.ts';
 import { emit, mark, point, watch } from './live.ts';
-import { maskedScreenshot } from './screenshot.ts';
+import { createAuditCamera, maskedScreenshot } from './screenshot.ts';
 
 const dir = process.env.QA_RUN_DIR;
 if (!dir) throw new Error('QA_RUN_DIR가 없다. spec은 run.ts로 실행한다.');
@@ -27,13 +27,17 @@ let phase = 'start';
 let auditBase = new Set<string>();
 let auditPending: string | undefined;
 let stepAudits: StepAudit[] = [];
+const auditCameras = new Map<string, ReturnType<typeof createAuditCamera>>();
 async function auditStep(page: Page): Promise<void> {
   const after = auditPending;
   auditPending = undefined;
   if (!after || page.isClosed()) return;
   const url = page.url();
   const vp = page.viewportSize()?.width === MOBILE.width ? 'mobile' : 'desktop';
-  const first = (await auditPage(page, vp).catch(() => [])).filter(f => f.kind !== 'unnamed-control' && !auditBase.has(auditMatchKey(f) ?? ''));
+  const isNew = (f: Awaited<ReturnType<typeof auditPage>>[number]) => f.kind !== 'unnamed-control' && !auditBase.has(auditMatchKey(f) ?? '');
+  let camera = auditCameras.get(url);
+  if (dir && !camera) { camera = createAuditCamera(dir); auditCameras.set(url, camera); }
+  const first = (await auditPage(page, vp, undefined, camera && { camera, phase: 'detection', accepts: isNew }).catch(() => [])).filter(isNew);
   if (!first.length) return;
   await page.waitForTimeout(300);
   const again = new Set((await auditPage(page, vp).catch(() => [])).map(auditMatchKey));
@@ -94,7 +98,7 @@ export const test = base.extend<{ guard: void }>({
     // 오류 신호: 콘솔 오류, 잡히지 않은 스크립트 예외, 400 이상 응답, 실패한 요청.
     // 정책 차단(우리가 막은 요청)·이동으로 취소된 요청·브라우저가 스스로 여는 /favicon.ico는 앱의 신호가 아니라 뺀다.
     const signals: Signal[] = [];
-    auditBase = new Set(); auditPending = undefined; stepAudits = [];
+    auditBase = new Set(); auditPending = undefined; stepAudits = []; auditCameras.clear();
     let signalsDropped = 0;
     const add = (s: Omit<Signal, 'after'>, after = phase) => {
       if (signals.filter(x => x.after === after).length >= SIGNALS_PER_STEP) { signalsDropped++; return; }

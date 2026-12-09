@@ -1,7 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
+import { createAuditCamera } from '../src/screenshot.ts';
 import { absentEverywhere, areaOf, backAudit, focusAudit, inputAudit, resolvePosition, auditPage, blockedSummary, pressKey, goneFromArea, MOBILE, openContext, stableOnReload, snapshot, resolveRef, resolveText, resolveGroup, toLocator, shapeChanged, valuePattern, parseSnapshot, ariaText, ariaTextV1, type AriaNode } from '../src/browser.ts';
 
 let browser: Browser | undefined;
@@ -26,6 +30,30 @@ async function page(html: string): Promise<Page> {
   await p.setContent(html);
   return p;
 }
+
+test('화면 점검의 최초 관측과 재점검에서 사진을 남기며 실패와 상한은 점검 결과를 바꾸지 않는다', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-photo-'));
+  const html = '<button id="save" style="position:absolute;left:25px;top:85px;width:130px;height:44px">저장하기</button>'
+    + '<div id="cover" style="position:absolute;left:50px;top:96px;width:90px;height:40px;background:#bbb">겹침</div>'
+    + '<input type="password" value="local-fixture-secret" style="position:absolute;left:30px;top:40px;width:100px">';
+  const p = await page(html);
+  const camera = createAuditCamera(dir);
+  const detection = await auditPage(p, 'desktop', undefined, { camera, phase: 'detection' });
+  const first = detection.find(f => f.kind === 'covered-control')!;
+  assert.equal(first.photo?.phase, 'detection');
+  assert.equal(readFileSync(join(dir, first.photo!.path!)).subarray(1, 4).toString(), 'PNG');
+  const recheck = await auditPage(p, 'desktop', undefined, { camera, phase: 'recheck', accepts: f => f.kind === 'covered-control' });
+  assert.equal(recheck.find(f => f.kind === 'covered-control')?.photo?.phase, 'recheck');
+  assert.equal(readdirSync(join(dir, 'evidence')).length, 2);
+  const capped = await auditPage(p, 'desktop', undefined, { camera, phase: 'recheck' });
+  assert.deepEqual(capped.map(({ photo, ...f }) => f), detection.map(({ photo, ...f }) => f));
+  assert.match(capped.find(f => f.kind === 'covered-control')?.photo?.error ?? '', /촬영 한도/);
+  const noDirectory = join(dir, 'file');
+  writeFileSync(noDirectory, '');
+  const failed = await auditPage(p, 'desktop', undefined, { camera: createAuditCamera(noDirectory), phase: 'detection' });
+  assert.match(failed.find(f => f.kind === 'covered-control')?.photo?.error ?? '', /촬영 실패/);
+  await p.close();
+});
 
 const refs = (snap: string, line: string) =>
   snap.split('\n').filter(l => l.includes(line)).map(l => l.match(/\[ref=(e\d+)\]/)![1]);

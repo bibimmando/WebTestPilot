@@ -1,6 +1,7 @@
 // 탐색 에이전트의 브라우저 도구. 페이지는 Playwright 접근성 snapshot(ref 포함)으로 보여주고,
 // 모델이 고른 ref는 값·순서에 의존하지 않는 구조화된 대상 설명(Target)으로 바꿔야만 계획에 쓸 수 있다.
 import { createHash } from 'node:crypto';
+import type { AuditFrame, AuditPhoto, ScreenBox, createAuditCamera } from './screenshot.ts';
 import type { Browser, BrowserContext, BrowserContextOptions, ElementHandle, Page, Locator } from 'playwright';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -617,6 +618,7 @@ export type AuditFinding = { kind: 'unnamed-control' | 'covered-control' | 'hori
   target: string;
   pair?: { subject: string | null; blocker: string | null; size: [number, number]; scroll: [number, number]; effect?: 'x' | 'y' | 'xy' };
   repeat?: 'same-screen' | 'single-measurement';
+  photo?: AuditPhoto;
   detail: string };
 export function auditMatchKey(f: AuditFinding): string | undefined {
   if (f.kind !== 'covered-control' && f.kind !== 'clipped-text' && f.kind !== 'clipped-content') return JSON.stringify([f.kind, f.viewport, f.target]);
@@ -645,16 +647,20 @@ const CONTENT_NAMED = new Set(['link', 'button', 'checkbox', 'radio', 'switch', 
  * 키보드 포커스 표시: Tab으로 차례로 옮겨 가며, 포커스를 받은 조작 요소의 모양(외곽선·그림자·테두리·배경·글자색·밑줄)이
  * 포커스를 뺐을 때와 하나도 다르지 않은 것을 센다(WCAG 2.4.7). 상태를 바꾸지 않는 키만 누르므로 사이트 지도 수집에서만 쓴다.
  */
-export async function focusAudit(page: Page, maxTabs = 15): Promise<AuditFinding[]> {
+export async function focusAudit(page: Page, maxTabs = 15, capture?: AuditCapture): Promise<AuditFinding[]> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()).catch(() => {});
   const url = page.url();
   const missing: string[] = [];
   let checked = 0;
+  let photo: AuditPhoto | undefined;
+  const finding = (): AuditFinding => ({ kind: 'focus-invisible', viewport: 'desktop', level: 'ui_defect', target: 'focus',
+    detail: `Tab으로 포커스한 조작 요소 ${checked}개 중 ${missing.length}개가 포커스를 받아도 모양이 바뀌지 않음, 예: ${missing.slice(0, 3).join(', ')}`,
+    ...(photo ? { photo } : {}) });
   for (let i = 0; i < maxTabs; i++) {
     await page.keyboard.press('Tab').catch(() => {});
     // 포커스 이동이 주소를 바꾸면(포커스로 여는 메뉴 등) 멈춘다.
     if (page.url() !== url) break;
-    const r = await page.evaluate(() => {
+    const r = await page.evaluate(captureLocation => {
       const e = document.activeElement as HTMLElement | null;
       if (!e || e === document.body || !e.matches('a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex], [role=button], [role=link], [role=tab], [role=menuitem]')) return undefined;
       // 한 바퀴 돌아 이미 본 요소로 돌아오면 멈춘다.
@@ -668,17 +674,26 @@ export async function focusAudit(page: Page, maxTabs = 15): Promise<AuditFinding
       e.blur();
       const plain = look(e);
       e.focus();
-      return { same: focused === plain, label: `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}"` };
-    }).catch(() => undefined);
+      const same = focused === plain;
+      const location = captureLocation && same && document.activeElement === e ? (() => {
+        const { x, y, width, height } = e.getBoundingClientRect();
+        const frame: AuditFrame = { url: window.location.href, size: [innerWidth, innerHeight], scroll: [scrollX, scrollY] };
+        return { frame, box: { x, y, width, height } };
+      })() : undefined;
+      return { same, location, label: `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)}"` };
+    }, !!capture && !photo).catch(() => undefined);
     if (!r) continue;
     if ('cycle' in r) break;
     checked++;
     if (r.same && !missing.includes(r.label)) missing.push(r.label);
+    // 두 번째 대상에서 판정 기준을 넘긴다. 포커스가 옮겨지기 전에 그 위치를 촬영한다.
+    if (r.location && capture && missing.length >= 2 && (!capture.accepts || capture.accepts(finding()))) {
+      photo = await capture.camera(page, r.location.frame, [r.location.box], capture.phase);
+    }
   }
   await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); delete (window as unknown as { __qaFocusSeen?: unknown }).__qaFocusSeen; }).catch(() => {});
   // 둘 이상이 표시 없이 포커스를 받을 때만 남긴다(한 요소는 측정 순간의 우연일 수 있다).
-  return missing.length >= 2 ? [{ kind: 'focus-invisible', viewport: 'desktop', level: 'ui_defect', target: 'focus',
-    detail: `Tab으로 포커스한 조작 요소 ${checked}개 중 ${missing.length}개가 포커스를 받아도 모양이 바뀌지 않음, 예: ${missing.slice(0, 3).join(', ')}` }] : [];
+  return missing.length >= 2 ? [finding()] : [];
 }
 
 const PROBE_FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]):not([type=checkbox]):not([type=radio]):not([type=search]), textarea';
@@ -826,23 +841,30 @@ export async function backAudit(page: Page, timeoutMs: number): Promise<AuditFin
   finally { await page.goto(url, { timeout: timeoutMs * 3 }).catch(() => {}); await settle(page, timeoutMs); }
 }
 
-export async function auditPage(page: Page, viewport: AuditFinding['viewport'], skipUnnamed = new Set<string>()): Promise<AuditFinding[]> {
+export type AuditCapture = { camera: ReturnType<typeof createAuditCamera>; phase: AuditPhoto['phase']; accepts?: (f: AuditFinding) => boolean };
+
+export async function auditPage(page: Page, viewport: AuditFinding['viewport'], skipUnnamed = new Set<string>(), capture?: AuditCapture): Promise<AuditFinding[]> {
   const out: AuditFinding[] = [];
   // 역할별로 묶는다. 목록 카드마다 같은 아이콘 버튼이 있으면 한 줄로 세고 첫 위치만 예로 든다.
-  const unnamed = new Map<string, { count: number; first: string }>();
+  const unnamed = new Map<string, { count: number; first: string; ref?: string }>();
   const where = (n: Node) => { for (let p = n.parent; p; p = p.parent) if (p.name) return `"${p.name.slice(0, 40)}" 안`; return ''; };
   // ai 모드 snapshot은 자식이 같은 이름을 가지면 부모 이름을 생략한다(menuitem 안의 link "Home"). 내용으로 이름을 얻는 역할은 자식 글자·이름이 있으면 이름이 있다.
   const fromContent = (n: Node): boolean => n.children.some(c => !!(c.name?.trim() || c.text?.trim() || c.ownText.some(t => t.trim())) || fromContent(c));
   for (const n of parseSnapshot(await tree(page).catch(() => [])).values()) {
     if (!NAMED_ROLES.has(n.role) || n.name?.trim() || skipUnnamed.has(n.role) || (CONTENT_NAMED.has(n.role) && fromContent(n))) continue;
-    const u = unnamed.get(n.role) ?? { count: 0, first: where(n) };
+    const u = unnamed.get(n.role) ?? { count: 0, first: where(n), ref: n.ref };
     u.count++;
     unnamed.set(n.role, u);
   }
   for (const [role, u] of unnamed)
     out.push({ kind: 'unnamed-control', viewport, level: 'improvement', target: role,
       detail: `${role}${u.count > 1 ? ` ${u.count}개` : ''}${u.first ? ` (${u.count > 1 ? '예: ' : ''}${u.first})` : ''}` });
-  const measured = await page.evaluate(() => {
+  const measured = await page.evaluate(captureLocations => {
+    const frame: AuditFrame = { url: location.href, size: [innerWidth, innerHeight], scroll: [scrollX, scrollY] };
+    const boxes = (...nodes: Element[]): ScreenBox[] => captureLocations ? nodes.map(n => {
+      const { x, y, width, height } = n.getBoundingClientRect();
+      return { x, y, width, height };
+    }) : [];
     const label = (e: Element) => `${e.tagName.toLowerCase()}${e.getAttribute('role') ? `[role=${e.getAttribute('role')}]` : ''} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
     const identity = (e: Element) => JSON.stringify([label(e), e.id, e.getAttribute('name'), e.getAttribute('type'),
       e.getAttribute('class'), e.parentElement?.localName, e.parentElement?.closest('[id]')?.id,
@@ -861,7 +883,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
     };
     const pair = (e: Element, blocker: Element, effect?: NonNullable<AuditFinding['pair']>['effect']): NonNullable<AuditFinding['pair']> =>
       ({ subject: unique(e), blocker: unique(blocker), size: [innerWidth, innerHeight], scroll: [scrollX, scrollY], effect });
-    type PairedFinding = { target: string; detail: string; pair: ReturnType<typeof pair> };
+    type PairedFinding = { target: string; detail: string; pair: ReturnType<typeof pair>; boxes: ScreenBox[] };
     const shown = (e: Element) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
     // 실제로 열린 모달이 있으면 그 뒤는 가려지는 것이 정상이라 모달 안만 본다(모달의 닫기·확인 버튼이 가려진 것은 찾는다).
     const modal = [...document.querySelectorAll('[aria-modal="true"], dialog[open]')].find(shown);
@@ -928,7 +950,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       if (popup && !popup.contains(e)) continue;
       // 재확인은 가려진 요소와 실제 클릭을 받은 요소로 한다. 보고서가 같은 덮개로 묶을 때는 표시 이름을 쓴다.
       const by = label(bar && !bar.contains(e) ? bar : hit);
-      covered.push({ target: `${by} 아래`, detail: `${label(e)} 를 ${label(hit)} 가 가림`, pair: pair(e, hit) });
+      covered.push({ target: `${by} 아래`, detail: `${label(e)} 를 ${label(hit)} 가 가림`, pair: pair(e, hit), boxes: boxes(e, hit) });
     }
     // 글자 대비: 자기 글자가 있는 보이는 요소의 글자색과 실제 배경색(위로 올라가며 처음 만나는 불투명 배경). 배경 이미지·투명도가 끼면 계산할 수 없어 뺀다.
     // shortcut: 2:1 미만(사실상 읽을 수 없음)만 찾는다. AA 4.5:1 기준 개선 제안은 결과가 넘쳐 넣지 않았다.
@@ -950,6 +972,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       return from < 0 ? null : [255, 255, 255];
     };
     const low: string[] = [];
+    let lowBoxes: ScreenBox[] = [];
     let scanned = 0;
     for (const e of document.body.querySelectorAll('*')) {
       if (scanned > 600) break;
@@ -962,10 +985,13 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       if (!fg || fg.a < 0.95 || !bg) continue;
       const [l1, l2] = [lum(fg.c), lum(bg)].sort((x, y) => y - x);
       const ratio = (l1 + 0.05) / (l2 + 0.05);
-      if (ratio < 2) low.push(`${label(e)} ${ratio.toFixed(1)}:1`);
+      if (ratio < 2) {
+        if (!low.length) lowBoxes = boxes(e);
+        low.push(`${label(e)} ${ratio.toFixed(1)}:1`);
+      }
     }
     // 투명한 링크·버튼: 조상까지 곱한 opacity가 0인데 가운데를 누르면 그 요소가 눌린다. 입력(꾸민 체크박스 뒤의 실제 input)은 라벨이 대신 보이므로 뺀다.
-    const invisible: { target: string; detail: string; x: number; y: number }[] = [];
+    const invisible: { target: string; detail: string; x: number; y: number; boxes: ScreenBox[] }[] = [];
     for (const e of document.querySelectorAll('a[href], button, summary, [role=button], [role=link], [role=tab], [role=menuitem]')) {
       const r = e.getBoundingClientRect();
       if (r.width < 4 || r.height < 4 || r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth || invisible.length >= 5) continue;
@@ -974,7 +1000,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       if (op > 0.05 || getComputedStyle(e).visibility === 'hidden') continue;
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       const hit = document.elementFromPoint(x, y);
-      if (hit && (e === hit || e.contains(hit))) invisible.push({ target: label(e), detail: `${label(e)} 가 투명(opacity 0)한데 눌림`, x, y });
+      if (hit && (e === hit || e.contains(hit))) invisible.push({ target: label(e), detail: `${label(e)} 가 투명(opacity 0)한데 눌림`, x, y, boxes: boxes(e) });
     }
     // 작은 세로 스크롤 영역 아래로 잘린 조작 요소: 터치 화면에서는 스크롤 막대가 보이지 않아 있는지 모르기 쉽다. 안쪽 영역만 세고 바깥 영역은 건너뛴다.
     // shortcut: 세로만 본다. 가로로 넘기는 칩·캐러셀은 의도한 것이 많아 넣지 않았다.
@@ -991,11 +1017,12 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       });
       if (!hidden.length) continue;
       cutContainers++;
-      for (const e of hidden) cut.push({ target: label(c), detail: `${label(c)} 아래로 ${label(e)} 가 잘려 안을 스크롤해야 보임`, pair: pair(e, c, 'y') });
+      for (const e of hidden) cut.push({ target: label(c), detail: `${label(c)} 아래로 ${label(e)} 가 잘려 안을 스크롤해야 보임`, pair: pair(e, c, 'y'), boxes: boxes(e, c) });
     }
     // 채워지지 않은 값: 화면 글자나 같은 사이트 링크 주소에 프로그램 값이 그대로 찍힌 것(undefined, NaN, [object Object], 템플릿 {{이름}}).
     // 링크 주소는 경로·쿼리 조각이 통째로 그 값일 때만 본다(null 포함). 코드·입력칸 안의 글자는 사용자 내용일 수 있어 뺀다.
     const raw: string[] = [];
+    let rawBoxes: ScreenBox[] = [];
     const textBad = /(^|[^\w])undefined(?!\w)|(^|[^\w])NaN(?!\w)|\[object Object\]|\{\{\s*[\w.$]+\s*\}\}/i;
     const skip = 'script,style,noscript,code,pre,textarea,[contenteditable=""],[contenteditable=true]';
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -1005,6 +1032,7 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       if (!m || !el || (t.textContent ?? '').trim().length > 40 || el.closest(skip) || !shown(el)) continue;
       // NaN은 대소문자를 가린다(사람 이름 Nan 등).
       if (/^nan$/i.test(m[0].replace(/^[^\w]/, '')) && !/NaN/.test(m[0])) continue;
+      if (!raw.length) rawBoxes = boxes(el);
       raw.push(`${label(el)} 글자에 "${m[0].replace(/^[^\w[{]/, '')}"`);
     }
     for (const a of document.querySelectorAll('a[href]')) {
@@ -1014,7 +1042,10 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       // 링크는 닫힌 메뉴 안에 있어도 열면 누를 수 있어 보임 여부를 따지지 않는다.
       if (u.origin !== location.origin) continue;
       const parts = decodeURIComponent(u.pathname + u.search + u.hash).split(/[\/?&=#]/);
-      if (parts.some(p => /^(undefined|null|NaN|\[object Object\])$/.test(p))) raw.push(`${label(a)} 주소 ${href}`);
+      if (parts.some(p => /^(undefined|null|NaN|\[object Object\])$/.test(p))) {
+        if (!raw.length) rawBoxes = boxes(a);
+        raw.push(`${label(a)} 주소 ${href}`);
+      }
     }
     // 잘린 글자: 자기 글자가 있는 요소가 overflow hidden·clip인데 내용이 상자보다 커서 말줄임(…)·줄 수 제한 표시 없이 잘림.
     // 화면 읽기 전용 숨김(1px 상자)은 뺀다. shortcut: 조상 상자에 잘린 경우는 캐러셀 등 의도한 것이 많아 보지 않는다.
@@ -1032,26 +1063,61 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       const wide = hides(s.overflowX) && s.textOverflow !== 'ellipsis' && lines.some(l => l.right > box.right + 2 || l.left < box.left - 2);
       const tall = hides(s.overflowY) && (s as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp === 'none' && lines.some(l => l.bottom > box.bottom + 2 || l.top < box.top - 2);
       if (wide || tall) clippedText.push({ target: 'text', detail: `${label(e)} 글자가 말줄임 표시 없이 잘림 (${wide && tall ? '가로·세로' : wide ? '가로' : '세로'})`,
-        pair: pair(e, e, wide && tall ? 'xy' : wide ? 'x' : 'y') });
+        pair: pair(e, e, wide && tall ? 'xy' : wide ? 'x' : 'y'), boxes: boxes(e) });
     }
     const sw = document.documentElement.scrollWidth;
     let widest = '';
+    let overflowBoxes: ScreenBox[] = [];
     if (sw > innerWidth + 1) {
       let max = innerWidth;
-      for (const e of document.body.querySelectorAll('*')) { const r = e.getBoundingClientRect(); if (r.right > max + 1 && r.width > 0) { max = r.right; widest = label(e); } }
+      for (const e of document.body.querySelectorAll('*')) { const r = e.getBoundingClientRect(); if (r.right > max + 1 && r.width > 0) { max = r.right; widest = label(e); overflowBoxes = boxes(e); } }
     }
-    return { covered, low, invisible, cut, raw, clippedText, overflow: sw > innerWidth + 1 ? `페이지 폭 ${sw}px > 화면 ${innerWidth}px${widest ? `, 가장 넓게 나간 요소 ${widest}` : ''}` : '' };
-  }).catch(() => ({ covered: [], low: [], invisible: [], cut: [], raw: [], clippedText: [], overflow: '' }));
+    return { frame, covered, low, lowBoxes, invisible, cut, raw, rawBoxes, clippedText, overflowBoxes, overflow: sw > innerWidth + 1 ? `페이지 폭 ${sw}px > 화면 ${innerWidth}px${widest ? `, 가장 넓게 나간 요소 ${widest}` : ''}` : '' };
+  }, !!capture).catch(() => undefined);
+  if (!measured) return out;
+  const candidates = new Map<AuditFinding, ScreenBox[]>();
+  const finding = (f: AuditFinding, boxes: ScreenBox[]) => { out.push(f); candidates.set(f, boxes); };
+  const paired = (kind: AuditFinding['kind'], level: AuditFinding['level'], items: typeof measured.covered) => {
+    for (const { boxes, ...data } of items) finding({ kind, viewport, level, ...data }, boxes);
+  };
+  const photographed = new Set<AuditFinding['kind']>();
+  const take = async (f: AuditFinding, boxes: ScreenBox[]) => {
+    if (!capture || capture.accepts && !capture.accepts(f)) return;
+    if (photographed.has(f.kind)) {
+      f.photo = { ...measured.frame, phase: capture.phase, error: '사진 기록 없음 · 같은 종류의 대표 위치를 촬영함' };
+      return;
+    }
+    f.photo = await capture.camera(page, measured.frame, boxes, capture.phase);
+    if (f.photo.path) photographed.add(f.kind);
+  };
   // 재식별 비교에만 쓰는 원본 속성은 화면 점검 기록에 남기지 않는다.
   for (const { pair } of [...measured.covered, ...measured.cut, ...measured.clippedText]) {
     if (pair.subject) pair.subject = createHash('sha256').update(pair.subject).digest('hex');
     if (pair.blocker) pair.blocker = createHash('sha256').update(pair.blocker).digest('hex');
   }
-  for (const c of measured.clippedText) out.push({ kind: 'clipped-text', viewport, level: 'ui_defect', ...c });
+  const start = out.length;
+  paired('clipped-text', 'ui_defect', measured.clippedText);
   // 같은 글자가 모바일에서 또 나오므로 데스크톱에서만 센다.
-  if (viewport === 'desktop' && measured.raw.length) out.push({ kind: 'unrendered-value', viewport, level: 'ui_defect', target: 'text',
-    detail: `채워지지 않은 값 ${measured.raw.length}곳, 예: ${measured.raw.slice(0, 3).join(', ')}` });
-  if (viewport === 'mobile') for (const c of measured.cut) out.push({ kind: 'clipped-content', viewport, level: 'improvement', ...c });
+  if (viewport === 'desktop' && measured.raw.length) finding({ kind: 'unrendered-value', viewport, level: 'ui_defect', target: 'text',
+    detail: `채워지지 않은 값 ${measured.raw.length}곳, 예: ${measured.raw.slice(0, 3).join(', ')}` }, measured.rawBoxes);
+  if (viewport === 'mobile') paired('clipped-content', 'improvement', measured.cut);
+  const beforeHover = out.length;
+  paired('covered-control', 'ui_defect', measured.covered);
+  if (measured.overflow) finding({ kind: 'horizontal-overflow', viewport, level: 'improvement', target: 'page', detail: measured.overflow }, measured.overflowBoxes);
+  if (measured.low.length) finding({ kind: 'low-contrast-text', viewport, level: 'ui_defect', target: 'text',
+    detail: `글자 ${measured.low.length}곳이 배경과 거의 구분되지 않음(대비 2:1 미만), 예: ${measured.low.slice(0, 3).join(', ')}` }, measured.lowBoxes);
+  // 좌표는 한 측정에서 얻는다. 마우스를 옮겨 상태를 바꾸기 전에 가림·잘림 대표 위치를 먼저 촬영한다.
+  if (capture) {
+    const priority: AuditFinding['kind'][] = ['covered-control', 'clipped-text', 'clipped-content', 'low-contrast-text', 'unrendered-value', 'horizontal-overflow'];
+    for (const kind of priority) for (const [f, boxes] of candidates) if (f.kind === kind) await take(f, boxes);
+    for (const f of out.slice(0, start)) {
+      if (capture.accepts && !capture.accepts(f)) continue;
+      const ref = unnamed.get(f.target)?.ref;
+      const box = ref ? await page.getByRef(ref).boundingBox({ timeout: 120 }).catch(() => null) : null;
+      await take(f, box ? [box] : []);
+    }
+  }
+  const afterHover = out.splice(beforeHover);
   // 마우스를 올리면 나타나는 조작(목록 줄의 아이콘 버튼 등)은 의도한 것이라 올려 보고 여전히 투명한 것만 남긴다.
   for (const v of measured.invisible) {
     await page.mouse.move(v.x, v.y).catch(() => {});
@@ -1062,13 +1128,14 @@ export async function auditPage(page: Page, viewport: AuditFinding['viewport'], 
       for (let a: Element | null = hit; a; a = a.parentElement) op *= Number(getComputedStyle(a).opacity);
       return op <= 0.05;
     }, [v.x, v.y] as const).catch(() => false);
-    if (still) out.push({ kind: 'invisible-control', viewport, level: 'ui_defect', target: v.target, detail: v.detail });
+    if (still) {
+      const f: AuditFinding = { kind: 'invisible-control', viewport, level: 'ui_defect', target: v.target, detail: v.detail };
+      if (capture) await take(f, v.boxes);
+      out.push(f);
+    }
   }
   if (measured.invisible.length) await page.mouse.move(0, 0).catch(() => {});
-  for (const c of measured.covered) out.push({ kind: 'covered-control', viewport, level: 'ui_defect', ...c });
-  if (measured.overflow) out.push({ kind: 'horizontal-overflow', viewport, level: 'improvement', target: 'page', detail: measured.overflow });
-  if (measured.low.length) out.push({ kind: 'low-contrast-text', viewport, level: 'ui_defect', target: 'text',
-    detail: `글자 ${measured.low.length}곳이 배경과 거의 구분되지 않음(대비 2:1 미만), 예: ${measured.low.slice(0, 3).join(', ')}` });
+  out.push(...afterHover);
   return out;
 }
 

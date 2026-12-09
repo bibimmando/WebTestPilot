@@ -1,7 +1,8 @@
 // ① 사이트 지도 (AI 없음). 시작 URL에서 같은 origin 링크를 GET으로만 따라가며 페이지를 모으고, URL 모양으로 템플릿을 묶는다.
 // 템플릿은 대화를 나누고 보고서의 범위를 표시하는 단위다. "사이트 전체"라고 주장하지 않도록 방문하지 못한 링크도 남긴다.
 import type { Page, Request } from 'playwright';
-import { auditMatchKey, auditPage, backAudit, focusAudit, inputAudit, screenContext, settle, BROKEN, hashRoute, MOBILE, type AuditFinding, type Policy } from './browser.ts';
+import { auditMatchKey, auditPage, backAudit, focusAudit, inputAudit, screenContext, settle, BROKEN, hashRoute, MOBILE, type AuditCapture, type AuditFinding, type Policy } from './browser.ts';
+import { createAuditCamera } from './screenshot.ts';
 
 /** anon: 로그인하지 않았을 때만 열리는 페이지 종류(로그인 실행에서 따로 모음). 이 종류의 대화와 시나리오는 로그인하지 않은 상태로 돈다 */
 export type Template = { key: string; pages: string[]; anon?: boolean };
@@ -161,7 +162,8 @@ export function groupTemplates(urls: string[], scheme: UrlScheme = urlScheme(url
  * 너비 우선으로 같은 origin 페이지를 방문해 링크를 모은다. 같은 템플릿은 perTemplate개까지만 방문한다.
  * 쓰기 요청은 컨텍스트 정책이 막는다. 방문 수 한도를 넘긴 링크는 unvisited로 남긴다.
  */
-export async function crawl(page: Page, startUrl: string, policy: Policy, o: { maxPages: number; perTemplate: number; timeoutMs: number; audit?: boolean; lightMax?: number }): Promise<SiteMap> {
+export async function crawl(page: Page, startUrl: string, policy: Policy, o: { maxPages: number; perTemplate: number; timeoutMs: number; audit?: boolean; lightMax?: number; auditDir?: string }): Promise<SiteMap> {
+  const cameras = new Map<string, ReturnType<typeof createAuditCamera>>();
   const clean = (u: string) => { const x = new URL(u); x.hash = /^#!?\/?$/.test(x.hash) ? '' : hashRoute(x); return x.href; };
   const queue = [clean(startUrl)];
   const known = new Set(queue);
@@ -232,7 +234,9 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
     if (o.audit) {
       try {
         const state = await screenContext(page);
-        const measured = await audit(page, o.timeoutMs, !!policy.allowWrites);
+        const camera = o.auditDir ? createAuditCamera(o.auditDir) : undefined;
+        if (camera) cameras.set(url, camera);
+        const measured = await audit(page, o.timeoutMs, !!policy.allowWrites, camera && { camera, phase: 'detection' });
         found.set(url, { ...measured, ready, state });
         if (!measured.mobileReady) auditErrors.push(`${url}: 화면 크기를 바꾼 뒤 모바일 화면이 안정되지 않음`);
       }
@@ -279,6 +283,7 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
   for (const [url, { findings, ready, state, mobileReady }] of found) {
     if (!findings.length) continue;
     const seen = new Set<string>();
+    const photos = new Map<string, NonNullable<AuditFinding['photo']>>();
     try {
       const timeout = o.timeoutMs * 3;
       const opened = await page.goto(url, { timeout });
@@ -286,15 +291,26 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
       const response = opened ?? await page.reload({ timeout });
       const readyAgain = response !== null && await settle(page, o.timeoutMs);
       if (ready && readyAgain && state !== undefined && state === await screenContext(page)) {
-        const again = await audit(page, o.timeoutMs, !!policy.allowWrites);
+        const camera = cameras.get(url);
+        const missing = new Set(findings.filter(f => !f.photo?.path).map(f => JSON.stringify([auditMatchKey(f), f.detail])));
+        const capture: AuditCapture | undefined = camera && { camera, phase: 'recheck',
+          accepts: f => !!auditMatchKey(f) && missing.has(JSON.stringify([auditMatchKey(f), f.detail])) };
+        const again = await audit(page, o.timeoutMs, !!policy.allowWrites, capture);
         for (const f of again.findings) {
           const key = auditMatchKey(f);
-          if (key && (f.viewport !== 'mobile' || mobileReady && again.mobileReady)) seen.add(key);
+          if (key && (f.viewport !== 'mobile' || mobileReady && again.mobileReady)) {
+            seen.add(key);
+            if (f.photo?.path) photos.set(JSON.stringify([key, f.detail]), f.photo);
+          }
         }
       }
     }
     catch { /* 다시 열지 못하면 확인되지 않은 것으로 남긴다 */ }
-    auditResult.push({ url, findings: findings.map(f => ({ ...f, confirmed: seen.has(auditMatchKey(f) ?? '') })) });
+    auditResult.push({ url, findings: findings.map(f => {
+      const key = auditMatchKey(f) ?? '';
+      const photo = f.photo?.path ? f.photo : photos.get(JSON.stringify([key, f.detail])) ?? f.photo;
+      return { ...f, ...(photo ? { photo } : {}), confirmed: seen.has(key) };
+    }) });
   }
   // 일시적인 서버 오류를 결함으로 단정하지 않도록 한 번 더 요청한다(GET, 같은 컨텍스트 쿠키).
   const brokenResult: NonNullable<SiteMap['broken']> = [];
@@ -491,16 +507,16 @@ async function menuLinks(page: Page, url: string, timeoutMs: number): Promise<{ 
  * 데스크톱 크기로 점검한 뒤 모바일 폭으로 바꿔 다시 점검하고 원래 크기로 돌린다. 원래 크기를 모르면 되돌릴 수 없어 모바일은 보지 않는다.
  * 이름 없는 요소는 데스크톱에서 센 역할을 모바일에서 다시 세지 않는다(모바일에서만 나타난 것만 더한다).
  */
-async function audit(page: Page, timeoutMs: number, send = false): Promise<{ findings: AuditFinding[]; mobileReady: boolean }> {
+async function audit(page: Page, timeoutMs: number, send = false, capture?: AuditCapture): Promise<{ findings: AuditFinding[]; mobileReady: boolean }> {
   const size = page.viewportSize();
-  const out = [...await auditPage(page, 'desktop'), ...await focusAudit(page)];
+  const out = [...await auditPage(page, 'desktop', undefined, capture), ...await focusAudit(page, undefined, capture)];
   let mobileReady = true;
   // 입력 점검은 칸을 채우고 제출하므로 마지막에 하고, 페이지를 다시 연다.
   if (size) {
     try {
       await page.setViewportSize(MOBILE);
       mobileReady = await settle(page, timeoutMs);
-      out.push(...await auditPage(page, 'mobile', new Set(out.filter(f => f.kind === 'unnamed-control').map(f => f.target))));
+      out.push(...await auditPage(page, 'mobile', new Set(out.filter(f => f.kind === 'unnamed-control').map(f => f.target)), capture));
     } finally {
       await page.setViewportSize(size);
       // 반응형 화면이 원래 크기로 다시 그려진 뒤 링크를 모은다.

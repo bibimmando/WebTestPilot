@@ -312,7 +312,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
   try {
     const first = await reader.context.newPage();
     await watch(first, 'sitemap');
-    map = await crawl(first, o.startUrl, o.policy, { maxPages: o.maxPages ?? 30, perTemplate: 2, timeoutMs: SETTLE_TIMEOUT, audit: true });
+    map = await crawl(first, o.startUrl, o.policy, { maxPages: o.maxPages ?? 30, perTemplate: 2, timeoutMs: SETTLE_TIMEOUT, audit: true, auditDir: o.outDir });
   } finally {
     await reader.context.close();
   }
