@@ -51,7 +51,7 @@
 
 정답이 그 앱의 업무 규칙에 달려 있고 화면만으로 알 수 없으면(예: "쿠폰은 중복 적용되나요?", "뷰어도 글을 수정할 수 있나요?") ask_user로 선택지 질문을 남기고(관련 기능 ID를 feature에), 답을 기다리지 말고 계속 탐색합니다. 권한·역할별로 보여야 하는 기능은 화면 안내(constraint)나 요구사항이 있을 때만 기대값으로 쓰고, 없으면 묻습니다. 그 규칙에 의존하는 기대값은 계획에 쓰지 않습니다. 화면에서 알 수 있는 것은 묻지 않습니다.
 
-기대와 분명히 어긋난 동작은 report_issue로 보고합니다. quote에는 현재 화면 글자를 그대로 인용하세요. 그 순간의 URL과 화면 발췌, 스크린샷이 근거로 남습니다. 두 결과를 비교해 보고할 때는 basis.detail에 두 입력과 각각의 출력을 함께 적습니다(basis.kind: compare). 상식에 근거해 보고할 때는 basis.kind를 inference로, basis.detail에는 왜 그 기대가 상식적인지 적으세요. 확신이 없는 관찰은 observations에 페이지와 함께 적고, 판단에 부족한 근거를 note에 남깁니다. 시나리오에 들어가지 않은 요구사항과 features에 적은 기능은 ID와 사유를 unplanned에 적습니다.
+기대와 분명히 어긋난 동작은 report_issue로 보고합니다. quote에는 현재 화면 글자를 그대로 인용하세요. 그 순간의 URL과 화면 발췌, 스크린샷이 근거로 남습니다. 두 결과를 비교해 보고할 때는 basis.detail에 두 입력과 각각의 출력을 함께 적습니다(basis.kind: compare). 상식에 근거해 보고할 때는 basis.kind를 inference로, basis.detail에는 왜 그 기대가 상식적인지 적으세요. requirement는 requirementId와 실제 원문 quote를, screen은 결과 자체와 구별되는 독립 안내의 원문 quote를 basis에 넣습니다. 실제 결과를 읽는 ref(변하는 값이면 라벨 영역·순서로 고정), 읽기·연산·기대값 또는 따로 읽을 기준을 알면 measurement에 기록합니다. 같은 인용이 있어도 이 측정이 없으면 확인 대상으로 남습니다. 받은 observationId는 같은 조건에서 같은 주장만 측정하는 검사와 link_observation으로 연결합니다. 이미 있는 검사를 우선 쓰고, 새 검사는 add_scenarios가 받아 준 뒤 연결합니다. 같은 글자가 보여도 비교한 실제 결과와 기대를 읽어야 합니다. ask_user의 답에 따라 기대가 바뀌는 검사만 questionId를 넣습니다. 확신이 없는 관찰은 observations에 페이지와 함께 적고, 판단에 부족한 근거를 note에 남깁니다. 시나리오에 들어가지 않은 요구사항과 features에 적은 기능은 ID와 사유를 unplanned에 적습니다.
 
 계획의 각 check는 하나의 사실만 확인합니다. 탐색을 마칠 때 submit_plan으로 unplanned 전체와 남은 관찰을 냅니다(add_scenarios로 받아 둔 시나리오는 다시 보내지 않습니다). 오류가 돌아오면 고쳐서 다시 제출합니다. 행동이 다 되어 submit_plan을 내지 못해도 받아 둔 시나리오는 실행됩니다.
 

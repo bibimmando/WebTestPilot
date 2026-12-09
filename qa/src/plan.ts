@@ -1,5 +1,5 @@
 // 계획 계약. 모델은 submit_plan으로 Draft를 내고, 하네스가 검증한 뒤 대상(T#)을 실제 Target으로 바꿔 Plan으로 고정한다.
-import { hashRoute, type Target, type Viewport } from './browser.ts';
+import { hashRoute, VIEWPORTS, type Target, type Viewport } from './browser.ts';
 import { RULES, RULE_IDS, ruleOf } from './rules.ts';
 import { byUnit } from './values.ts';
 
@@ -31,6 +31,11 @@ export type Check = {
   source: Source;
   /** 선행조건: 실패하면 뒤 행동을 멈추고 "준비 실패"로 남긴다 (결함 아님) */
   precondition?: boolean;
+  /** 이 질문의 답에 따라 이 검사만 기대가 달라진다. */
+  questionId?: string;
+  /** 확인 대화가 만든 검사만 원관찰의 읽기 URL을 계약에 둔다. */
+  confirmationUrl?: string;
+  confirmationReferenceUrl?: string;
   /** 읽은 글자(items면 항목마다)에서 비교할 부분만 뽑는 정규식. 괄호 묶음이 있으면 첫 묶음, 없으면 맞은 부분 전체.
    * 카드 한 장에 숫자가 여럿일 때(가격·면적·날짜) 그중 하나로 비교한다. 맞지 않는 글자가 있으면 값을 못 읽음이다. */
   pick?: string;
@@ -52,14 +57,22 @@ export type Question = { id: string; page: string; question: string; options: st
 /** 탐색 중 관찰한 이상. 계획에 담지 못해도 보고서에 검토 대상으로 남긴다 */
 /** kind: 탐색 뒤 분류(explore.ts classifyObservations). bug = 기준과 구체적으로 어긋난다는 주장(확인 대화 대상), 나머지는 참고 */
 /** evidence: 탐색 AI가 report_issue로 본 순간 남긴 근거(그때 URL, 화면 기록에서 확인한 인용, 스크린샷 경로는 실행 폴더 기준) */
-export type Observation = { page: string; note: string; kind?: ObservationKind; resource?: ResourceObservation; evidence?: {
+export type Observation = { page: string; note: string; kind?: ObservationKind; resource?: ResourceObservation;
+  observationId?: string;
+  occurrence?: { conversationId: string; url: string; login: 'authenticated' | 'anonymous'; viewport: { width: number; height: number } };
+  confirmation?: { checkId?: string; measurement?: string; reason?: string };
+  evidence?: {
   url: string; quote: string; shot?: string; shotError?: string;
   /** 기대·근거·절차가 없는 예전 저장본도 읽는다. */
-  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[]; excerpt?: string;
+  expected?: string; basis?: ObservationBasis; steps?: ObservationStep[]; excerpt?: string; measurement?: ObservationMeasurement;
 } };
+export type ObservationMeasurement = Pick<Check, 'read' | 'op' | 'expected' | 'offset' | 'unit' | 'pick'> & {
+  target?: Target;
+  reference?: { target: Target; url: string; read: Read; actionIndex: number };
+};
 export type ResourceObservation = { status: 'unverified' | 'policy-blocked' | 'recovered' | 'repeated-function-failure';
   url?: string; signal?: string; first?: { signal: string; quote: string } };
-export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string };
+export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string; requirementId?: string; quote?: string };
 export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'press' | 'viewport';
 export type ObservationStep = { op: ObservationOp; uncertain: true }
   | { op: ObservationOp; uncertain?: false; target?: string; value?: string; url: string; note?: string };
@@ -69,7 +82,7 @@ export type Draft = { features?: Feature[]; scenarios: Scenario[]; unplanned: { 
 /** 탐색 중 pin 도구로 확정한 대상. group은 count·items 검사용으로 여러 요소를 허용한다. */
 /** viewport: pin한 화면 크기. 없으면 desktop. 같은 요소도 화면 크기에 따라 숨거나(메뉴 접힘) 바뀌므로 시나리오와 같은 크기에서 pin해야 한다 */
 /** sample: pin할 때 읽은 글자(group이면 항목 JSON 배열). 계획 검사가 추출 규칙을 미리 대 본다. 계획에는 저장하지 않는다 */
-export type Pinned = { target: Target; group: boolean; url: string; viewport?: Viewport; sample?: string };
+export type Pinned = { target: Target; group: boolean; url: string; viewport?: Viewport; sample?: string; pinnedAt?: number };
 
 export type Plan = {
   version: 1;
@@ -331,7 +344,7 @@ export function shapeErrors(d: any): string[] {
     s.checks.forEach((c: any, j: number) => {
       const cw = `${w}.checks[${j}]`;
       str(c?.id, `${cw}.id`); str(c?.after, `${cw}.after`);
-      for (const k of ['target', 'expected', 'expected_from', 'pick', 'unit']) optStr(c?.[k], `${cw}.${k}`);
+      for (const k of ['target', 'expected', 'expected_from', 'pick', 'unit', 'questionId']) optStr(c?.[k], `${cw}.${k}`);
       oneOf(c?.read, READS, `${cw}.read`); oneOf(c?.op, COMPARES, `${cw}.op`); oneOf(c?.source?.kind, KINDS, `${cw}.source.kind`);
       for (const k of ['id', 'rule', 'quote']) optStr(c?.source?.[k], `${cw}.source.${k}`);
       if (c?.precondition !== undefined && typeof c.precondition !== 'boolean') e.push(`${cw}.precondition must be a boolean`);
@@ -610,6 +623,65 @@ export function validate(draft: Draft, requirements: Requirement[], pinned: Map<
   }
 }
 
+/** 확정된 검사 계약이 관찰과 같은 화면·근거를 측정할 수 있는지 확인한다. */
+export function observationLinkError(observation: Observation, s: Scenario, c: Check, targets: Plan['targets'],
+  login: NonNullable<Observation['occurrence']>['login']): string | undefined {
+  const { occurrence, evidence } = observation;
+  if (!occurrence || !evidence?.basis || !evidence.expected || observation.kind !== 'bug') return '출처와 기대 근거가 고정된 결함 관찰이 필요합니다';
+  const viewport = s.viewport ?? 'desktop';
+  const size = VIEWPORTS[viewport];
+  const output = c.target ? targets[c.target] : undefined;
+  if (occurrence.login !== login || occurrence.viewport.width !== size.width || occurrence.viewport.height !== size.height ||
+      page(output?.url ?? s.start.url) !== page(occurrence.url)) return '관찰과 같은 페이지·로그인·화면 크기의 검사가 필요합니다';
+  if (s.variantOf || c.precondition || c.questionId || c.op === 'record' || c.read === 'visual' || c.source.kind === 'observed')
+    return '기대를 독립적으로 비교하는 원본 검사가 필요합니다';
+  const m = evidence.measurement;
+  const sameTarget = (a?: Target, b?: Target): boolean => a === b || (!!a && !!b &&
+    Object.entries(a).filter(([k]) => k !== 'within').every(([k, v]) => b[k as keyof Target] === v) &&
+    Object.keys(a).filter(k => k !== 'within').length === Object.keys(b).filter(k => k !== 'within').length &&
+    sameTarget(a.within, b.within));
+  if (!m || !sameTarget(m.target, output?.target) || m.read !== c.read || m.op !== c.op ||
+      m.expected !== c.expected || m.offset !== c.offset || m.pick !== c.pick || m.unit !== c.unit)
+    return '관찰 시 고정한 측정 대상·읽기·기대값·연산과 같은 검사가 필요합니다';
+  const history = evidence.steps ?? [];
+  const start = history.findLastIndex(st => !st.uncertain && (st.op === 'navigate' || st.op === 'restart'));
+  const from = history[start];
+  const actions = history.slice(start + 1).filter(st => st.op !== 'viewport');
+  const end = c.after === 'start' ? -1 : s.steps.findIndex(st => st.id === c.after);
+  const matchesAction = (step: Step, observed: ObservationStep | undefined) => {
+    if (!observed || observed.uncertain || step.op !== observed.op || step.value !== observed.value || observed.value === '••••') return false;
+    if (step.op === 'press' && !step.target && !observed.target) return true;
+    const target = step.target ? targets[step.target]?.target : undefined;
+    if (!target || !observed.target) return false;
+    if (!target.name && target.role === observed.target) return !!target.within || !!target.anchor;
+    try { return !!target.name && new RegExp(target.name, 'i').test(observed.target); } catch { return false; }
+  };
+  if (!from || from.uncertain || page(from.url) !== page(s.start.url) || actions.length !== end + 1 ||
+      !s.steps.slice(0, end + 1).every((st, i) => matchesAction(st, actions[i])))
+    return '관찰과 같은 시작 화면·입력·행동 뒤 결과를 읽는 검사가 필요합니다';
+  const basis = evidence.basis;
+  const norm = (value: string) => value.replace(/\s+/g, ' ').trim();
+  if (basis.kind === 'requirement' && (c.source.kind !== 'requirement' || c.source.id !== basis.requirementId || !basis.quote || !norm(c.source.quote ?? '').includes(norm(basis.quote))))
+    return '관찰 시 고정한 요구사항 ID와 원문으로 비교하세요';
+  if (basis.kind === 'screen' && (c.source.kind !== 'constraint' || !basis.quote || norm(c.source.quote ?? '') !== norm(basis.quote)))
+    return '관찰 시 고정한 화면 안내 원문으로 비교하세요';
+  if (c.expected && output && isOwnLabel(c.expected, { ...c, expected: undefined },
+      { ...s, steps: [], checks: [c] }, new Map(Object.entries(targets))))
+    return '비교할 값으로 고정한 대상은 값이 달라졌을 때 읽을 수 없습니다';
+  if (c.expected_from || m.reference || basis.kind === 'compare' || basis.kind === 'inference') {
+    const ref = s.checks.find(x => x.id === c.expected_from);
+    const reference = ref?.target ? targets[ref.target] : undefined;
+    const rule = ruleOf(c.source.rule);
+    if (!ref || !reference || !m.reference || !sameTarget(m.reference.target, reference.target) ||
+        page(m.reference.url) !== page(reference.url) || m.reference.read !== ref.read ||
+        m.reference.actionIndex !== (ref.after === 'start' ? 0 : s.steps.findIndex(st => st.id === ref.after) + 1) ||
+        (c.source.kind === 'inferred' && !(rule?.ops?.includes(c.op) || rule?.single?.includes(c.op))))
+      return '관찰 시 고정한 별도 읽기와 허용된 연산이 있는 비교 계약이 필요합니다';
+    if (ref.after === c.after && (!output || sameTarget(output.target, reference.target)))
+      return '같은 시점의 같은 요소 별칭은 비교 근거로 쓸 수 없습니다';
+  }
+}
+
 /**
  * 템플릿별 대화의 계획을 하나로 합친다. ID(S#·F#·T#·Q#)는 대화 사이에 겹치지 않게 만들어졌다.
  * 어느 대화에서도 계획하지 않은 요구사항은 미계획으로 남겨 분모에서 숨기지 않는다. 한 대화에서 미계획이어도 다른 대화가 다뤘으면 지운다.
@@ -710,7 +782,7 @@ export function combineDraft(accepted: Draft, draft: Draft, withdraw: string[] =
 /** 검증된 Draft를 실행 가능한 Plan으로 고정한다. 대화 기록과 객체를 공유하지 않도록 복사하고, 쓰이지 않은 pin은 버린다. */
 export function freeze(draft: Draft, requirements: Requirement[], pinned: Map<string, Pinned>, questions: Question[] = [], startVerified: string[] = []): Plan {
   const used = new Set(draft.scenarios.flatMap(s => [...s.steps.map(st => st.target), ...s.checks.map(c => c.target)]));
-  const targets = Object.fromEntries([...pinned].filter(([id]) => used.has(id)).map(([id, { sample: _, ...p }]) => [id, p]));
+  const targets = Object.fromEntries([...pinned].filter(([id]) => used.has(id)).map(([id, { sample: _, pinnedAt: _pinnedAt, ...p }]) => [id, p]));
   return structuredClone({ version: 1 as const, textRead: 'name+content' as const, requirements, features: draft.features ?? [], scenarios: draft.scenarios, unplanned: draft.unplanned,
     observations: draft.observations ?? [], questions, ...(startVerified.length ? { startVerified } : {}), targets });
 }

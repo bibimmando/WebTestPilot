@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const { Readable } = require('node:stream');
 const fsp = fs.promises;
 const { spawn, execFile } = require('node:child_process');
+const { reportSummary } = require('./report-summary.cjs');
 const { pathToFileURL } = require('node:url');
 
 const WIN = process.platform === 'win32';
@@ -518,20 +519,16 @@ function summarize(name) {
   const startUrl = report?.run?.startUrl ?? summary?.startUrl ?? meta?.config?.url ?? '';
   let host = ''; try { host = new URL(startUrl).host; } catch { /* 주소 없음 */ }
   const templates = summary?.explore?.templates ?? [];
-  const item = i => ({ id: i.id, title: report.headlines?.[i.id]?.text ?? i.title, level: i.level, page: i.page, reproduction: i.reproduction?.result });
+  const counts = reportSummary(report);
+  const levels = counts.levels;
   return { name, startUrl, host, title: report?.run?.title ?? host, at: meta?.startedAt ?? fs.statSync(dir).mtime.toISOString(), message: meta?.message ?? '', config: meta?.config,
     finished: !!report, canResume: !report && canResume(dir), videos: recordingsIn(dir), pdf: fs.existsSync(path.join(dir, 'report.pdf')), html: fs.existsSync(path.join(dir, 'report.html')),
-    // 버그 수는 보고서와 같은 기준(같은 시나리오의 여러 불일치 = 1건, report.json bugTypes)으로 센다. 예전 보고서에는 없어 항목 수로 센다.
-    bugs: report?.bugTypes?.total ?? report?.bugs?.length ?? 0, hold: report?.hold?.length ?? 0, uiDefects: report?.uiDefects?.length ?? 0, incomplete: report?.incomplete?.total ?? 0,
-    // 버그 합계의 유형별 수(기능·입력·이동·UI)와, 합계에 들지 않는 화면 점검 결과(결함·개선 제안). 보고서 첫 장과 같은 기준이다.
-    bugTypes: report?.bugTypes ? { function: report.bugTypes.function, input: report.bugTypes.input, routing: report.bugTypes.routing, ui: report.bugTypes.ui } : undefined,
-    improvements: report?.improvements?.length ?? 0,
-    questions: report?.questions?.length ?? 0, errorSignals: report?.errorSignals?.length ?? 0,
+    ...counts, bugs: levels.confirmed_bug,
+    followUp: levels.needs_evidence_review + levels.needs_retest + levels.needs_rule_clarification,
     scenarios: report?.run?.scenarios ?? undefined, pages: templates.reduce((n, t) => n + (t.pages ?? 0), 0), templates: templates.length,
     endReason: report?.run?.endReason, incompleteReasons: report?.run?.incompleteReasons ?? [],
     spentUsd: summary?.spentUsd ?? report?.run?.spentUsd, budgetUsd: summary?.budgetUsd, durationMs: summary?.timingMs?.total ?? report?.run?.durationMs,
-    stop: summary?.explore?.stop, detail: summary?.explore?.detail,
-    findings: report ? [...report.bugs.map(item), ...(report.visual ?? []).map(item), ...(report.hold ?? []).map(item)].slice(0, 10) : [] };
+    stop: summary?.explore?.stop, detail: summary?.explore?.detail };
 }
 ipcMain.handle('history:list', () => {
   let names = [];

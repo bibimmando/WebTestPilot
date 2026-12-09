@@ -35,7 +35,7 @@ export type StepResult = { id: string; status: 'ok' | 'not_executed' | 'uncertai
 /** visual_pending: 시각 검사를 촬영했고 판정은 시각 판정이 한다 */
 export type CheckStatus = 'passed' | 'mismatch' | 'unresolved' | 'error' | 'not_run' | 'visual_pending';
 /** expected는 관측 참조면 참조한 검사의 실제 값으로 푼 값이다 (없으면 비어 있다). */
-export type CheckResult = { id: string; status: CheckStatus; source: string; precondition?: boolean; expected?: string; actual?: string; raw?: string; count?: number;
+export type CheckResult = { id: string; url?: string; status: CheckStatus; source: string; precondition?: boolean; expected?: string; actual?: string; raw?: string; count?: number;
   reason?: string; error?: string; evidence?: string[]; reads?: number; waitedMs?: number; first?: Entry['first']; visual?: VisualShot; captureErrors?: string[];
   /** 값을 읽은 입력칸이 잘못된 값으로 표시돼 있었음(브라우저 검증 메시지 또는 aria-invalid) */
   fieldInvalid?: string };
@@ -144,7 +144,7 @@ export function reconcile(plan: Plan, entries: Entry[]): Reconciled {
       }
       const expected = expectedOf(c);
       return { id: c.id, status, source: c.source.kind, ...(c.precondition ? { precondition: true } : {}), ...(expected === undefined ? {} : { expected }),
-        ...pick(e, 'actual', 'raw', 'count', 'reason', 'error', 'evidence', 'reads', 'waitedMs', 'first', 'visual', 'captureErrors', 'fieldInvalid') };
+        ...pick(e, 'url', 'actual', 'raw', 'count', 'reason', 'error', 'evidence', 'reads', 'waitedMs', 'first', 'visual', 'captureErrors', 'fieldInvalid') };
     });
     // 선행조건이 통과하지 못하면 fixture가 멈춘다. 그 뒤 행동 기록이 있으면 헬퍼 계약이 깨진 것이다.
     const pre = s.checks.filter(c => c.precondition);

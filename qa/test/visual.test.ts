@@ -210,10 +210,10 @@ test('비밀번호 가림 사진에서 최초·재현 증거를 걸러도 가림
   const inside = { x: 30, y: 102, width: 20, height: 10 };
   const intersects = { x: 15, y: 104, width: 15, height: 10 };
   for (const [mode, firstBox, replayBox, level] of [
-    ['mask-only', null, null, 'incomplete'],
-    ['missing-box', undefined, null, 'incomplete'],
-    ['mask-on-replay', outside, intersects, 'incomplete'],
-    ['real-overlap', outside, outside, 'ui_defect'],
+    ['mask-only', null, null, 'check_incomplete'],
+    ['missing-box', undefined, null, 'check_incomplete'],
+    ['mask-on-replay', outside, intersects, 'needs_retest'],
+    ['real-overlap', outside, outside, 'confirmed_bug'],
     ['nonblocking-overlap', outside, outside, 'improvement'],
   ] as const) {
     const requests: Anthropic.MessageCreateParamsNonStreaming[] = [];
@@ -269,10 +269,10 @@ test('비밀번호 가림 사진에서 최초·재현 증거를 걸러도 가림
 });
 
 for (const c of [
-  { verdict: 'unmet' as const, replay: 'yes' as const, level: 'ui_defect', reproduction: 'reproduced' },
-  { verdict: 'unmet' as const, replay: 'no' as const, level: 'hold', reproduction: 'flaky' },
-  { verdict: 'met' as const, replay: 'yes' as const, level: 'not_bug', reproduction: undefined },
-  { verdict: 'unknown' as const, replay: 'yes' as const, level: 'incomplete', reproduction: undefined },
+  { verdict: 'unmet' as const, replay: 'yes' as const, level: 'confirmed_bug', reproduction: 'reproduced' },
+  { verdict: 'unmet' as const, replay: 'no' as const, level: 'needs_retest', reproduction: 'flaky' },
+  { verdict: 'met' as const, replay: 'yes' as const, level: 'passed', reproduction: undefined },
+  { verdict: 'unknown' as const, replay: 'yes' as const, level: 'check_incomplete', reproduction: undefined },
 ]) test(`시각 판정 끝까지: ${c.verdict}${c.verdict === 'unmet' ? `, 재현 ${c.replay}` : ''} → ${c.level}`, async () => {
   // cli와 같은 폴더 모양: 실행 결과(plan.json)와 run/·repro/
   const out = fileURLToPath(new URL(`../runs/test-visual-${c.verdict}-${c.replay}-${Date.now()}`, import.meta.url));
@@ -291,12 +291,12 @@ for (const c of [
   assert.deepEqual(send.seen.slice(0, 2), [{ tool: 'visual_assessment', images: 1 }, { tool: 'visual_assessment', images: 1 }], '번호가 빠진 답은 거절하고 다시 받는다');
   if (c.verdict === 'unmet') assert.deepEqual(send.seen[2], { tool: 'replay_assessment', images: 2 }, '재현은 최초·재현 이미지 두 장을 함께 본다');
   else assert.equal(send.seen.length, 2, '후보가 아니면 재현하지 않는다');
-  if (c.level !== 'ui_defect') return;
+  if (c.level !== 'confirmed_bug') return;
   writeFileSync(join(out, 'plan.json'), JSON.stringify(plan));
   const rep = buildReport(out);
-  assert.deepEqual([rep.visual.map(x => [x.id, x.level]), rep.bugs.length], [[['S1.C1', 'ui_defect']], 0], '시각 위반은 버그와 따로 센다');
-  assert.deepEqual(rep.visual[0].visual?.criteria.map(x => x.status), ['unmet']);
-  assert.ok(rep.visual[0].reproduction?.evidence?.includes('repro/evidence/S1.C1.visual.png'), '재현 이미지를 연결한다');
+  assert.deepEqual([rep.bugs.map(x => [x.id, x.level]), rep.bugTypes?.ui], [[['S1.C1', 'confirmed_bug']], 1]);
+  assert.deepEqual(rep.bugs[0].visual?.criteria.map(x => x.status), ['unmet']);
+  assert.ok(rep.bugs[0].reproduction?.evidence?.includes('repro/evidence/S1.C1.visual.png'), '재현 이미지를 연결한다');
   const html = renderHtml(rep, out);
-  assert.ok(html.includes('시각 판정(1건)') && html.includes('조작을 막음: <b>예</b>') && html.includes('data:image/png;base64,'));
+  assert.ok(html.includes('수정할 버그 1건') && html.includes('조작을 막음: <b>예</b>') && html.includes('data:image/png;base64,'));
 });

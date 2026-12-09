@@ -211,27 +211,29 @@ test('시스템 판정: 끝난 항목은 반드시 판정하고, 끝나지 않�
   const p = plan();
   const v = (extra: Partial<Verdict>): Verdict => ({ id: 'S1.C1', scenario: 'S1', kind: 'check', requirements: [], observed: 'mismatch', class: 'mismatch', ...extra });
   const level = (extra: Partial<Verdict>) => systemVerdict(p, v(extra)).level;
-  assert.equal(level({ class: 'passed_inferred' }), 'not_bug');
-  assert.equal(level({ class: 'automation_failure' }), 'not_bug');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'reproduced' }), 'bug_high');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'constraint', reproduction: 'reproduced' }), 'bug_medium', '화면 제약 근거는 확신 중간까지');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'inferred', reproduction: 'reproduced' }), 'bug_medium', '일반 규칙은 최대 확신 중간');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'flaky' }), 'hold');
+  assert.equal(level({ class: 'passed_inferred' }), 'passed');
+  assert.equal(level({ class: 'automation_failure' }), 'check_incomplete');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'reproduced' }), 'confirmed_bug');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'constraint', reproduction: 'reproduced' }), 'confirmed_bug', '화면 제약 근거는 확신 중간까지');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'inferred', reproduction: 'reproduced' }), 'confirmed_bug', '일반 규칙은 최대 확신 중간');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'flaky' }), 'needs_retest');
   // 값 불일치를 읽고 AI가 결함 후보로 봤는데 재현만 못 끝냈으면 사람이 볼 보류다(미완료에 묻지 않는다). 관찰값 근거는 그대로 미완료.
-  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'reproduction_inconclusive' }), 'hold');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'observed', reproduction: 'reproduction_inconclusive' }), 'incomplete');
-  assert.equal(level({ class: 'app_defect_candidate', source: 'observed', reproduction: 'reproduced' }), 'incomplete');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'requirement', reproduction: 'reproduction_inconclusive' }), 'needs_retest');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'observed', reproduction: 'reproduction_inconclusive' }), 'check_incomplete');
+  assert.equal(level({ class: 'app_defect_candidate', source: 'observed', reproduction: 'reproduced' }), 'check_incomplete');
   // 실패 시점 snapshot을 못 남긴 항목의 AI 결함 분류는 증거로 확인할 수 없다. 스크린샷만 빠진 것은 판정을 막지 않는다.
   const triaged = { class: 'app_defect_candidate' as const, source: 'requirement', reproduction: 'reproduced' as const, triage: { reason: '안 늘어남', quotes: [] } };
-  assert.equal(level({ ...triaged, captureErrors: ['aria: 페이지 닫힘'] }), 'incomplete');
+  assert.equal(level({ ...triaged, captureErrors: ['aria: 페이지 닫힘'] }), 'check_incomplete');
   assert.match(systemVerdict(p, v({ ...triaged, captureErrors: ['aria: 페이지 닫힘'] })).reason, /증거 부족/);
-  assert.equal(level({ ...triaged, captureErrors: ['screenshot: 시간 초과'] }), 'bug_high');
+  assert.equal(level({ ...triaged, captureErrors: ['screenshot: 시간 초과'] }), 'confirmed_bug');
   // 기술적 미완료는 억지로 판정하지 않는다.
-  for (const c of ['mismatch', 'uncertain', 'uncertain_execution', 'precondition_failed', 'not_run', 'invalid', 'policy_blocked'] as const) assert.equal(level({ class: c }), 'incomplete', c);
+  for (const c of ['mismatch', 'uncertain', 'uncertain_execution', 'precondition_failed', 'not_run', 'invalid', 'policy_blocked'] as const) assert.equal(level({ class: c }), 'check_incomplete', c);
   // AI가 가르지 못한 값 불일치도 재현됐으면 부록에 묻지 않고 사람이 볼 보류로 올린다. 재현 안 됐거나 값을 못 읽었으면 그대로 미완료.
-  assert.equal(level({ class: 'uncertain', reproduction: 'reproduced' }), 'hold');
-  assert.equal(level({ class: 'uncertain', reproduction: 'reproduction_inconclusive' }), 'incomplete');
-  assert.equal(level({ class: 'uncertain', observed: 'unresolved', reproduction: 'reproduced' }), 'incomplete');
+  assert.equal(level({ class: 'uncertain', reproduction: 'reproduced' }), 'needs_evidence_review');
+  assert.equal(level({ class: 'uncertain', reproduction: 'flaky' }), 'needs_retest');
+  assert.equal(level({ class: 'uncertain', reproduction: 'reproduction_inconclusive', reproductionReason: 'result_differs' }), 'needs_retest');
+  assert.equal(level({ class: 'uncertain', reproduction: 'reproduction_inconclusive' }), 'check_incomplete');
+  assert.equal(level({ class: 'uncertain', observed: 'unresolved', reproduction: 'reproduced' }), 'check_incomplete');
 });
 
 test('행동 기록: 입력 원문은 넘기지 않고, 그 항목 직전까지의 행동만 최근 10개로 준다', () => {
@@ -260,13 +262,13 @@ test('Q22 제한: 결정적 관계 규칙 위반만 확신 높음, 다른 일반
     { id: 'S1.C10', after: 'start', target: 'T1', read: 'count', op: 'same_number', expected_from: 'S1.C1', source: { kind: 'inferred', rule: 'count-matches-list', quote: '같은 대상 같은 시점 재비교(별칭)' } },
     { id: 'S1.C9', after: 'start', target: 'T1', read: 'count', op: 'greater', expected: '0', source: { kind: 'inferred', rule: 'quantity-bounds', quote: '수량은 0보다 커야 한다는 규칙' } });
   const v = (id: string): Verdict => ({ id, scenario: 'S1', kind: 'check', requirements: [], source: 'inferred', observed: 'mismatch', class: 'app_defect_candidate', reproduction: 'reproduced' });
-  assert.equal(systemVerdict(p, v('S1.C8')).level, 'bug_high');
-  assert.equal(systemVerdict(p, v('S1.C9')).level, 'bug_medium');
-  assert.equal(systemVerdict(p, v('S1.C10')).level, 'bug_medium', '같은 대상·같은 시점 재비교는 관계 비교가 아니다');
-  assert.equal(systemVerdict(p, { ...v('S1.C8'), class: 'not_applicable' }).level, 'hold');
+  assert.equal(systemVerdict(p, v('S1.C8')).confidence, 'high');
+  assert.equal(systemVerdict(p, v('S1.C9')).confidence, 'medium');
+  assert.equal(systemVerdict(p, v('S1.C10')).confidence, 'medium', '같은 대상·같은 시점 재비교는 관계 비교가 아니다');
+  assert.equal(systemVerdict(p, { ...v('S1.C8'), class: 'not_applicable' }).level, 'needs_rule_clarification');
   // 품질·사용성 묶음의 계산 규칙(철자)은 기능 버그가 아니라 UI 결함이다.
   s.checks.push({ id: 'S1.C11', after: 'start', target: 'T1', read: 'text', op: 'contains', expected: 'Contact', source: { kind: 'inferred', rule: 'spelling', quote: '메뉴 낱말 Contact의 철자' } });
-  assert.equal(systemVerdict(p, v('S1.C11')).level, 'ui_defect');
+  assert.equal(systemVerdict(p, v('S1.C11')).level, 'confirmed_bug');
 });
 
 test('시스템 판정: 형제 페이지 대상 0건으로 실행하지 못한 모든 행동은 판정 못 함', () => {
@@ -282,14 +284,14 @@ test('시스템 판정: 형제 페이지 대상 0건으로 실행하지 못한 �
   const sibling: Plan['scenarios'][number] = { ...p.scenarios[1], id: 'S9', variantOf: 'S2', steps, checks: [] };
   p.scenarios.push(sibling);
   const v: Verdict = { id: 'S9.A1', scenario: sibling.id, kind: 'act', requirements: sibling.covers, observed: 'not_executed:target_changed:0', class: 'not_applicable' };
-  const incomplete = { level: 'incomplete', reason: '형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' };
+  const incomplete = { level: 'check_incomplete', reason: '형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' };
 
   assert.deepEqual(steps.map(({ id, op }) => [op, systemVerdict(p, { ...v, id })]), steps.map(({ op }) => [op, incomplete]));
-  assert.equal(systemVerdict(p, { ...v, id: 'S2.A1', scenario: 'S2' }).level, 'hold');
-  assert.equal(systemVerdict(p, { ...v, observed: 'not_executed:target_changed:2' }).level, 'hold');
+  assert.equal(systemVerdict(p, { ...v, id: 'S2.A1', scenario: 'S2' }).level, 'needs_rule_clarification');
+  assert.equal(systemVerdict(p, { ...v, observed: 'not_executed:target_changed:2' }).level, 'needs_rule_clarification');
   const unclear = { ...v, observed: 'uncertain_execution:target_changed:0' };
-  assert.equal(systemVerdict(p, unclear).level, 'hold', '저장된 분류가 not_applicable인 경우');
-  assert.deepEqual(systemVerdict(p, { ...unclear, class: 'uncertain_execution' }), { level: 'incomplete', reason: '실행 여부 불명확' });
+  assert.equal(systemVerdict(p, unclear).level, 'needs_rule_clarification', '저장된 분류가 not_applicable인 경우');
+  assert.deepEqual(systemVerdict(p, { ...unclear, class: 'uncertain_execution' }), { level: 'check_incomplete', reason: '실행 여부 불명확' });
 });
 
 test('시스템 판정: 형제 페이지 대상 0건인 검사는 판정 못 함, 원본은 보류 유지', () => {
@@ -301,8 +303,8 @@ test('시스템 판정: 형제 페이지 대상 0건인 검사는 판정 못 함
 
   for (const [check, observed] of [[visible, 'mismatch'], [label, 'unresolved:0']] as const) {
     const v: Verdict = { id: check.id, scenario: 'S9', kind: 'check', requirements: [], source: check.source.kind, observed, class: 'not_applicable' };
-    assert.deepEqual(systemVerdict(p, v), { level: 'incomplete', reason: '형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' }, observed);
-    assert.equal(systemVerdict(p, { ...v, id: 'S2.C1', scenario: 'S2' }).level, 'hold');
+    assert.deepEqual(systemVerdict(p, v), { level: 'check_incomplete', reason: '형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음' }, observed);
+    assert.equal(systemVerdict(p, { ...v, id: 'S2.C1', scenario: 'S2' }).level, 'needs_rule_clarification');
   }
 });
 
@@ -319,19 +321,19 @@ test('시스템 판정: 같은 대상의 존재를 요구하는 명시 근거가
   const levels = () => [act, check].map(v => systemVerdict(p, v).level);
 
   for (const source of [presence.source, { kind: 'constraint', quote: '확인 버튼을 사용할 수 있습니다' }] satisfies Source[]) {
-    assert.equal(systemVerdict(p, { ...act, source: source.kind }).level, 'hold', source.kind);
+    assert.equal(systemVerdict(p, { ...act, source: source.kind }).level, 'needs_rule_clarification', source.kind);
     sibling.checks = [label, { ...presence, source }];
-    assert.deepEqual(levels(), ['hold', 'hold'], source.kind);
+    assert.deepEqual(levels(), ['needs_rule_clarification', 'needs_rule_clarification'], source.kind);
     sibling.checks = [{ ...label, source }];
-    assert.equal(systemVerdict(p, { ...check, source: source.kind }).level, 'hold', '검사 자체의 명시 근거');
+    assert.equal(systemVerdict(p, { ...check, source: source.kind }).level, 'needs_rule_clarification', '검사 자체의 명시 근거');
     sibling.checks = [label, { ...presence, source, expected: 'false' }];
-    assert.deepEqual(levels(), ['incomplete', 'incomplete'], '안 보일 것을 기대하는 검사는 존재 근거가 아니다');
+    assert.deepEqual(levels(), ['check_incomplete', 'check_incomplete'], '안 보일 것을 기대하는 검사는 존재 근거가 아니다');
     sibling.checks = [label, { ...presence, source, read: 'count', op: 'less', expected: '1' }];
-    assert.deepEqual(levels(), ['incomplete', 'incomplete'], '0건이 허용되는 검사는 존재 근거가 아니다');
+    assert.deepEqual(levels(), ['check_incomplete', 'check_incomplete'], '0건이 허용되는 검사는 존재 근거가 아니다');
     sibling.checks = [label, { ...presence, source, read: 'count', op: 'greater', expected: '0' }];
-    assert.deepEqual(levels(), ['hold', 'hold'], '1건 이상을 요구하는 개수 검사는 존재 근거다');
+    assert.deepEqual(levels(), ['needs_rule_clarification', 'needs_rule_clarification'], '1건 이상을 요구하는 개수 검사는 존재 근거다');
     sibling.checks = [label, { ...presence, source, target: 'T5' }];
-    assert.deepEqual(levels(), ['incomplete', 'incomplete'], '다른 대상의 기대는 존재 근거가 아니다');
+    assert.deepEqual(levels(), ['check_incomplete', 'check_incomplete'], '다른 대상의 기대는 존재 근거가 아니다');
   }
 });
 
@@ -485,8 +487,8 @@ test('머리말이 덮어 누르지 못한 행동은 AI 분류 없이 결함 후
   const run = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: dir('covered-header'), timeoutMs: 1500 });
   const v = preclassify(p, run).find(x => x.id === 'S1.A1')!;
   assert.equal(v.class, 'app_defect_candidate');
-  assert.equal(systemVerdict(p, { ...v, reproduction: 'reproduced' }).level, 'ui_defect');
-  assert.equal(systemVerdict(p, { ...v, error: 'locator.click: Timeout\n<div class=x>…</div> from <div role=dialog>…</div> subtree intercepts pointer events', reproduction: 'reproduced' }).level, 'hold', '팝업이 가로챈 것은 그대로 보류');
+  assert.equal(systemVerdict(p, { ...v, reproduction: 'reproduced' }).level, 'confirmed_bug');
+  assert.equal(systemVerdict(p, { ...v, error: 'locator.click: Timeout\n<div class=x>…</div> from <div role=dialog>…</div> subtree intercepts pointer events', reproduction: 'reproduced' }).level, 'needs_rule_clarification', '팝업이 가로챈 것은 그대로 보류');
 });
 
 test('증거 줄이기: 첫 파일은 그대로, 뒤 파일은 앞에 없던 줄과 상위 줄만 보이고, 인용 검사는 원래 파일로 한다', () => {
@@ -524,41 +526,41 @@ test('입력 유효성 보류는 같은 대상의 성공한 입력, 체크포인
   const base = (results: typeof old): Verdict => ({ ...preclassify(p, { ...results, runDir: '', exitCode: 1 })[0], class: 'app_defect_candidate', reproduction: 'reproduced' });
   assert.equal(old.scenarios[0].checks[0].fieldInvalid, undefined);
   assert.equal(base(old).fieldInvalid, undefined);
-  assert.equal(systemVerdict(p, base(old), old.scenarios[0]).level, 'bug_medium', '유효성 미수집 기록');
+  assert.equal(systemVerdict(p, base(old), old.scenarios[0]).level, 'confirmed_bug', '유효성 미수집 기록');
   entries[3].fieldInvalid = 'aria-invalid';
   const current = reconcile(p, entries);
   const result = current.scenarios[0];
   const v = base(current);
   assert.match(systemVerdict(p, v, result).reason, /잘못된 값으로 표시됨\(aria-invalid\)/);
-  assert.equal(systemVerdict(p, v, result).level, 'hold');
-  assert.equal(systemVerdict(p, v).level, 'bug_medium', '성공 여부 기록 없음');
+  assert.equal(systemVerdict(p, v, result).level, 'needs_rule_clarification');
+  assert.equal(systemVerdict(p, v).level, 'confirmed_bug', '성공 여부 기록 없음');
   for (const status of ['not_run', 'not_executed', 'uncertain_execution'] as const) {
-    assert.equal(systemVerdict(p, v, { ...result, steps: [{ id: 'S1.A1', status }, result.steps[1]] }).level, 'bug_medium', status);
+    assert.equal(systemVerdict(p, v, { ...result, steps: [{ id: 'S1.A1', status }, result.steps[1]] }).level, 'confirmed_bug', status);
   }
-  assert.equal(systemVerdict(p, v, { ...result, id: 'S2' }).level, 'bug_medium');
+  assert.equal(systemVerdict(p, v, { ...result, id: 'S2' }).level, 'confirmed_bug');
   s.steps[0].op = 'click';
-  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '클릭만 성공');
+  assert.equal(systemVerdict(p, v, result).level, 'confirmed_bug', '클릭만 성공');
   s.steps[0].op = 'select';
-  assert.equal(systemVerdict(p, v, result).level, 'hold', '같은 대상의 선택 성공');
+  assert.equal(systemVerdict(p, v, result).level, 'needs_rule_clarification', '같은 대상의 선택 성공');
   c.target = 'T2';
-  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '다른 대상');
+  assert.equal(systemVerdict(p, v, result).level, 'confirmed_bug', '다른 대상');
   c.target = 'T1';
   c.read = 'text';
-  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '값 이외의 읽기');
+  assert.equal(systemVerdict(p, v, result).level, 'confirmed_bug', '값 이외의 읽기');
   c.read = 'value';
   c.after = 'start';
-  assert.equal(systemVerdict(p, v, result).level, 'bug_medium', '입력 이전 체크포인트');
+  assert.equal(systemVerdict(p, v, result).level, 'confirmed_bug', '입력 이전 체크포인트');
   c.after = 'S1.A1';
-  for (const [kind, level] of [['observed', 'hold'], ['requirement', 'bug_high'], ['constraint', 'bug_medium']] as const) {
+  for (const [kind, level] of [['observed', 'needs_rule_clarification'], ['requirement', 'confirmed_bug'], ['constraint', 'confirmed_bug']] as const) {
     c.source = { kind };
     assert.equal(systemVerdict(p, { ...v, source: kind }, result).level, level, kind);
   }
   const explicit = { ...v, source: 'constraint' };
   const unrun = systemVerdict(p, { ...explicit, reproduction: undefined }, result);
-  assert.equal(unrun.level, 'hold');
+  assert.equal(unrun.level, 'needs_retest');
   assert.match(unrun.reason, /재현 미실행.*aria-invalid/);
   const interrupted = systemVerdict(p, { ...explicit, reproduction: 'reproduction_inconclusive', reproductionReason: 'execution_incomplete', reproductionDetail: '다시 읽지 못함' }, result);
-  assert.equal(interrupted.level, 'hold');
+  assert.equal(interrupted.level, 'needs_retest');
   assert.match(interrupted.reason, /재현 판단 불가.*실행 미완료.*다시 읽지 못함.*aria-invalid/);
 });
 
@@ -614,6 +616,6 @@ test('로컬 폼에서 제출 차단, 잘못된 결과 출력, 즉시 보정 요
   };
   const judgment = await judge({ plan: p, run, send, model: 'claude-sonnet-5-5', budget: new Budget(1), reproduceDir: dir('field-invalid-repro'), timeoutMs: 1500 });
   assert.deepEqual(judgment.verdicts.filter(v => v.observed === 'mismatch').map(v => [v.id, v.reproduction, v.system?.level]), [
-    ['S1.C1', 'reproduced', 'hold'], ['S2.C1', 'reproduced', 'bug_medium'], ['S3.C1', 'reproduced', 'bug_high'],
+    ['S1.C1', 'reproduced', 'needs_rule_clarification'], ['S2.C1', 'reproduced', 'confirmed_bug'], ['S3.C1', 'reproduced', 'confirmed_bug'],
   ]);
 });

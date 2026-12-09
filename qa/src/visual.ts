@@ -112,6 +112,23 @@ function geometrySummary(g?: ShotGeometry): string {
 const LAYOUT_WORDS = /겹침|겹치|겹쳐|포개|가림|가려|가리|가린|덮|잘[림렸려린리라]|가로(?:로)?\s*(?:넘|스크롤)|넘침|삐져|가로채|\b(?:overlap\w*|occlu\w*|cover(?:s|ed|ing)?|obscur\w*|clip(?:s|ped|ping)?|crop(?:s|ped|ping)?|overflow\w*|horizontal scroll)\b/i;
 const isLayout = (c: Criterion, condition: string) => Boolean(c.layout_claim) || LAYOUT_WORDS.test(`${condition} ${c.evidence}`);
 
+/** 예전 저장본에도 촬영 기하와 계산 점검이 필요한 시각 주장의 문턱을 적용한다. */
+export function visualProofMissing(record: VisualRecord, reproduced: boolean): boolean {
+  const unmet = record.assessment?.criteria.filter(c => c.status === 'unmet') ?? [];
+  const repeated = unmet.filter(c => record.replay?.criteria?.some(r => r.n === c.n && r.same === 'yes'));
+  const eligible = repeated.length ? repeated : unmet;
+  const blocking = eligible.filter(c => c.blocks_use === true);
+  const relevant = visualBlocksUse(record) && blocking.length ? blocking : eligible;
+  return relevant.length > 0 && relevant.every(c => {
+    const text = `${record.criteria[c.n - 1]} ${c.evidence}`;
+    if (/대비|포커스|\b(?:contrast|focus)\b/i.test(text)) return true;
+    if (!isLayout(c, record.criteria[c.n - 1])) return false;
+    const replay = record.replay?.criteria?.find(r => r.n === c.n);
+    return !record.shot?.geometry || !c.layout_claim || !c.geometry_id ||
+      (reproduced && (replay?.same !== 'yes' || !record.replay?.shot?.geometry || !replay.geometry_id));
+  });
+}
+
 function matchesGeometry(g: ShotGeometry | undefined, claim: LayoutClaim | null | undefined, c: LocatedEvidence): GeometryFinding | undefined {
   if (!g || !claim || !c.evidence_box || !/^G[1-9][0-9]*$/.test(c.geometry_id ?? '')) return;
   const f = g.findings[Number(c.geometry_id!.slice(1)) - 1];

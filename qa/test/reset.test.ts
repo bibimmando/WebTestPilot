@@ -93,7 +93,7 @@ test('재현 두 축: 쓰기 허용 + 초기화 없음이라도 같은 시나리
   assert.deepEqual([v.reproduction, v.reproducedWithoutReset], ['reproduced', true], JSON.stringify(v));
   // AI가 결함 후보로 분류했다면: 요구사항 근거여도 확신 중간이 상한이다.
   const sys = systemVerdict(p, { ...v, class: 'app_defect_candidate' });
-  assert.equal(sys.level, 'bug_medium');
+  assert.deepEqual([sys.level, sys.confidence], ['confirmed_bug', 'medium']);
   assert.match(sys.reason, /초기화 없이/);
   assert.ok(existsSync(join(out, 'repro')));
 });

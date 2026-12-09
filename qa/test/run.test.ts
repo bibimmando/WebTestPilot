@@ -283,7 +283,7 @@ test('reconcile·1차 분류: 관측 참조는 정상적으로 읽은 값만 쓰
   const withSignal = (text: string) => preclassify({ ...p, scenarios: [s] }, { runDir: '', exitCode: 1, problems: [], requirements: [],
     scenarios: [{ ...startFailed.scenarios[0], signals: [{ kind: 'requestfailed', after: 'start', url: 'http://x/', text }] }] }).find(x => x.kind === 'start')!;
   const net = withSignal('GET net::ERR_INTERNET_DISCONNECTED');
-  assert.deepEqual([net.class, systemVerdict(p, net).level, systemVerdict(p, net).reason], ['environment_failure', 'incomplete', '실행 환경 네트워크 끊김(GET net::ERR_INTERNET_DISCONNECTED)']);
+  assert.deepEqual([net.class, systemVerdict(p, net).level, systemVerdict(p, net).reason], ['environment_failure', 'check_incomplete', '실행 환경 네트워크 끊김(GET net::ERR_INTERNET_DISCONNECTED)']);
   assert.equal(withSignal('GET net::ERR_CONNECTION_REFUSED').class, 'needs_triage');
 });
 
@@ -332,7 +332,7 @@ test('C4: 같은 템플릿 다른 페이지에서 계획을 실행하고, 대상
   // 기록(record)은 판정 항목이 아니라 판정 목록에 넣지 않는다(통과로 세거나 AI로 분류하지 않음).
   assert.equal(v[p.scenarios[3].checks[0].id], undefined);
   assert.equal(v['S7.C2'].class, 'mismatch', '구조로 고정한 대상이 없으면 요소 누락일 수 있어 숨기지 않는다');
-  assert.equal(systemVerdict(p, v['S7.C1']).level, 'incomplete');
+  assert.equal(systemVerdict(p, v['S7.C1']).level, 'check_incomplete');
   assert.deepEqual(validate({ ...p, scenarios: [{ ...p.scenarios[0], id: 'S9', variantOf: 'S99' }] }, [], new Map(Object.entries(p.targets)), [origin])
     .filter(e => e.includes('variantOf')).length, 1, '원본 없는 복제 표식은 거부한다');
 });

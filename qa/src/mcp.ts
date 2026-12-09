@@ -7,7 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, ListPromptsRequestSchema, GetPromptRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { openContext } from './browser.ts';
-import { assertStartAllowed, exploreTools, SYSTEM, taskMessage, type Held, type Part, type Scope } from './explore.ts';
+import { assertStartAllowed, exploreTools, finalizeObservationLinks, SYSTEM, taskMessage, type Held, type Part, type Scope } from './explore.ts';
 import type { Plan, Requirement } from './plan.ts';
 import { login, readAppConfig } from './login.ts';
 import { resourceMonitor } from './resource-observation.ts';
@@ -30,7 +30,7 @@ const policy = { origins: a.origins ? a.origins.split(',') : [new URL(startUrl).
 const task = { policy, startUrl, requirements };
 // 템플릿별 대화 하나(개발용): 확인 스크립트가 사이트 지도·이번 템플릿·이어 쓸 번호를 파일로 준다.
 const scope = a.scope ? JSON.parse(readFileSync(a.scope, 'utf8')) as Scope & { taken: string[]; nextT: number; nextQ: number } : undefined;
-const part: Part | undefined = scope ? { taken: new Set(scope.taken), next: { T: scope.nextT, Q: scope.nextQ }, questions: [], urls: new Set(), issues: [] } : undefined;
+const part: Part | undefined = scope ? { taken: new Set(scope.taken), next: { T: scope.nextT, Q: scope.nextQ }, questions: [], urls: new Set() } : undefined;
 assertStartAllowed(task);
 if (a['print-prompt']) {
   console.log(`${SYSTEM}\n\n${taskMessage(task, scope)}`);
@@ -60,7 +60,8 @@ server.setRequestHandler(CallToolRequestSchema, async req => {
     const r = await tool.run(req.params.arguments ?? {});
     if (r.done !== undefined) {
       const plan = r.done as Plan;
-      writeFileSync(a.out!, JSON.stringify({ ...plan, observations: [...plan.observations, ...(part?.issues ?? held.issues ?? [])], blocked, violations }, null, 2));
+      finalizeObservationLinks(held.issues ?? [], held.links, [plan]);
+      writeFileSync(a.out!, JSON.stringify({ ...plan, observations: [...plan.observations, ...(held.issues ?? [])], blocked, violations }, null, 2));
       return { content: [{ type: 'text', text: `${r.text} 저장: ${a.out}` }] };
     }
     return { content: [{ type: 'text', text: r.text }, ...(r.image ? [{ type: 'image' as const, data: r.image, mimeType: 'image/png' }] : [])], isError: r.isError ?? false };

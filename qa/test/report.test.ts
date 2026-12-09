@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { buildReport, groundNote, mergeNotes, noticesIn, renderHtml, writeReport } from '../src/report.ts';
 import type { Plan } from '../src/plan.ts';
@@ -65,6 +66,58 @@ function savedRun(): string {
   return dir;
 }
 
+test('6칸 집계는 저장된 시나리오 판정과 확정 화면 점검을 함께 센다', () => {
+  const report = buildReport(savedRun());
+  assert.equal(report.version, 'report/3');
+  assert.equal(report.levels.confirmed_bug, 2);
+  assert.equal(report.bugTypes?.ui, 1);
+  assert.equal(report.levels.check_incomplete, 1);
+  assert.equal(report.levels.passed, 0);
+  assert.equal(report.levels.needs_rule_clarification, 1);
+  assert.equal(report.bugs[0].confidence, 'medium');
+});
+
+test('같은 촬영 조건의 같은 DOM 가림 쌍은 시각 판정과 화면 점검에서 한 번 센다', () => {
+  const dir = savedRun();
+  const verdicts = join(dir, 'run', 'verdicts.json');
+  const explore = join(dir, 'explore.json');
+  const j = JSON.parse(readFileSync(verdicts, 'utf8'));
+  const ex = JSON.parse(readFileSync(explore, 'utf8'));
+  const size = { width: 390, height: 844 }, scroll = { x: 0, y: 0 };
+  const subject = JSON.stringify(['button "담기"', 'add']), blocker = JSON.stringify(['div', 'shade']);
+  const shot = { url, viewport: size, scroll, geometry: 'evidence/layout.json' };
+  writeFileSync(join(dir, 'run', shot.geometry), JSON.stringify({ url, viewport: size, scroll,
+    elements: [{ key: subject }, { key: blocker }], findings: [{ kind: 'control-cover', target: 0, cover: 1 }] }));
+  Object.assign(j.verdicts[0], { visual: { shot, criteria: ['담기 버튼이 가려지지 않는다'],
+    assessment: { blocks_use: true, criteria: [{ n: 1, status: 'unmet', evidence: '덮개에 가림', blocks_use: true, layout_claim: 'control-cover', geometry_id: 'G1' }] },
+    replay: { shot, criteria: [{ n: 1, same: 'yes', geometry_id: 'G1' }] } } });
+  const findings = ex.sitemap.audit[0].findings;
+  Object.assign(findings[0].pair, { subject, blocker });
+  findings.push({ ...findings[0], pair: { ...findings[0].pair, subject: JSON.stringify(['button "담기"', 'another-add']) } });
+  writeFileSync(verdicts, JSON.stringify(j));
+  writeFileSync(explore, JSON.stringify(ex));
+  const report = buildReport(dir);
+  assert.equal(report.bugs.length, 3);
+  assert.equal(report.levels.confirmed_bug, 2);
+  assert.equal(report.bugTypes?.ui, 2);
+  assert.equal(report.bugs[0].findingId, report.bugs[1].findingId);
+  assert.notEqual(report.bugs[0].findingId, report.bugs[2].findingId);
+});
+
+test('데스크톱은 report/3 숫자를 그대로 읽고, 구버전의 보류와 자동화 실패를 매핑한다', () => {
+  const { reportSummary } = createRequire(import.meta.url)('../../desktop/report-summary.cjs');
+  const report = buildReport(savedRun());
+  const current = reportSummary(JSON.parse(JSON.stringify(report)));
+  assert.deepEqual(current.levels, report.levels);
+  assert.deepEqual(current.bugTypes, report.bugTypes);
+  assert.deepEqual(current.checkItems, report.checkItems);
+  const old = reportSummary({ version: 'report/2', bugs: [{ level: 'bug_high', scenario: 'S1' }, { level: 'bug_medium', scenario: 'S1' }],
+    hold: [{ level: 'hold', reason: '값이 달라짐 · 재현 미실행' }], uiDefects: report.uiDefects, observations: [{ held: true }],
+    incomplete: { items: [{ level: 'not_bug', check: {}, classification: { class: 'automation_failure' } }] }, passed: { checks: 4 } });
+  assert.deepEqual(Object.values(old.levels), [2, 1, 1, 0, 1, 4]);
+  assert.deepEqual([old.bugTypes.function, old.bugTypes.ui], [1, 1]);
+});
+
 test('부록 D는 현재 항목의 판정으로 집계하고 원판정과 변경 건수를 남긴다', () => {
   const dir = savedRun();
   const planFile = join(dir, 'plan.json'), verdictFile = join(dir, 'run', 'verdicts.json'), resultFile = join(dir, 'run', 'results.json');
@@ -107,16 +160,16 @@ test('부록 D는 현재 항목의 판정으로 집계하고 원판정과 변경
   writeFileSync(resultFile, JSON.stringify(r));
 
   const rep = buildReport(dir);
-  assert.deepEqual(rep.system, { requirement: { hold: 1 }, autonomous: { incomplete: 2, not_bug: 1 }, preparation: { not_bug: 1 }, variant: { hold: 1 } });
-  assert.deepEqual(rep.hold.map(x => [x.id, x.storedLevel, x.level]), [['S1.C1', 'incomplete', 'hold'], ['S3.C1', 'bug_medium', 'hold']]);
-  assert.deepEqual(rep.verdictChanges, [{ id: 'S1.C1', storedLevel: 'incomplete', level: 'hold' }, { id: 'S3.C1', storedLevel: 'bug_medium', level: 'hold' }]);
+  assert.deepEqual(rep.system, { requirement: { needs_retest: 1 }, autonomous: { check_incomplete: 3 }, preparation: { passed: 1 }, variant: { needs_rule_clarification: 1 } });
+  assert.deepEqual(rep.hold.map(x => [x.id, x.storedLevel, x.level]), [['S1.C1', 'incomplete', 'needs_retest'], ['S3.C1', 'bug_medium', 'needs_rule_clarification']]);
+  assert.equal(rep.verdictChanges?.length, 5);
   assert.match(rep.hold[0].reason, /실행 미완료.*재실행 중 대상 미해결/);
   assert.deepEqual(rep.passed, { checks: 1, byClass: { passed_inferred: 1 }, records: 1 });
   const total = Object.values(rep.system).flatMap(g => Object.values(g)).reduce((a, b) => a + b, 0);
-  assert.equal(total, rep.bugs.length + rep.hold.length + rep.visual.length + rep.incomplete.total + rep.passed.checks);
+  assert.equal(total, rep.bugs.filter(x => !x.audit).length + rep.hold.length + rep.visual.length + rep.incomplete.total + rep.passed.checks);
   const html = renderHtml(rep, dir).split('<h2>D 실행 정보</h2>')[1];
-  assert.ok(html.includes(`<th>검사 항목</th><td>${total}개 <span class="small">버그 판정`));
-  assert.match(html, /현재 규칙으로 다시 판정.*2건 바뀜 \(미완료→판단 보류 1, 버그 — 확신 중간→판단 보류 1\)/);
+  assert.ok(html.includes(`<th>검사 항목</th><td>${rep.checkItems.total}개 <span class="small">버그 확정 검사`));
+  assert.match(html, /현재 규칙으로 다시 판정.*5건 바뀜.*미완료→같은 조건에서 재검사/);
 });
 
 test('보고서: 행동 뒤 지속과 재시도 상태를 보존하고 독립 재현이 없는 관찰을 결함에 넣지 않는다', () => {
@@ -149,7 +202,7 @@ test('보고서: 행동 뒤 지속과 재시도 상태를 보존하고 독립 �
 test('보고서 영역: 사이트 구조의 묶음별로 발견을 세고, 여러 페이지에 같은 대상으로 나온 점검은 공통 영역으로 한 번만 보인다', () => {
   const dir = savedRun();
   const old = buildReport(dir);
-  assert.deepEqual(old.areas?.map(a => [a.kind, a.templates.map(t => [t.template, t.bugs])]), [['all', [[url, 1], ['http://app.test/cart', 0]]]],
+  assert.deepEqual(old.areas?.map(a => [a.kind, a.templates.map(t => [t.template, t.bugs])]), [['all', [[url, 2], ['http://app.test/cart', 0]]]],
     '구조 정보가 없는 예전 실행은 영역 하나(전체)');
   const ex = JSON.parse(readFileSync(join(dir, 'explore.json'), 'utf8'));
   const [cart, help] = ['http://app.test/cart', 'http://app.test/help'];
@@ -162,25 +215,25 @@ test('보고서 영역: 사이트 구조의 묶음별로 발견을 세고, 여�
   writeFileSync(join(dir, 'explore.json'), JSON.stringify(ex));
   const r = buildReport(dir);
   assert.deepEqual(r.areas!.map(a => [a.kind, a.hub, a.templates.map(t => [t.template, t.bugs, t.ui, t.improvements])]),
-    [['hub', url, [[url, 1, 1, 0], [cart, 0, 0, 0], [help, 0, 0, 0]]]], '목록 페이지가 중심 노드, 공통 영역 점검은 종류별 개수에서 뺀다');
+    [['hub', url, [[url, 2, 1, 0], [cart, 0, 0, 0], [help, 0, 0, 0]]]], '목록 페이지가 중심 노드, 공통 영역 점검은 종류별 개수에서 뺀다');
   assert.deepEqual(r.commonAudit?.map(a => [a.kind, a.pages]), [['unnamed-control', 3]]);
   assert.equal(r.improvements.length, 3, 'report.json의 페이지별 점검 목록은 그대로다');
   const html = renderHtml(r, dir);
-  assert.ok(!html.includes('공통 영역(헤더·메뉴·푸터 등) 문제다') && html.includes('개선 제안 3건'), '공통 영역 발견이 개선 제안이면 화면 점검 결함에 넣지 않고 부록 B로');
+  assert.ok(!html.includes('공통 영역(헤더·메뉴·푸터 등) 문제다') && html.includes('화면 점검 기록과 개선 제안'), '공통 영역 발견이 개선 제안이면 화면 점검 결함에 넣지 않고 부록 B로');
   assert.ok(html.includes('<tr class="sum"><td>합계</td>'), '페이지별 표에 합계 줄');
-  assert.ok(html.indexOf('화면 점검 결함 <b>') < html.indexOf('<section class="finding"'), '화면 점검 결함은 발견 상세보다 앞(버그 목록 다음)');
+  assert.ok(html.indexOf('<h2>수정할 버그</h2>') < html.indexOf('<section class="finding"'));
   assert.ok(html.includes('<p class="small">/list에서 이어지는 페이지 › /list'), '발견마다 영역과 페이지 종류를 보인다');
 });
 
 test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·근거·증거를 남기며, 미완료와 범위 밖을 숨기지 않는다', async () => {
   const dir = savedRun();
   const r = buildReport(dir);
-  assert.deepEqual([r.version, r.run.startUrl, r.run.endReason, r.run.spentUsd], ['report/2', 'http://app.test/list', 'incomplete', 1.2346]);
+  assert.deepEqual([r.version, r.run.startUrl, r.run.endReason, r.run.spentUsd], ['report/3', 'http://app.test/list', 'incomplete', 1.2346]);
   assert.deepEqual(r.run.verdicts, { file: 'verdicts.json', stage: 'done', later: [{ file: 'verdicts-3.json', stage: 'unreadable' }, { file: 'verdicts-2.json', stage: 'preclassified' }] },
     '끝난 판정을 쓰고, 그 뒤의 끝나지 않았거나 읽을 수 없는 재판정을 함께 남긴다');
   assert.deepEqual(r.run.incompleteReasons, ['http://app.test/cart: stalled (화면이 바뀌지 않는 행동 8번 연속)'], '계획 못 한 페이지 종류와 사유');
   assert.match(r.run.scope.writes, /차단/);
-  assert.deepEqual(r.bugs.map(b => [b.id, b.level, b.basis]), [['S1.C1', 'bug_medium', 'autonomous']]);
+  assert.deepEqual(r.bugs.map(b => [b.id, b.level, b.basis]), [['S1.C1', 'confirmed_bug', 'autonomous'], ['audit:1', 'confirmed_bug', 'autonomous']]);
   assert.deepEqual(r.bugs[0].steps, ['http://app.test/list 열기', '"Orb Lamp" 영역의 버튼 누르기'], '이름 없는 버튼도 라벨 영역으로, 읽는 말로 적는다');
   assert.deepEqual([r.bugs[0].check!.target, r.bugs[0].check!.expected, r.bugs[0].check!.actual, r.bugs[0].reproduction], ['"담은 상품" 목록 안의 목록 항목', '1', '0', { result: 'reproduced' }]);
   assert.deepEqual(r.bugs[0].evidence, ['run/evidence/S1.C1.png']);
@@ -195,23 +248,23 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   assert.deepEqual([r.questions.map(q => q.id), r.observations.length, r.coverage.unvisitedLinks], [['Q1'], 1, ['http://app.test/help']]);
 
   const html = renderHtml(r, dir);
-  assert.ok(html.includes('화면 점검 결함 <b>1건</b>') && html.includes('확인하지 못한 점검 발견 1건') && html.includes('정상 거절일 수 있음'));
+  assert.ok(html.includes('수정할 버그 2건') && html.includes('확인하지 못한 점검 발견 <b>1건') && html.includes('정상 거절일 수 있음'));
   assert.ok(html.includes('<b>S2.A1</b>') && html.includes('대상을 잘못 찾음'), '미완료 구역에 항목·원래 결과·분류 근거를 보인다');
   assert.ok(html.includes('수집 실패: aria: 페이지 닫힘'), '미완료 항목 표에도 증거 수집 실패를 보인다');
   assert.ok(html.includes('not_executed:target_changed:0'), '부록의 판정 못 한 항목에 원래 결과를 남긴다');
   assert.ok(html.includes('수집 상한을 넘어 버린 신호 3건'), '버린 오류 신호 수를 숨기지 않는다');
   // 시각 판정이 개선 제안뿐이면 UI 결함 타일에 넣지 않는다.
-  const onlyImprovement = renderHtml({ ...r, bugs: [], visual: [{ ...r.bugs[0], level: 'improvement' }] }, dir);
-  assert.ok(onlyImprovement.includes('<div class="cnt zero"><p class="big">0</p><p><i class="dot t-ui"></i><b>UI</b></p></div>'), '화면 점검 결함과 개선 제안은 버그 수에 넣지 않는다');
+  const onlyImprovement = renderHtml({ ...r, bugs: [], bugTypes: undefined, visual: [{ ...r.bugs[0], level: 'improvement' }] }, dir);
+  assert.ok(onlyImprovement.includes('<div class="cnt zero"><p class="big">0</p><p><i class="dot t-ui"></i><b>UI</b></p></div>'), '개선 제안은 버그 수에 넣지 않는다');
   // 버그 개수(02): 발견 단위, 유형·도메인별. 규칙 action-has-effect는 기능, 점검 가림은 UI.
   assert.deepEqual([r.bugs[0].bugType, r.uiDefects[0].bugType?.type], [{ type: 'function', basis: '일반 규칙 action-has-effect' }, 'ui']);
-  assert.deepEqual(r.bugTypes, { total: 1, function: 1, routing: 0, ui: 0, input: 0, byOrigin: [{ origin: 'http://app.test', total: 1, function: 1, routing: 0, ui: 0, input: 0 }],
-    byPage: [{ page: url, total: 1, function: 1, routing: 0, ui: 0, input: 0 }] }, '버그 수는 시나리오 발견만(화면 점검 결함 제외), 페이지별은 발견이 나온 페이지마다');
-  assert.ok(html.includes('<p class="big">1</p><p><b>합계</b></p>'), '버그 합계');
-  assert.ok(html.includes('<h2>버그 <b>1건</b></h2>') && html.includes('<h2>판정하지 못한 항목 <b>2건</b></h2>'), '4~8을 도메인마다 보인다');
+  assert.deepEqual(r.bugTypes, { total: 2, function: 1, routing: 0, ui: 1, input: 0, byOrigin: [{ origin: 'http://app.test', total: 2, function: 1, routing: 0, ui: 1, input: 0 }],
+    byPage: [{ page: url, total: 2, function: 1, routing: 0, ui: 1, input: 0 }] });
+  const sections = ['요약', '수정할 버그', '확인할 사항', '검사 미완료 · 사유 확인', '통과 검사 0개'];
+  assert.ok(sections.every((title, i) => !i || html.indexOf(`<h2>${title}</h2>`) > html.indexOf(`<h2>${sections[i - 1]}</h2>`)));
   assert.ok(html.includes('<p class="lab">기대</p><p class="strong">1개</p>') && html.includes('<p class="lab">실제</p><p class="strong red">0개</p>'), '대상별 기대·실제');
   assert.ok(html.includes('<td>GET /api<p class="small">요청 오류 응답</p></td><td class="c"><b>500</b></td>'), '오류 신호 표: 경로 | 응답 | 난 곳');
-  assert.ok(html.includes('<td>/list</td><td class="tot"><b>1</b></td>'), '페이지별 버그 수');
+  assert.ok(html.includes('<td>/list</td><td class="tot"><b>2</b></td>'), '페이지별 버그 수');
   const { targetText, readableAudit } = await import('../src/report.ts');
   assert.equal(readableAudit('a "Shop" 를 a "Maison" 가 가림'), '"Shop" 링크를 "Maison" 링크가 가림', '태그 이름을 읽는 말로, 조사는 받침에 맞춰');
   assert.equal(readableAudit('button "Today" 를 div[role=dialog] "" 가 가림'), '"Today" 버튼을 글자 없는 창이 가림', '역할이 있으면 역할 이름, 글자가 없으면 그렇게');
@@ -271,7 +324,7 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
   const { factsHash } = await import('../src/report.ts');
   const b0 = titled.bugs[0];
   const changed = [
-    { ...b0, page: 'http://app.test/other' }, { ...b0, steps: [...b0.steps, '하나 더'] }, { ...b0, level: 'bug_high' as const },
+    { ...b0, page: 'http://app.test/other' }, { ...b0, steps: [...b0.steps, '하나 더'] }, { ...b0, level: 'confirmed_bug' as const, confidence: 'high' as const },
     { ...b0, check: { ...b0.check!, actual: '9' } }, { ...b0, classification: { ...b0.classification, reason: '다른 근거' } },
     { ...b0, visual: { criteria: [{ text: '조건', status: 'unmet', evidence: '다른 화면' }] } },
   ];
@@ -373,8 +426,8 @@ test('공통 원인 의심: 실패 시점 화면 알림(status·alert)에 같은
   writeFileSync(join(dir, 'run', 'evidence', 'S2.C1.aria.txt'), '- main:\n  - status: crypto.randomUUID is not a function Your unsaved input is retained.\n  - status: Saved\n');
   const r = buildReport(dir);
   assert.deepEqual(r.commonNotices, [{ text: 'crypto.randomUUID is not a function', findings: ['S1', 'S2'] }], '한 발견에만 보인 알림·짧은 알림은 묶지 않는다');
-  assert.deepEqual(r.bugs.map(x => x.level), ['bug_medium', 'bug_medium'], '판정은 그대로');
-  assert.match(renderHtml(r, dir), /같은 화면 알림<\/b> — 발견 1, 2/);
+  assert.deepEqual(r.bugs.map(x => x.level), ['confirmed_bug', 'confirmed_bug', 'confirmed_bug'], '판정은 그대로');
+  assert.match(renderHtml(r, dir), /같은 화면 알림<\/b> · 발견 1, 2/);
   // 알림이 하나의 발견에만 있으면 칸이 없다.
   writeFileSync(join(dir, 'run', 'evidence', 'S2.C1.aria.txt'), '- main:\n  - status: 다른 알림\n');
   assert.equal(buildReport(dir).commonNotices, undefined);
@@ -414,11 +467,11 @@ test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료
   assert.deepEqual(r.report.run.scenarios, { planned: 0, started: 0 });
   assert.equal(r.report.passed.checks, 0);
   assert.equal(r.report.bugs.length, 0);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')).observations, [{ ...issue, held: true }]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')).observations, [{ ...issue, held: true, outcome: { level: 'needs_evidence_review', reason: '저장 기록에 관찰과 검사의 연결 없음' } }]);
   assert.ok(r.pdf, r.pdfError ?? 'PDF 파일 없음');
   assert.equal(readFileSync(r.pdf).subarray(0, 5).toString(), '%PDF-');
   const html = readFileSync(join(dir, 'report.html'), 'utf8');
-  const card = html.slice(html.indexOf('탐색 중 본 결함 후보 <b>'), html.indexOf('A 판정하지 못한 항목'));
+  const card = html.slice(html.indexOf('이상 징후 검토 <b>1건</b></h3>'), html.indexOf('<h2>검사 미완료 · 사유 확인</h2>'));
   for (const text of ['기대 동작', issue.evidence.expected, '요구사항 R3', '실제 동작', issue.note, '근거', '본 순간 보고', '재현 방법',
     '보고 시점 촬영 실패: 시간 초과', '(실행 여부 불명확)', 'http://other.test/result 열기', 'region &quot;저장 결과&quot;']) assert.ok(card.includes(text), text);
   assert.match(card, /<details[^>]*>[^]*기록 추가[^]*<\/details>/);
@@ -447,8 +500,8 @@ test('보류 카드: 같은 시나리오의 다른 판정이 있어도 관찰을
   const report = buildReport(dir);
   assert.equal(report.observations.find(o => o.note === note)?.held, true);
   const html = renderHtml(report, dir);
-  const card = html.slice(html.indexOf('탐색 중 본 결함 후보 <b>'), html.indexOf('A 판정하지 못한 항목'));
-  assert.match(card, /관련 검사: S1 \(판정: 버그, 통과\), S2 \(판정: 미완료\)/);
+  const card = html.slice(html.indexOf('이상 징후 검토 <b>1건</b></h3>'), html.indexOf('<h2>검사 미완료 · 사유 확인</h2>'));
+  assert.match(card, /관련 시나리오\(메모\): S1 \(판정: 수정할 버그, 통과\), S2 \(판정: 검사 미완료 · 사유 확인\)/);
   assert.ok(card.includes(note));
   assert.match(card, /<th>근거<\/th>/, '기대가 없는 예전 관찰도 근거를 보인다');
   assert.doesNotMatch(card, /<th>기대 동작<\/th>/);
@@ -481,7 +534,7 @@ test('보류 카드: 같은 도메인의 서로 다른 페이지에서 본 이�
   );
   writeFileSync(path, JSON.stringify(plan));
   const html = renderHtml(buildReport(dir), dir);
-  assert.match(html, /탐색 중 본 결함 후보 <b>3건/);
+  assert.match(html, /이상 징후 검토 <b>3건/);
   assert.ok(html.includes('목록 합계 7') && html.includes('장바구니 합계 8'));
   assert.ok(html.includes('뒤로 이동 후 탭이 유지되지 않음'));
 });

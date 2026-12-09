@@ -13,7 +13,7 @@ const SYSTEM = readFileSync(new URL('../prompts/headline.md', import.meta.url), 
 
 /** 발견마다 제목을 쓰고 headlines.json(통과한 것)과 headlines-log.json(모든 시도)을 남긴다. 실패해도 보고서는 만들어진다 */
 export async function writeHeadlines(o: { dir: string; send: Send; model: string; budget: Budget; maxItems?: number }): Promise<Headlines> {
-  const groups = findingGroups(buildReport(o.dir)).slice(0, o.maxItems ?? 40);
+  const groups = findingGroups(buildReport(o.dir)).filter(g => !g[0].audit).slice(0, o.maxItems ?? 40);
   const out: Headlines = {};
   const log: { key: string; stop: string; detail?: string; text?: string; cost: number }[] = [];
   for (const items of groups) {

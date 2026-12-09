@@ -134,7 +134,7 @@ function renderHome() {
     h('div', { class: 'section-label' }, '최근 검사', h('button', { onclick: () => openRecords('all') }, '전체 보기')),
     h('div', { class: 'cards' }, recent.map(r => h('button', { class: 'run-card', onclick: () => openHistory(r.name) },
       h('b', { text: r.title || r.host }), h('div', { class: 'sub', text: `${r.host} · ${day(r.at)}` }),
-      h('div', { class: 'nums' }, h('span', { class: r.bugs ? 'bug' : '', text: `버그 ${r.bugs}` }), h('span', { text: `보류 ${r.hold}` }), h('span', { text: money(r.spentUsd) }), h('span', { text: dur(r.durationMs) }))))),
+      h('div', { class: 'nums' }, h('span', { class: r.bugs ? 'bug' : '', text: `수정할 버그 ${r.bugs}` }), h('span', { text: `확인할 사항 ${r.followUp}` }), h('span', { text: money(r.spentUsd) }), h('span', { text: dur(r.durationMs) }))))),
   ] : []));
   const s = S.settings;
   if (!s) return;
@@ -292,13 +292,16 @@ function renderResult(m) {
     h('p', { text: `테스트가 완료되었습니다. ${dur(r.durationMs)} 동안 ${r.pages}곳(페이지 종류 ${r.templates}개)을 탐색하고 시나리오 ${started}개를 실행했습니다. 버그와 재현 방법, 기대값 근거는 보고서에 정리했습니다.` }),
     r.endReason === 'incomplete' && r.incompleteReasons?.length ? h('div', { class: 'note', text: `일부 범위는 검사하지 못했습니다: ${r.incompleteReasons.slice(0, 2).join(' / ')}` }) : null,
     h('div', { class: 'tiles' },
-      h('div', { class: `tile${r.bugs ? ' bug' : ''}` }, h('b', { text: `${r.bugs}건` }), h('span', { text: `버그${r.bugTypes ? ` · ${[['function', '기능'], ['input', '입력'], ['routing', '이동'], ['ui', 'UI']].filter(([k]) => r.bugTypes[k]).map(([k, t]) => `${t} ${r.bugTypes[k]}`).join(' · ') || '없음'}` : ''}` })),
-      h('div', { class: `tile${r.uiDefects ? ' bug' : ''}` }, h('b', { text: `${r.uiDefects}건` }), h('span', { text: `화면 점검 결함${r.improvements ? ` · 개선 제안 ${r.improvements}` : ''}` })),
-      h('div', { class: 'tile' }, h('b', { text: `${r.hold}건` }), h('span', { text: '판단 보류' })),
+      h('div', { class: `tile${r.bugs ? ' bug' : ''}` }, h('b', { text: `수정할 버그 ${r.bugs}건` }),
+        h('span', { text: `고유 발견 · ${[['function', '기능'], ['input', '입력 검증'], ['routing', '라우팅'], ['ui', 'UI']].map(([k, t]) => `${t} ${r.bugTypes?.[k] ?? 0}`).join(' · ')}` }),
+        r.checkItems ? h('span', { text: `확정 검사 ${r.checkItems.confirmed}개 · 전체 검사 ${r.checkItems.total}개` }) : null),
+      ...[...FOLLOW_UP, 'check_incomplete', 'passed'].map(k => h('div', { class: 'tile' },
+        h('b', { text: `${r.levels[k]}${k === 'check_incomplete' || k === 'passed' ? '개' : '건'}` }),
+        h('span', { text: k === 'passed' ? '통과 검사' : LEVEL_LABEL[k] }))),
       h('div', { class: 'tile' }, h('b', { text: `${started}개` }), h('span', { text: `시나리오 실행${r.scenarios?.planned > started ? ` (계획 ${r.scenarios.planned})` : ''}` })),
       h('div', { class: 'tile' }, h('b', { text: money(r.spentUsd) }), h('span', { text: `비용 추정 · ${dur(r.durationMs)}` }))),
     r.findings?.length ? h('ul', { class: 'findings' }, r.findings.map(f => h('li', null,
-      h('span', { class: `lv${f.level === 'hold' ? ' hold' : ''}`, text: { bug_high: '버그·확신 높음', bug_medium: '버그·확신 중간', ui_defect: '버그·시각 판정', improvement: '개선 제안', hold: '판단 보류' }[f.level] ?? f.level }),
+      h('span', { class: `lv${f.level === 'confirmed_bug' ? '' : ' hold'}`, text: LEVEL_LABEL[f.level] ?? f.level }),
       h('span', { text: `${f.title} (${f.id})` })))) : null,
     r.pdf ? h('button', { class: 'file', onclick: () => openPdf(r) }, icon('i-pdf'), h('span', null, h('b', { text: 'report.pdf' }), h('span', { text: 'PDF · 앱에서 보기' }))) : null,
     buttons);
@@ -384,17 +387,23 @@ async function openHistory(name) {
   renderThread();
 }
 
+const LEVEL_LABEL = {
+  confirmed_bug: '수정할 버그', needs_evidence_review: '이상 징후 검토', needs_retest: '같은 조건에서 재검사',
+  needs_rule_clarification: '업무 규칙 확인', check_incomplete: '검사 미완료 · 사유 확인', passed: '통과', improvement: '개선 제안',
+};
+const FOLLOW_UP = ['needs_evidence_review', 'needs_retest', 'needs_rule_clarification'];
+
 // ───────────────────────── 검사 기록·보고서
 function openRecords(kind) { S.records = kind; show('records'); renderRecords(); }
 function renderRecords() {
   $('#records-title').textContent = S.records === 'reports' ? '보고서' : '검사 기록';
   const rows = S.history.filter(r => S.records !== 'reports' || r.pdf);
   $('#records-body').replaceChildren(rows.length ? h('table', { class: 'records' },
-    h('thead', null, h('tr', null, ['사이트', '일시', '버그', '보류', '시나리오', '비용', '시간', ''].map((t, i) => h('th', { class: i >= 2 && i <= 6 ? 'num' : '', text: t })))),
+    h('thead', null, h('tr', null, ['사이트', '일시', '수정할 버그', '확인할 사항', '시나리오', '비용', '시간', ''].map((t, i) => h('th', { class: i >= 2 && i <= 6 ? 'num' : '', text: t })))),
     h('tbody', null, rows.map(r => h('tr', { class: 'row', onclick: () => openHistory(r.name) },
       h('td', null, h('b', { text: r.title || r.host || r.name }), h('small', { text: r.startUrl })),
       h('td', { text: day(r.at) }),
-      h('td', { class: 'num', text: r.finished ? String(r.bugs) : '–' }), h('td', { class: 'num', text: r.finished ? String(r.hold) : '–' }),
+      h('td', { class: 'num', text: r.finished ? String(r.bugs) : '–' }), h('td', { class: 'num', text: r.finished ? String(r.followUp) : '–' }),
       h('td', { class: 'num', text: r.scenarios ? String(r.scenarios.started) : '–' }), h('td', { class: 'num', text: r.spentUsd !== undefined ? money(r.spentUsd) : '–' }),
       h('td', { class: 'num', text: r.durationMs ? dur(r.durationMs) : '–' }),
       h('td', null, h('span', { class: 'row-actions' },
@@ -857,11 +866,11 @@ function onPhase(e) {
     if (on) { R.mode = 'repro'; R.pages.clear(); R.cur = null; R.rows = []; renderLog(); step('repro', 'active', e.candidates.length ? `버그 후보 ${e.candidates.length}건 다시 실행` : '다시 실행할 후보 없음');
       setCaption(e.candidates.length ? '재현: 버그 후보를 처음부터 다시 실행해 확인합니다' : '재현: 다시 실행할 버그 후보가 없습니다'); setLogTitle('재현 기록'); }
     else {
-      const v = e.verdicts || [], bugs = v.filter(x => x.level === 'bug_high' || x.level === 'bug_medium'), hold = v.filter(x => x.level === 'hold');
-      step('repro', 'done', `버그 ${bugs.length}건 · 판단 보류 ${hold.length}건`);
+      const v = e.verdicts || [], bugs = v.filter(x => x.level === 'confirmed_bug'), review = v.filter(x => FOLLOW_UP.includes(x.level));
+      step('repro', 'done', `버그 판정 항목 ${bugs.length}개 · 확인할 항목 ${review.length}개`);
       const last = R.mismatches.at(-1), verdict = last && v.find(x => x.id === last.id);
-      if (verdict) showFinding({ ...last, tag: { bug_high: '버그', bug_medium: '버그', hold: '보류', not_bug: '버그 아님', incomplete: '미완료' }[verdict.level] ?? '판정',
-        note: [{ bug_high: '확신 높음', bug_medium: '확신 중간' }[verdict.level], { reproduced: '재현됨', flaky: '재현 불안정', reproduction_inconclusive: '재현 판단 불가' }[verdict.reproduction]].filter(Boolean).join(' · ') });
+      if (verdict) showFinding({ ...last, tag: LEVEL_LABEL[verdict.level] ?? '판정',
+        note: [{ high: '확신 높음', medium: '확신 중간' }[verdict.confidence], { reproduced: '재현됨', flaky: '재현 불안정', reproduction_inconclusive: '재현 판단 불가' }[verdict.reproduction]].filter(Boolean).join(' · ') });
     }
   } else if (e.name === 'report' && on) { setCaption('보고서를 만드는 중입니다'); $('#thinking').hidden = true; }
 }

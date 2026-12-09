@@ -23,7 +23,7 @@
     "productName": "WebTestPilot",
     "artifactName": "WebTestPilot-${version}-win.${ext}",
     "directories": { "output": "release" },
-    "files": ["main.js", "preload.js", "renderer/**", "build/icon.png", "package.json"],
+    "files": ["main.js", "report-summary.cjs", "preload.js", "renderer/**", "build/icon.png", "package.json"],
     "extraResources": [{ "from": "build-res", "to": ".", "filter": ["**/*"] }],
     "win": { "icon": "build/icon.png" }
   }

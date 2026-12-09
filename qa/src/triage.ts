@@ -11,7 +11,7 @@ import { sequence } from './generate.ts';
 import { runPlan, type RunResult } from './run.ts';
 import { inputBeforeCheck, type ScenarioResult } from './reconcile.ts';
 import { runAgent, type Budget, type Send, type Tool } from './agent.ts';
-import { judgeVisual, replayVisual, visualBlocksUse, type VisualRecord } from './visual.ts';
+import { judgeVisual, replayVisual, visualBlocksUse, visualProofMissing, type VisualRecord } from './visual.ts';
 import { maskGuidance } from './screenshot.ts';
 import type { StorageState } from './login.ts';
 import type { ResetResult } from './reset.ts';
@@ -59,16 +59,27 @@ export type Verdict = {
   /** 쓰기 허용·초기화 없음에서 같은 시나리오 안 앞뒤 비교라 초기화 없이 재실행해 재현함. 서버 상태가 달랐을 수 있어 확신 중간이 상한 */
   reproducedWithoutReset?: true;
   /** 단계별 결과 위에 붙이는 시스템 판정 (설계 3.3, 5장 6단계) */
-  system?: { level: SystemLevel; reason: string };
+  system?: SystemDecision | { level: LegacySystemLevel; reason: string };
 };
-/** ui_defect·improvement: 시각 검사(일반 규칙 ③ 등) 위반. 조작을 막으면 UI 결함, 아니면 개선 제안. 버그와 따로 센다 */
 /** 재현 판단 불가 사유(설계 6·7단계 "재현 두 축", Q10·Q28) */
 export type ReproReason = 'reset_unavailable' | 'reset_failed' | 'start_differs' | 'execution_incomplete' | 'result_differs' | 'code_changed' | 'login_differs' | 'view_differs' | 'unclear';
 export const REPRO_REASON_TEXT: Record<ReproReason, string> = {
   reset_unavailable: '초기화 불가', reset_failed: '초기화 실패', start_differs: '시작 상태 다름', execution_incomplete: '실행 미완료',
   result_differs: '재실행 결과가 최초와 다름', code_changed: '실행 코드 다름', login_differs: '로그인 조건 다름', view_differs: '화면 크기·스크롤 다름', unclear: '재현 결과 판단 불가',
 };
-export type SystemLevel = 'bug_high' | 'bug_medium' | 'not_bug' | 'hold' | 'incomplete' | 'ui_defect' | 'improvement';
+export const SYSTEM_LEVEL_TEXT = {
+  confirmed_bug: '수정할 버그', needs_evidence_review: '이상 징후 검토', needs_retest: '같은 조건에서 재검사',
+  needs_rule_clarification: '업무 규칙 확인', check_incomplete: '검사 미완료 · 사유 확인', passed: '통과',
+} as const;
+export type SystemLevel = keyof typeof SYSTEM_LEVEL_TEXT;
+export type LegacySystemLevel = 'bug_high' | 'bug_medium' | 'not_bug' | 'hold' | 'incomplete' | 'ui_defect';
+export type OutcomeLevel = SystemLevel | 'improvement';
+export const BUG_BASIS_TEXT = {
+  requirement: '요구사항', comparison: '승인된 비교 관계', screen: '화면 안내', rule: '등록 일반 규칙',
+  interface: '화면 기하·조작 증거', calculation: '화면 계산 점검',
+} as const;
+export type BugBasis = keyof typeof BUG_BASIS_TEXT;
+export type SystemDecision = { level: OutcomeLevel; reason: string; confidence?: 'high' | 'medium'; bugBasis?: BugBasis; question?: string; questionId?: string };
 
 /**
  * 보이는 조작 요소를 공통 영역(머리말·메뉴·꼬리말)이 덮어 클릭을 가로챘다는 Playwright 오류. 사용자도 누를 수 없으므로 AI 분류 없이 결함 후보로 두고 재현으로 확정한다.
@@ -473,7 +484,12 @@ export async function reproduce(o: { run: RunResult; verdicts: Verdict[]; runDir
     if (second.precondition === 'failed') { inconclusive('start_differs', '재실행에서 선행조건(시작 조건)이 통과하지 못함'); continue; }
     // 시각 검사는 촬영 상태만 같으므로 서명으로 비교하지 않는다. 같은 위반이 다시 보이는지는 replayVisual이 이미지로 판단한다.
     if (v.visual) continue;
-    const relative = plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id)?.expected_from !== undefined;
+    const check = plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id);
+    if (check?.confirmationUrl && !sameConfirmationPages(check, second)) {
+      inconclusive('execution_incomplete', '재실행에서 관찰과 같은 URL의 값을 읽었는지 확인하지 못함');
+      continue;
+    }
+    const relative = check?.expected_from !== undefined;
     const before = signature(first, v, relative);
     const after = signature(second, v, relative);
     if (after === before) {
@@ -490,33 +506,44 @@ export async function reproduce(o: { run: RunResult; verdicts: Verdict[]; runDir
   return again;
 }
 
-/**
- * 시스템 판정. 실행·분류·재현이 끝나지 않은 항목은 판정하지 않고(incomplete) 사유를 남긴다. 끝난 항목은 반드시 판정한다.
- * 확신 높음은 명시 근거(요구사항·화면 제약) 위반이 재현되고 AI 분류가 자동화 실패가 아님을 보였을 때만이다.
- * 일반 규칙(inferred) 위반은 Q22 팀 확인 전까지 최대 확신 중간이다.
- * shortcut: 업무 규칙 질문에 걸린 판단 보류와 UI 결함·개선 제안은 아직 없다. 질문은 plan.questions로 따로 보고한다.
- */
-export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): NonNullable<Verdict['system']> {
-  const incomplete = (reason: string) => ({ level: 'incomplete' as const, reason });
-  if (v.class === 'passed' || v.class === 'passed_inferred' || v.class === 'passed_observed') return { level: 'not_bug', reason: '검사 통과' };
-  if (v.class === 'passed_visual') return { level: 'not_bug', reason: '시각 검사의 모든 조건 충족' };
+function sameConfirmationPages(check: Check, result?: ScenarioResult): boolean {
+  return result?.checks.find(x => x.id === check.id)?.url === check.confirmationUrl &&
+    (!check.confirmationReferenceUrl || result?.checks.find(x => x.id === check.expected_from)?.url === check.confirmationReferenceUrl);
+}
+
+/** 실행·분류·재현에서 확인한 증거로 후속 조치를 정한다. */
+export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): SystemDecision {
+  const incomplete = (reason: string): SystemDecision => ({ level: 'check_incomplete', reason });
+  const confirmed = (confidence: 'high' | 'medium', bugBasis: BugBasis, reason: string): SystemDecision =>
+    ({ level: 'confirmed_bug', confidence, bugBasis, reason });
+  const s = plan.scenarios.find(x => x.id === v.scenario);
+  const c = v.kind === 'check' ? s?.checks.find(x => x.id === v.id) : undefined;
+  if (c?.confirmationUrl && (v.observed === 'mismatch' || v.observed === 'passed') && !sameConfirmationPages(c, result))
+    return incomplete('관찰과 같은 URL에서 값을 읽었는지 확인하지 못함');
+  const asked = c?.questionId ? plan.questions?.find(q => q.id === c.questionId) : undefined;
+  if (asked && (v.class.startsWith('passed') || v.observed === 'mismatch') && !['policy_blocked', 'write_blocked', 'automation_failure'].includes(v.class)) return { level: 'needs_rule_clarification', reason: '검사의 기대가 업무 규칙 답변에 달려 있음', question: asked.question, questionId: asked.id };
+  if (v.class === 'passed' || v.class === 'passed_inferred' || v.class === 'passed_observed') return { level: 'passed', reason: '검사 통과' };
+  if (v.class === 'passed_visual') return { level: 'passed', reason: '시각 검사의 모든 조건 충족' };
   if (v.class === 'needs_visual') return incomplete('시각 판정 미완료');
   if (v.class === 'uncertain' && v.visual?.assessment?.criteria.some(c => c.geometry_unconfirmed))
-    return { level: 'hold', reason: '촬영 기하로 확인하지 못한 시각 조건이 있음' };
-  // 시각 위반은 기계 비교가 아니라 AI 판정이라 버그 등급을 주지 않는다. 같은 위반이 재현 화면에서도 보였을 때만 UI 결함·개선 제안이다.
+    return { level: 'needs_evidence_review', reason: '촬영 기하로 확인하지 못한 시각 조건이 있음' };
+  // 시각 위반은 촬영·재현 증거가 확인한 범위에서만 판정한다.
   if (v.class === 'app_defect_candidate' && v.visual?.assessment) {
-    if (v.reproduction === 'flaky') return { level: 'hold', reason: `시각 위반이 재현 화면에서 보이지 않음${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` };
+    if (v.reproduction === 'flaky') return { level: 'needs_retest', reason: `시각 위반이 재현 화면에서 보이지 않음${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` };
     if (v.reproduction !== 'reproduced' && v.visual.replay?.criteria?.some(c => c.geometry_unconfirmed))
-      return { level: 'hold', reason: `재현 촬영 기하로 같은 시각 위반을 확인하지 못함: ${v.reproductionDetail ?? ''}` };
-    if (v.reproduction !== 'reproduced') return incomplete(`시각 위반 재현 판단 불가${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}`);
+      return { level: 'needs_evidence_review', reason: `재현 촬영 기하로 같은 시각 위반을 확인하지 못함: ${v.reproductionDetail ?? ''}` };
+    if (visualProofMissing(v.visual, v.reproduction === 'reproduced')) return { level: 'needs_evidence_review', reason: '화면 주장에 필요한 기하 또는 코드 계산 증거를 확인하지 못함' };
+    if (v.reproduction !== 'reproduced') {
+      const detail = [v.reproductionReason && REPRO_REASON_TEXT[v.reproductionReason], v.reproductionDetail].filter(Boolean).join(' · ');
+      return { level: 'needs_retest', reason: `시각 위반 재현 미확인${detail ? `: ${detail}` : ''}` };
+    }
     const basis = v.source === 'requirement' ? '요구사항' : v.source === 'constraint' ? '화면 안내' : `일반 규칙 ${plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id)?.source.rule ?? '?'}`;
     return visualBlocksUse(v.visual)
-      ? { level: 'ui_defect', reason: `${basis} 근거 시각 위반(${v.visual.decision}), 정보 확인·조작을 막음, 재현됨` }
+      ? confirmed('medium', 'interface', `${basis} 근거 시각 위반(${v.visual.decision}), 정보 확인·조작을 막음, 재현됨`)
       : { level: 'improvement', reason: `${basis} 근거 시각 위반(${v.visual.decision}), 조작은 막지 않음, 재현됨` };
   }
-  if (v.class === 'automation_failure') return { level: 'not_bug', reason: '자동화 실패로 분류(원래 결과는 보존)' };
+  if (v.class === 'automation_failure') return incomplete('자동화 실패로 분류(원래 결과는 보존)');
   if (v.class === 'not_applicable') {
-    const s = plan.scenarios.find(x => x.id === v.scenario);
     if (s?.variantOf) {
       // 검사에서 not_applicable은 대상 0건을 뜻한다. 관측 결과가 mismatch인 저장본은 개수를 문자열에 남기지 않는다.
       const target = v.kind === 'check' ? s.checks.find(c => c.id === v.id)?.target
@@ -530,12 +557,16 @@ export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): 
         if (!explicit) return incomplete('형제 페이지에 같은 대상이 없어 실행하지 않음: 페이지마다 다른 내용일 수 있음');
       }
     }
-    return { level: 'hold', reason: '같은 템플릿 다른 페이지에서 이름으로 고정한 대상이 없음: 페이지마다 다른 이름인지 요소 누락인지 사람이 확인' };
+    return { level: 'needs_rule_clarification', reason: '이름으로 고정한 대상이 없음', question: '이 화면에도 같은 대상이 있어야 하나요?' };
   }
   // 값을 읽어 비교한 불일치가 재현됐는데 AI가 원인을 가르지 못했으면 부록(판정 못 함)에 묻지 않고 사람이 볼 보류로 올린다.
   // 판정 AI가 기대값의 설계 의도까지 따지다 uncertain을 고른 경우가 실제 결함이었다(집터 11/17 기간 40→30, Maison 11/16 담은 뒤 빈 장바구니).
-  if (v.class === 'uncertain' && v.kind === 'check' && v.observed === 'mismatch' && v.reproduction === 'reproduced')
-    return { level: 'hold', reason: '값 불일치가 재현됐지만 AI가 앱 결함인지 자동화 문제인지 가르지 못함: 사람이 확인' };
+  if (v.class === 'uncertain' && v.kind === 'check' && v.observed === 'mismatch' && v.source !== 'observed') {
+    if (v.reproduction === 'reproduced')
+      return { level: 'needs_evidence_review', reason: '값 불일치가 재현됐지만 AI가 앱 결함인지 자동화 문제인지 가르지 못함: 사람이 확인' };
+    if (v.reproduction === 'flaky' || v.reproductionReason === 'result_differs')
+      return { level: 'needs_retest', reason: `최초 불일치와 재실행 결과가 다름${v.reproductionDetail ? `: ${v.reproductionDetail}` : ''}` };
+  }
   if (v.class !== 'app_defect_candidate') return incomplete(({ invalid: '무효 시나리오', not_run: `실행 안 됨(원인 ${v.cause ?? '알 수 없음'})`,
     uncertain_execution: '실행 여부 불명확', precondition_failed: '시작 조건 준비 실패', policy_blocked: '앱 설정이 금지한 행동이라 실행하지 않음', write_blocked: '쓰기 차단으로 확인 불가', uncertain: 'AI 분류가 판단 불가',
     mismatch: '분류 미완료', needs_triage: '분류 미완료', environment_failure: `실행 환경 네트워크 끊김(${v.error ?? '?'})` } as Partial<Record<Class, string>>)[v.class] ?? v.class);
@@ -543,41 +574,37 @@ export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): 
   if (v.captureErrors?.some(e => e.startsWith('aria')) && v.triage && 'reason' in v.triage) return incomplete(`증거 부족: 실패 시점 증거 수집 실패(${v.captureErrors.join('; ')})`);
   // 값을 읽어 비교한 불일치만 판정한다. 대상 미해결·오류는 같은 실패가 재현돼도 결함 근거가 아니다.
   if (v.kind === 'check' && v.observed !== 'mismatch') return incomplete(`실제 값을 읽지 못함(${v.observed})`);
-  const s = plan.scenarios.find(x => x.id === v.scenario);
-  const c = v.kind === 'check' ? s?.checks.find(x => x.id === v.id) : undefined;
   const invalid = c?.read === 'value' && v.fieldInvalid && s && result && inputBeforeCheck(s, c, result) ? v.fieldInvalid : undefined;
   // 기대 근거의 종류로 가른다. 인용 문구를 키워드로 해석해 보정 요구인지 추정하지 않는다.
   const explicit = c?.source.kind === 'requirement' || c?.source.kind === 'constraint';
   const invalidNote = invalid && explicit ? ` · 입력칸이 잘못된 값으로 표시됨(${invalid})` : '';
   const reproCause = [v.reproductionReason && REPRO_REASON_TEXT[v.reproductionReason], v.reproductionDetail].filter(Boolean).join(' · ');
-  if (v.reproduction === 'flaky') return { level: 'hold', reason: `재실행에서 재현 안 됨${reproCause ? `: ${reproCause}` : ''}${invalidNote}` };
+  if (invalid && !explicit) return { level: 'needs_rule_clarification', reason: `입력칸이 잘못된 값으로 표시됨(${invalid}). 제출·결과에서 걸러지는지 사람이 확인`, question: '이 입력은 입력 단계에서 막아야 하나요, 제출할 때 거부하면 되나요?' };
+  if (v.source === 'observed') return incomplete('탐색 때 본 값과 시작 상태가 다름(결함 근거 아님)');
+  if (v.reproduction === 'flaky' || v.reproductionReason === 'result_differs') return { level: 'needs_retest', reason: `재실행에서 재현 안 됨${reproCause ? `: ${reproCause}` : ''}${invalidNote}` };
   // 처음 실행에서 값을 읽어 불일치였고 AI가 앱 결함 후보로 봤는데 재실행만 끝나지 않았으면, 묻지 않고 사람이 볼 보류로 올린다(집터 12/5: 명세 결함이 재실행 not_run으로 미완료에 묻힘).
   if (v.reproduction !== 'reproduced') {
     const repro = `${v.reproduction ? '재현 판단 불가' : '재현 미실행'}${reproCause ? `: ${reproCause}` : ''}`;
-    return v.kind === 'check' && v.source !== 'observed'
-      ? { level: 'hold', reason: `값 불일치를 읽었고 AI가 앱 결함 후보로 봄 · ${repro}${invalidNote}` }
+    return v.kind === 'check'
+      ? { level: 'needs_retest', reason: `값 불일치를 읽었고 AI가 앱 결함 후보로 봄 · ${repro}${invalidNote}` }
       : incomplete(repro);
   }
-  // 같은 칸에 입력한 뒤 남은 값만으로는 앱이 제출·결과에서 거르는지 알 수 없다.
-  if (invalid && (c?.source.kind === 'inferred' || c?.source.kind === 'observed')) return { level: 'hold', reason: `입력칸이 잘못된 값으로 표시됨(${invalid}). 제출·결과에서 걸러지는지 사람이 확인` };
-  if (v.reproducedWithoutReset && v.source !== 'observed') return { level: 'bug_medium',
-    reason: `${v.source === 'requirement' ? '요구사항' : v.source === 'constraint' ? '화면 제약 문구' : `일반 규칙 ${plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id)?.source.rule ?? '?'}`} 근거 위반, 초기화 없이 같은 시나리오 안 앞뒤 비교로 재현됨 (서버 상태가 달랐을 수 있어 확신 중간 상한)` };
-  if (v.source === 'requirement') return { level: 'bug_high', reason: '요구사항 위반, 재현됨, 증거 인용으로 자동화 실패 아님' };
-  // 화면 제약 인용이 이 기대값을 실제로 뒷받침하는지는 기계적으로 확인할 수 없다. 그래서 확신 중간까지만 준다(2026-10-16).
-  if (v.source === 'constraint') return { level: 'bug_medium', reason: '화면 제약 문구 근거 위반, 재현됨 (인용과 기대의 관계는 사람이 확인)' };
-  if (v.source === 'observed') return incomplete('탐색 때 본 값과 시작 상태가 다름(결함 근거 아님)');
-  if (v.kind === 'act' && LAYOUT_COVER.test(v.error ?? '')) return { level: 'ui_defect', reason: '머리말·메뉴·꼬리말이 보이는 조작 요소를 덮어 누를 수 없음(브라우저가 스크롤을 바꿔 다시 눌러도 같음), 재현됨' };
-  // 행동 실패(대상 사라짐 등)는 규칙 근거가 없다. 앱 변경인지 결함인지 사람이 볼 항목으로 둔다.
-  if (v.kind !== 'check') return { level: 'hold', reason: `행동 실패가 재현됨(${v.observed}). 의도된 변경인지 근거 없음` };
+  if (v.kind === 'act' && LAYOUT_COVER.test(v.error ?? '')) return confirmed('medium', 'interface', '머리말·메뉴·꼬리말이 보이는 조작 요소를 덮어 누를 수 없음(브라우저가 스크롤을 바꿔 다시 눌러도 같음), 재현됨');
+  if (v.kind !== 'check') return { level: 'needs_rule_clarification', reason: `행동 실패가 재현됨(${v.observed}). 의도된 변경인지 근거 없음`, question: '이 조건에서 어떤 동작이 가능해야 하나요?' };
+  if (v.reproducedWithoutReset) return confirmed('medium',
+    v.source === 'requirement' ? 'requirement' : v.source === 'constraint' ? 'screen' : 'rule',
+    `${v.source === 'requirement' ? '요구사항' : v.source === 'constraint' ? '화면 제약 문구' : `일반 규칙 ${c?.source.rule ?? '?'}`} 근거 위반, 초기화 없이 같은 시나리오 안 앞뒤 비교로 재현됨 (서버 상태가 달랐을 수 있어 확신 중간 상한)`);
+  if (v.source === 'requirement') return confirmed('high', 'requirement', '요구사항 위반, 재현됨, 증거 인용으로 자동화 실패 아님');
+  if (v.source === 'constraint') return confirmed('medium', 'screen', '화면 제약 문구 근거 위반, 재현됨 (인용과 기대의 관계는 사람이 확인)');
   // 결정적 관계 규칙: 화면에서 읽은 두 값을 하네스가 비교했다. AI는 규칙을 골랐을 뿐 판정은 값 비교가 정했다(Q22 제한 승인).
   // 같은 값 비교(equals·same_number)이고, 참조한 값이 다른 대상이거나 다른 시점에서 읽힌 경우에만 관계 비교로 인정한다(같은 요소 별칭 재비교 방지).
   const ref = c?.expected_from ? plan.scenarios.flatMap(s => s.checks).find(x => x.id === c.expected_from) : undefined;
   const relation = !!ref && (c!.op === 'equals' || c!.op === 'same_number')
     && (ref.after !== c!.after || JSON.stringify(plan.targets[ref.target ?? '']?.target) !== JSON.stringify(plan.targets[c!.target ?? '']?.target));
-  if (ruleOf(c?.source.rule)?.deterministic && relation) return { level: 'bug_high', reason: `결정적 관계 비교(규칙 ${c!.source.rule}) 위반, 재현됨` };
+  if (ruleOf(c?.source.rule)?.deterministic && relation) return confirmed('high', 'comparison', `결정적 관계 비교(규칙 ${c!.source.rule}) 위반, 재현됨`);
   // 품질·사용성 묶음(3)의 계산 규칙(철자)은 기능 결함이 아니라 화면 결함이다.
-  if (ruleOf(c?.source.rule)?.group === 3) return { level: 'ui_defect', reason: `일반 규칙 ${c!.source.rule}(품질·사용성) 위반, 재현됨` };
-  return { level: 'bug_medium', reason: `일반 규칙 ${c?.source.rule ?? '?'} 위반, 재현됨 (일반 규칙 상한)` };
+  if (ruleOf(c?.source.rule)?.group === 3) return confirmed('medium', 'calculation', `일반 규칙 ${c!.source.rule}(품질·사용성) 위반, 재현됨`);
+  return confirmed('medium', 'rule', `일반 규칙 ${c?.source.rule ?? '?'} 위반, 재현됨 (일반 규칙 상한)`);
 }
 
 // 쓰기 차단 항목은 같은 정책으로 다시 돌려도 판정할 수 없어 재현하지 않는다(쓰기 허용 실행에서 다시 확인한다).
@@ -639,7 +666,7 @@ export async function judge(o: { plan: Plan; run: RunResult; send: Send; model: 
   const reqIds = new Set(o.plan.requirements.map(r => r.id));
   const scenarios = new Map(o.plan.scenarios.map(s => [s.id, s]));
   const groupOf = (v: Verdict) => systemGroup(v, reqIds, scenarios.get(v.scenario), checks.get(v.id));
-  const count = (vs: Verdict[]) => { const n: Partial<Record<SystemLevel, number>> = {}; for (const v of vs) if (v.system) n[v.system.level] = (n[v.system.level] ?? 0) + 1; return n; };
+  const count = (vs: Verdict[]) => { const n: Partial<Record<SystemLevel, number>> = {}; for (const v of vs) if (v.system && Object.hasOwn(SYSTEM_LEVEL_TEXT, v.system.level)) { const level = v.system.level as SystemLevel; n[level] = (n[level] ?? 0) + 1; } return n; };
   const judgment = (stage: string): Judgment & { stage: string } => ({ file, stage, verdicts, requirements: o.run.requirements.map(r => {
     const classes: Partial<Record<Class, number>> = {};
     for (const v of verdicts) if (v.requirements.includes(r.id)) classes[v.class] = (classes[v.class] ?? 0) + 1;
@@ -679,6 +706,6 @@ export async function judge(o: { plan: Plan; run: RunResult; send: Send; model: 
   const results = new Map(o.run.scenarios.map(s => [s.id, s]));
   for (const v of verdicts) v.system = systemVerdict(o.plan, v, results.get(v.scenario));
   save('done');
-  emit({ type: 'phase', phase: 'repro', state: 'end', verdicts: verdicts.map(v => ({ id: v.id, scenario: v.scenario, level: v.system?.level, reproduction: v.reproduction })) });
+  emit({ type: 'phase', phase: 'repro', state: 'end', verdicts: verdicts.map(v => ({ id: v.id, scenario: v.scenario, level: v.system?.level, confidence: v.system && 'confidence' in v.system ? v.system.confidence : undefined, reproduction: v.reproduction })) });
   return judgment('done');
 }
