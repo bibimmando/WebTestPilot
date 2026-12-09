@@ -20,7 +20,7 @@ import { lostReturnLinks, pathOf } from './sitemap.ts';
 import { covers, maskPasswordLines } from './explore.ts';
 import { siteStructure } from './structure.ts';
 import { ruleOf } from './rules.ts';
-import type { SubscriptionSummary } from './agent.ts';
+import { cliTokens, subscriptionUsage, summarizeSubscriptionUsage, type SubscriptionSummary } from './agent.ts';
 
 import type { ShotGeometry } from './geometry.ts';
 import { PASSWORD_NAME } from './screenshot.ts';
@@ -256,6 +256,8 @@ export type Report = {
     models?: { plan?: string; triage?: string };
     /** 토큰 사용량 기준 추정이며 청구서가 아니다 */
     spentUsd?: number; budgetUsd?: number; durationMs?: number; subscriptionUsage?: SubscriptionSummary;
+    /** 구독 CLI로 부른 판정·분류·제목 단발 호출(calls.json). 탐색·확인 대화는 subscriptionUsage */
+    callUsage?: SubscriptionSummary;
   };
   coverage: {
     templates: { template: string; conversations: { stop: string; planned: boolean; turns: number; detail?: string }[]; executedPages: string[] }[];
@@ -550,6 +552,14 @@ function legacyReadUnverified(v: Verdict, check?: Check, result?: RunResult['sce
       (v.observed !== 'mismatch' && v.observed !== 'passed')) return false;
   return result?.checks.find(c => c.id === v.id)?.url !== legacy.confirmationUrl ||
     (!!legacy.confirmationReferenceUrl && result?.checks.find(c => c.id === legacy.expected_from)?.url !== legacy.confirmationReferenceUrl);
+}
+
+/** 구독 CLI 단발 호출만 환산한다. API 호출은 이미 spentUsd(실지출)에 들어 있다. */
+function callUsageOf(dir: string): { callUsage?: SubscriptionSummary } {
+  if (!existsSync(join(dir, 'calls.json'))) return {};
+  const calls = read<{ model: string; provider?: string; usage?: unknown; error?: string }[]>(join(dir, 'calls.json'))
+    .filter(c => (c.provider === 'codex-cli' || c.provider === 'claude-cli') && !c.error);
+  return calls.length ? { callUsage: summarizeSubscriptionUsage(calls.map(c => subscriptionUsage(c.model, cliTokens(c.usage)))) } : {};
 }
 
 export function buildReport(dir: string): Report {
@@ -893,6 +903,7 @@ export function buildReport(dir: string): Report {
       ...(summary.spentUsd !== undefined ? { spentUsd: Number(summary.spentUsd.toFixed(4)) } : {}),
       ...(summary.budgetUsd !== undefined ? { budgetUsd: summary.budgetUsd } : {}),
       ...(summary.subscriptionUsage ? { subscriptionUsage: summary.subscriptionUsage } : {}),
+      ...callUsageOf(dir),
       ...(summary.timingMs?.total !== undefined ? { durationMs: summary.timingMs.total } : {}),
     },
     coverage: { templates, unvisitedLinks: explore.sitemap?.unvisited ?? [], failedUrls: explore.sitemap?.failed ?? [],
@@ -1475,6 +1486,9 @@ export function renderHtml(rep: Report, dir: string): string {
   const collected = usage?.collectedConversations ?? 0;
   const missing = usage?.missingConversations ?? 0;
   const priced = usage?.pricedConversations ?? 0;
+  const calls = r.callUsage;
+  const apiEquivalentTotal = usage?.apiEquivalentUsd === undefined && calls?.apiEquivalentUsd === undefined ? undefined
+    : (usage?.apiEquivalentUsd ?? 0) + (calls?.apiEquivalentUsd ?? 0);
   const costRows: [string, string][] = [
     ['API 실지출', r.spentUsd === undefined ? '사용량 비용 기록이 없음' : `<span class="small">비용(추정)</span> $${r.spentUsd.toFixed(2)} <span class="small">${r.budgetUsd ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정</span>`],
     ['구독 사용 토큰(탐색·확인)', usage ? [
@@ -1482,7 +1496,11 @@ export function renderHtml(rep: Report, dir: string): string {
       ...(missing ? [`미수집 ${missing}개 대화`] : []),
     ].join(' · ') || '시작한 대화 없음' : ''],
     ['API 기준 추정 비용(탐색·확인)', usage ? (usage.apiEquivalentUsd === undefined ? '추정 불가'
-      : `$${usage.apiEquivalentUsd.toFixed(6)}${priced < collected + missing ? ` (수집된 일부 대화 ${priced}/${collected + missing}개)` : ''}`) + ' · 단가표 기준, 추정' : ''],
+      : `$${usage.apiEquivalentUsd.toFixed(2)}${priced < collected + missing ? ` (수집된 일부 대화 ${priced}/${collected + missing}개)` : ''}`) + ' · 단가표 기준, 추정' : ''],
+    ['구독 사용 토큰(판정·분류·제목)', calls?.tokens ? `입력 ${calls.tokens.input.toLocaleString('ko-KR')} · 캐시 읽기 ${calls.tokens.cacheRead.toLocaleString('ko-KR')} · 출력 ${calls.tokens.output.toLocaleString('ko-KR')} (호출 ${calls.collectedConversations}회${calls.missingConversations ? `, 미수집 ${calls.missingConversations}회` : ''})` : ''],
+    ['API 기준 추정 비용(판정·분류·제목)', calls ? (calls.apiEquivalentUsd === undefined ? '추정 불가'
+      : `$${calls.apiEquivalentUsd.toFixed(2)}${calls.pricedConversations < calls.collectedConversations + calls.missingConversations ? ` (단가를 적용한 호출 ${calls.pricedConversations}/${calls.collectedConversations + calls.missingConversations}회)` : ''}`) + ' · 단가표 기준, 추정' : ''],
+    ['API 기준 추정 비용 합계', apiEquivalentTotal === undefined ? '' : `<b>$${apiEquivalentTotal.toFixed(2)}</b> · 구독으로 실행해 실제 청구 없음. 같은 모델을 API로 불렀을 때의 단가표 기준 추정${missing || calls?.missingConversations ? ' · 토큰이 기록되지 않은 대화·호출은 빠짐' : ''}`],
   ];
   const TYPES = Object.keys(BUG_TYPE_TEXT) as BugType[];
   const dot = (t: BugType) => `<i class="dot t-${t}"></i>`;
@@ -2096,7 +2114,7 @@ export function renderHtml(rep: Report, dir: string): string {
     <div class="brand"><span class="logo"><i></i><i></i><i></i></span><b>WebTestPilot</b><span class="q">QA 보고서</span>${dateM ? `<span class="date">${dateM[1]}년 ${Number(dateM[2])}월 ${Number(dateM[3])}일</span>` : ''}</div>
     <h1 class="site">${esc(r.title ?? host(r.startUrl))}</h1>
     <p class="url">${esc(r.startUrl)}</p>
-    ${sh('1', '검사 범위', `${r.durationMs !== undefined ? `${Math.round(r.durationMs / 60000)}분 소요` : ''}`)}
+    ${sh('1', '검사 범위', `${r.durationMs !== undefined ? `${Math.round(r.durationMs / 60000)}분 소요` : ''}${apiEquivalentTotal !== undefined ? ` · API 환산 약 $${apiEquivalentTotal.toFixed(2)}(구독 실행, 추정)` : ''}`)}
     ${r.exploreStop ? `<p class="lead"><b>실행 검사 0개</b> <span class="muted">(페이지 종류 ${rep.coverage.templates.length}개, 도메인 ${domains.length}개)</span></p>
     <p class="small">탐색 종료: ${esc(r.exploreStop.stop)}${r.exploreStop.detail ? ` (${esc(r.exploreStop.detail)})` : ''}</p>` : `<p class="lead"><b>${pagesRun}곳 검사</b> <span class="muted">(페이지 종류 ${rep.coverage.templates.length}개, 도메인 ${domains.length}개)</span><span class="gap"></span><b>${esc(loginShort)}, 쓰기 ${policyWord(r.scope.writes)}</b> 상태로 ${viewportText}에서 검사</p>
     <p class="small">${rep.coverage.requirements.length ? `주어진 요구사항 ${rep.coverage.requirements.length}개를 먼저 계획하고 사이트를 탐색해 다른 기능도 검사했다.` : '요구사항 없이 사이트를 탐색해 기대 동작을 정했다.'} 검사 미완료 비율은 <b class="ink">${incompleteRate}%</b>다.${r.endReason === 'completed' ? '' : ' 일부 페이지 종류는 계획하지 못했다(부록 D).'}</p>`}
