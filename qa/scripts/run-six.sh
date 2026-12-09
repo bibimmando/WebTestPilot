@@ -3,6 +3,7 @@
 # 사용: bash scripts/run-six.sh [claude-cli|codex-cli] [사이트 이름...]
 #   사이트 이름: cssgradient redketchup maison adminator agora jipteo (생략하면 6곳 모두)
 # - 최종 확인용: 지정한 사이트를 매번 처음부터 새로 검사한다(이전 결과는 runs/에 그대로 남고 덮어쓰지 않는다).
+# - 옵션(최종 평가): 페이지 종류 40, 사이트 지도 방문 60, 종류별 턴 30(+할 일이 남으면 40% 연장), 탐색 120분. --budget 10은 턴 연장 조건용이며 구독 실행은 청구가 없다.
 # - 모델: claude-cli면 탐색·계획 Opus, 판정·분류 Sonnet(코드 기본값). 보고서에 구독 토큰과 API 환산 추정 비용이 나온다.
 # - 자체 테스트 사이트 4곳은 쓰기 허용(서버에 저장되는 흐름까지 검사), 초기화가 등록된 곳(Maison·집터)은 검사 전에 초기화한다.
 # - 사용 한도에 걸리면 스크립트가 30분씩 기다렸다가 그 사이트를 다시 돌린다(사람이 지켜보지 않아도 됨).
@@ -35,7 +36,7 @@ for site in "${SITES[@]}"; do
   for try in 1 2 3 4 5 6 7 8 9; do
     echo "[$site] 시작 $(date +%H:%M) ($PROVIDER, 시도 $try)"
     # shellcheck disable=SC2086
-    node src/cli.ts --provider "$PROVIDER" --max-templates 40 --explore-minutes 90 --concurrency 2 --ai-structure --budget 1 --name "$name" $extra < /dev/null > "$OUT/$site.log" 2>&1
+    node src/cli.ts --provider "$PROVIDER" --max-templates 40 --max-pages 60 --turns-per-template 30 --explore-minutes 120 --concurrency 2 --ai-structure --budget 10 --name "$name" $extra < /dev/null > "$OUT/$site.log" 2>&1
     code=$?
     last=$(ls -dt runs/$name-*/ 2>/dev/null | head -1)
     if [ -n "$last" ] && [ -f "$last/report.pdf" ]; then cp "$last/report.pdf" "$OUT/$site.pdf"; echo "[$site] 끝 $(date +%H:%M) → $OUT/$site.pdf"; break; fi
