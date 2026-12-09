@@ -1625,7 +1625,12 @@ export function renderHtml(rep: Report, dir: string): string {
   };
   const compareActual = (x: ReportItem) => {
     const summary = outOfRange(x);
-    return summary ? `<span class="print-only">${summary}</span><span class="screen-only">${actValue(x)}</span>` : actValue(x);
+    if (summary) return `<span class="print-only">${summary}</span><span class="screen-only">${actValue(x)}</span>`;
+    // 페이지 본문 같은 긴 실제 값이 PDF 여러 쪽을 차지하지 않게 PDF에서는 앞부분만 보인다. 전체는 HTML.
+    const raw = x.check?.actual;
+    return raw && raw.length > 300 && !['visible', 'checked', 'count'].includes(x.check!.read)
+      ? `<span class="print-only">${esc(clip(raw, 300))} <span class="small">(전체 ${raw.length}자 · report.html)</span></span><span class="screen-only">${actValue(x)}</span>`
+      : actValue(x);
   };
   const steps = (xs: string[], start = 1) => `<ol class="steps"${start > 1 ? ` start="${start}" style="counter-reset: s ${start - 1}"` : ''}>${xs.map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
 
@@ -1758,11 +1763,10 @@ export function renderHtml(rep: Report, dir: string): string {
     const comparisons = v ? (violations ? row('위반 조건', criteria(x, true) + visualDetail) : !n ? row('시각 판정 기록', criteria(x) + visualDetail) : '')
       : checks.length ? `<h4>대상별 기대와 실제</h4>${checks.map((g, i) => targetRow(g, i + 1)).join('')}` : '';
     const summary = pair(esc(plainTitle(x.title)), actual + (!v && checks.length ? photoNote(actualLine(x)) : ''));
-    // 카드 순서(12/5 대표 보고서 형식): 요약 → 재현 방법 → 판단 기준·판정 → 대상별 기대와 실제 → 관련 항목.
+    // 카드 순서(12/5 대표 보고서 형식): 요약 → 재현 방법 → 판단 기준 → 대상별 기대와 실제 → 관련 항목.
     const body = row('요약', summary)
       + row(process.label, process.html, 'process')
       + row('판단 기준', basisLine(x), 'rule')
-      + row('판정', judgmentOf(x))
       + comparisons
       + row('관련 항목', relatedContent)
       + (items.some(y => y.audit) ? row('같은 가림 점검', auditLocations(items, '발견 상세 → 같은 가림 점검')) : '');
