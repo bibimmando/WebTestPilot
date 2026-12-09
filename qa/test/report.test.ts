@@ -360,13 +360,17 @@ test('보고서: 판정을 구역으로 나누고, 사람이 따라 할 절차·
     if (Array.isArray(last.content) && last.content[0].type === 'tool_result') seen.push(String((last.content[0] as { content: unknown }).content));
     const text = titles.shift()!;
     return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
-      content: [{ type: 'tool_use', id: `t${titles.length}`, name: 'headline', input: { text } }],
+      content: [{ type: 'tool_use', id: `t${titles.length}`, name: 'headline', input: { text, type: 'input', typeReason: '필수 입력을 비운 값이 수락됨' } }],
       usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as never;
   } });
   assert.match(seen[0], /숫자 3은 검사 기록/);
   assert.deepEqual(Object.values(h).map(x => x.text), ['담기 버튼을 눌러도 목록 항목이 0개(기대 1개)']);
   const titled = buildReport(dir);
   assert.deepEqual(titled.bugs.map(b => b.level), r.bugs.map(b => b.level), '제목은 판정을 바꾸지 않는다');
+  // 제목과 함께 받은 AI 유형은 그 발견의 표시 유형과 유형별 집계를 바꾼다(묶음·판정은 그대로).
+  assert.deepEqual(Object.values(h).map(x => [x.type, x.typeReason]), [['input', '필수 입력을 비운 값이 수락됨']]);
+  assert.deepEqual(titled.bugs[0].bugType, { type: 'input', basis: 'AI 분류: 필수 입력을 비운 값이 수락됨' });
+  assert.equal(titled.bugTypes?.input, 1);
   const titledHtml = renderHtml(titled, dir);
   assert.ok(titledHtml.includes('담기 버튼을 눌러도 목록 항목이 0개(기대 1개)') && titledHtml.includes('<p class="lab">기대 동작</p><p class="strong">&lt;script&gt;'), '제목 아래에 기대 동작을 남긴다');
   assert.deepEqual(checkHeadline('"Orb Lamp" 버튼', 'x "Orb Lamp" 영역'), []);
@@ -569,8 +573,8 @@ test('보류 카드: 같은 시나리오의 다른 판정이 있어도 관찰을
   const card = html.slice(html.indexOf('이상 징후 검토 <b>1건</b></h3>'), html.indexOf('<h2>검사 미완료 · 사유 확인</h2>'));
   assert.match(card, /관련 시나리오\(메모\): S1 \(판정: 수정할 버그, 통과\), S2 \(판정: 검사 미완료 · 사유 확인\)/);
   assert.ok(card.includes(note));
-  assert.match(card, /<th>증거<\/th>/, '기대가 없는 예전 관찰도 증거를 보인다');
-  assert.doesNotMatch(card, /<th>기대 동작<\/th>/);
+  assert.match(card, /<div class="lbl">증거<\/div>/, '기대가 없는 예전 관찰도 증거를 보인다');
+  assert.doesNotMatch(card, /<div class="lbl">기대 동작<\/div>/);
   const appendix = html.slice(html.indexOf('C 탐색 중 관찰한 이상'), html.indexOf('D 실행 정보'));
   assert.ok(!appendix.includes(note));
 });

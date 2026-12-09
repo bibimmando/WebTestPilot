@@ -238,7 +238,6 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
         if (camera) cameras.set(url, camera);
         const measured = await audit(page, o.timeoutMs, !!policy.allowWrites, camera && { camera, phase: 'detection' });
         found.set(url, { ...measured, ready, state });
-        if (!measured.mobileReady) auditErrors.push(`${url}: 화면 크기를 바꾼 뒤 모바일 화면이 안정되지 않음`);
       }
       catch (e) { auditErrors.push(`${url}: ${String((e as Error)?.message ?? e).split('\n')[0]}`); }
     }
@@ -280,7 +279,7 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
   const misdirected = misdirectedLinks(structure, heads, urlScheme(all));
   // 발견이 있는 페이지는 새로 열어 한 번 더 점검한다. 두 번 다 나온 것만 재현된 것으로 본다.
   const auditResult: NonNullable<SiteMap['audit']> = [];
-  for (const [url, { findings, ready, state, mobileReady }] of found) {
+  for (const [url, { findings, ready, state }] of found) {
     if (!findings.length) continue;
     const seen = new Set<string>();
     const photos = new Map<string, NonNullable<AuditFinding['photo']>>();
@@ -298,7 +297,7 @@ export async function crawl(page: Page, startUrl: string, policy: Policy, o: { m
         const again = await audit(page, o.timeoutMs, !!policy.allowWrites, capture);
         for (const f of again.findings) {
           const key = auditMatchKey(f);
-          if (key && (f.viewport !== 'mobile' || mobileReady && again.mobileReady)) {
+          if (key) {
             seen.add(key);
             if (f.photo?.path) photos.set(JSON.stringify([key, f.detail]), f.photo);
           }
@@ -503,25 +502,8 @@ async function menuLinks(page: Page, url: string, timeoutMs: number): Promise<{ 
   return out;
 }
 
-/**
- * 데스크톱 크기로 점검한 뒤 모바일 폭으로 바꿔 다시 점검하고 원래 크기로 돌린다. 원래 크기를 모르면 되돌릴 수 없어 모바일은 보지 않는다.
- * 이름 없는 요소는 데스크톱에서 센 역할을 모바일에서 다시 세지 않는다(모바일에서만 나타난 것만 더한다).
- */
-async function audit(page: Page, timeoutMs: number, send = false, capture?: AuditCapture): Promise<{ findings: AuditFinding[]; mobileReady: boolean }> {
-  const size = page.viewportSize();
+/** 데스크톱 크기로만 점검한다. 모바일 폭 점검은 결함이 아닌 발견을 만들어 뺐다(12/9 사용자 판단). 입력 점검은 칸을 채우고 제출하므로 마지막에 한다. */
+async function audit(page: Page, timeoutMs: number, send = false, capture?: AuditCapture): Promise<{ findings: AuditFinding[] }> {
   const out = [...await auditPage(page, 'desktop', undefined, capture), ...await focusAudit(page, undefined, capture)];
-  let mobileReady = true;
-  // 입력 점검은 칸을 채우고 제출하므로 마지막에 하고, 페이지를 다시 연다.
-  if (size) {
-    try {
-      await page.setViewportSize(MOBILE);
-      mobileReady = await settle(page, timeoutMs);
-      out.push(...await auditPage(page, 'mobile', new Set(out.filter(f => f.kind === 'unnamed-control').map(f => f.target)), capture));
-    } finally {
-      await page.setViewportSize(size);
-      // 반응형 화면이 원래 크기로 다시 그려진 뒤 링크를 모은다.
-      await settle(page, timeoutMs);
-    }
-  }
-  return { findings: [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)], mobileReady };
+  return { findings: [...out, ...await inputAudit(page, timeoutMs, send), ...await backAudit(page, timeoutMs)] };
 }

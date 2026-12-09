@@ -9,7 +9,7 @@ import { chromium, type Browser } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import { collapseSeen, confirmationTurns, depthOf, explore, exploreTools, GUIDES, otherPages, screenDiff, taskMessage, templateOrder, turnTier, type Held } from '../src/explore.ts';
 import { Budget, type Send, type runAgent } from '../src/agent.ts';
-import { validate, validatePlan, type Draft, type Plan } from '../src/plan.ts';
+import { shapeErrors, validate, validatePlan, type Draft, type Plan } from '../src/plan.ts';
 import { crawl } from '../src/sitemap.ts';
 import { siteStructure } from '../src/structure.ts';
 import { openContext } from '../src/browser.ts';
@@ -854,14 +854,14 @@ test('기본 한도: 분류 몫을 남길 수 없거나 탐색 시간이 지나�
   assert.deepEqual([late.stop, late.detail], ['budget', '탐색 시간 한도']);
 });
 
-test('사이트 지도 점검: 방문한 페이지를 데스크톱·모바일로 점검하고, 새로 열어 다시 나온 발견만 확인됨으로 둔다. 정상 게시판에서는 발견이 없다', async () => {
+test('사이트 지도 점검: 방문한 페이지를 데스크톱으로만 점검하고, 새로 열어 다시 나온 발견만 확인됨으로 둔다. 정상 게시판에서는 발견이 없다', async () => {
   const g = await openContext(browser!, { origins: [origin] });
   try {
     const map = await crawl(await g.context.newPage(), origin + '/audit.html', { origins: [origin] }, { maxPages: 10, perTemplate: 2, timeoutMs: 2000, audit: true });
     assert.ok(map.visited.some(u => u.endsWith('/board.html')) && map.visited.some(u => u.endsWith('/members.html')), JSON.stringify(map.visited));
     assert.deepEqual(map.audit!.map(a => a.url.replace(origin, '')), ['/audit.html'], '정상 게시판 페이지에서는 발견이 없다');
     assert.deepEqual(map.audit![0].findings.map(f => [f.kind, f.viewport, f.confirmed]), [
-      ['unnamed-control', 'desktop', true], ['covered-control', 'desktop', true], ['covered-control', 'mobile', true], ['horizontal-overflow', 'mobile', true]]);
+      ['unnamed-control', 'desktop', true], ['covered-control', 'desktop', true]], '모바일 폭은 점검하지 않는다');
   } finally { await g.context.close(); }
 });
 
@@ -884,27 +884,7 @@ test('사이트 지도 점검: 해시 주소를 새 문서로 열어 같은 덮�
     assert.equal(opens, 2, '같은 탭의 해시 이동과 문서 재로드를 구별한다');
     const covered = map.audit?.[0].findings.filter(f => f.kind === 'covered-control') ?? [];
     assert.deepEqual(covered.map(f => [f.viewport, f.detail.split(' 를 ')[0], f.confirmed]),
-      [['desktop', 'input "운행표"', true], ['desktop', 'a "자세히"', false],
-        ['mobile', 'input "운행표"', true], ['mobile', 'a "자세히"', false]]);
-  } finally { await g.context.close(); }
-});
-
-test('사이트 지도 점검: 크기를 바꾼 뒤 안정되지 않은 모바일 화면의 같은 쌍은 미확인으로 남긴다', async () => {
-  const policy = { origins: [origin] };
-  const g = await openContext(browser!, policy);
-  try {
-    const page = await g.context.newPage();
-    const url = origin + '/unready-audit.html';
-    await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset=utf-8>
-      <output></output><button style="position:absolute;left:10px;top:50px">실험실 목록</button>
-      <section id="obstruction" style="position:absolute;left:0;top:45px;width:180px;height:34px;background:#345"></section>
-      <script>let n = 0; setInterval(() => {
-        document.querySelector('output').textContent = innerWidth < 500 ? String(++n) : '준비';
-      }, 40);</script>` }));
-    const map = await crawl(page, url, policy, { audit: true, maxPages: 1, perTemplate: 1, timeoutMs: 1200 });
-    const covered = map.audit?.[0].findings.filter(f => f.kind === 'covered-control');
-    assert.deepEqual(covered?.map(f => [f.viewport, f.confirmed]), [['desktop', true], ['mobile', false]]);
-    assert.match(map.auditErrors?.join(' ') ?? '', /모바일 화면이 안정되지 않음/);
+      [['desktop', 'input "운행표"', true], ['desktop', 'a "자세히"', false]]);
   } finally { await g.context.close(); }
 });
 
@@ -1051,37 +1031,12 @@ test('정체 판정: Tab으로 포커스만 옮기는 행동은 화면 변화로
   assert.ok(results.length >= 4 && !results.some(t => t.includes('화면 변화 없음')), results.join(' | '));
 });
 
-test('화면 크기: 모바일에서 pin한 대상은 모바일 시나리오에서만 쓰고, 실행도 같은 크기에서 한다', async () => {
-  const { runPlan } = await import('../src/run.ts');
-  const { fileURLToPath } = await import('node:url');
-  const draft = (viewport?: 'mobile') => ({ name: 'submit_plan', input: {
-    scenarios: [{ id: 'S1', title: '모바일 메뉴', covers: ['R1'], start: { url: origin + '/responsive.html' }, ...(viewport ? { viewport } : {}),
-      steps: [{ id: 'S1.A1', op: 'click', target: 'T1' }],
-      checks: [{ id: 'S1.C1', after: 'S1.A1', target: 'T2', read: 'visible', op: 'equals', expected: 'true',
-        source: { kind: 'requirement', id: 'R1', quote: '주 메뉴 링크가 보인다' } }] }],
-    unplanned: [] } });
-  let firstError = '';
-  const r = await run('/responsive.html', [{ id: 'R1', text: '좁은 화면에서 메뉴 버튼을 누르면 주 메뉴 링크가 보인다' }], [
-    () => [{ name: 'viewport', input: { size: 'mobile' } }],
-    () => [{ name: 'snapshot', input: {} }],
-    // 데스크톱에서는 숨는 버튼이다. 새로 열어 확인할 때도 모바일 크기여야 고정된다.
-    snap => [{ name: 'pin', input: { ref: ref(snap, 'button "메뉴 열기"'), group: false } }],
-    out => { assert.match(out, /T1 =/, out); return [{ name: 'click', input: { ref: 'e999' } }]; },
-    () => [{ name: 'snapshot', input: {} }],
-    snap => [{ name: 'click', input: { ref: ref(snap, 'button "메뉴 열기"') } }],
-    () => [{ name: 'snapshot', input: {} }],
-    (_, all) => [{ name: 'pin', input: { ref: ref(recent(all), 'link "소개"'), group: false } }],
-    () => [draft()],
-    out => { firstError = out; return [draft('mobile')]; },
-  ]);
-  assert.equal(r.stop, 'done', r.detail ?? '');
-  assert.match(firstError, /pinned at mobile size but the scenario runs at desktop/);
-  assert.equal(r.plan!.targets.T1.viewport, 'mobile');
-  const res = await runPlan({ plan: r.plan!, policy: { origins: [origin] }, timeoutMs: 1500,
-    runDir: fileURLToPath(new URL(`../runs/test-viewport-${Date.now()}`, import.meta.url)) });
-  assert.deepEqual(res.scenarios[0].checks.map(c => c.status), ['passed'], JSON.stringify(res.scenarios[0]));
+test('화면 크기: 새 계획은 모바일 시나리오를 받지 않는다(모바일 검사는 버그 판단에서 제외)', () => {
+  const draft = (viewport?: string) => ({ scenarios: [{ id: 'S1', title: '메뉴', covers: ['R1'], start: { url: origin + '/' }, ...(viewport ? { viewport } : {}), steps: [], checks: [] }], unplanned: [] });
+  assert.match(shapeErrors(draft('mobile')).join(' '), /scenarios\[0\]\.viewport must be one of desktop/);
+  assert.deepEqual(shapeErrors(draft('desktop')), []);
+  assert.deepEqual(shapeErrors(draft()), []);
 });
-
 test('snapshot 접기: 이 대화에서 글자·ref까지 같은 6줄 이상 하위 트리만 접고, 바뀐 영역·ref가 다른 영역·짧은 영역은 그대로 보낸다', () => {
   const nav = ['  - navigation [ref=e2]:', '    - link "Home" [ref=e3]', '    - link "Shop" [ref=e4]', '    - link "Cart" [ref=e5]', '    - link "Help" [ref=e6]', '    - link "Login" [ref=e7]'];
   const page = (main: string[]) => ['- generic [ref=e1]:', ...nav, '  - main [ref=e8]:', ...main].join('\n');
@@ -1354,7 +1309,7 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
   let afterSave = '', reports = '';
   const r = await explore({ browser: browser!, policy: { origins: [origin] }, startUrl: url, requirements: [], maxPages: 1,
     model: 'claude-opus-5-5', budget: new Budget(1), maxTurns: 12, outDir, send: scripted([
-      () => [{ name: 'navigate', input: { url: 'http://[' } }, { name: 'viewport', input: { size: 'mobile' } },
+      () => [{ name: 'navigate', input: { url: 'http://[' } },
         { name: 'restart', input: { url } }, { name: 'snapshot', input: {} }],
       (_, all) => [{ name: 'fill', input: { ref: ref(recent(all), 'searchbox "접근 코드"'), value: secrets[0] } },
         { name: 'fill', input: { ref: ref(recent(all), 'textbox "비밀번호 확인"'), value: secrets[1] } },
@@ -1392,12 +1347,12 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
   assert.equal(second.quote, '팀 계정');
   assert.match(second.excerpt!, /textbox "표시 이름".*팀 계정/);
   assert.deepEqual(first.basis, issue.basis);
-  assert.deepEqual(first.steps!.map(s => s.op), ['navigate', 'navigate', 'viewport', 'restart', 'fill', 'fill', 'press', 'fill', 'select', 'click']);
+  assert.deepEqual(first.steps!.map(s => s.op), ['navigate', 'navigate', 'restart', 'fill', 'fill', 'press', 'fill', 'select', 'click']);
   assert.deepEqual(first.steps![1], { op: 'navigate', uncertain: true });
-  const restart = first.steps![3];
+  const restart = first.steps![2];
   assert.ok(!restart.uncertain);
   assert.match(restart.note!, /서버 상태/);
-  assert.deepEqual(first.steps!.slice(4), [
+  assert.deepEqual(first.steps!.slice(3), [
     { op: 'fill', target: '••••', value: '••••', url },
     { op: 'fill', target: '••••', value: '••••', url },
     { op: 'press', target: '••••', value: '••••', url },

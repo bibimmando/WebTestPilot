@@ -334,7 +334,8 @@ export function shapeErrors(d: any): string[] {
     const w = `scenarios[${i}]`;
     if (!s || typeof s !== 'object') return e.push(`${w} must be an object`);
     str(s.id, `${w}.id`); str(s.title, `${w}.title`); str(s.start?.url, `${w}.start.url`);
-    if (s.viewport !== undefined) oneOf(s.viewport, ['desktop', 'mobile'], `${w}.viewport`);
+    // 새 계획은 데스크톱만 받는다(모바일 검사는 버그 판단에서 뺐다). 저장된 예전 plan은 이 검사를 거치지 않아 그대로 읽힌다.
+    if (s.viewport !== undefined) oneOf(s.viewport, ['desktop'], `${w}.viewport`);
     if (!Array.isArray(s.covers) || !s.covers.every((c: unknown) => typeof c === 'string')) e.push(`${w}.covers must be string[]`);
     if (!Array.isArray(s.steps) || !Array.isArray(s.checks)) return e.push(`${w} needs steps[] and checks[]`);
     s.steps.forEach((st: any, j: number) => {

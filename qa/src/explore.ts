@@ -591,9 +591,10 @@ export function autoVisual(plan: Plan, templates: Template[], map: SiteMap, star
   for (const t of templates.slice(0, 30)) {
     const url = t.key === startKey ? startUrl : map.visited.find(v => t.pages.includes(v)) ?? t.pages[0];
     if (!url) continue;
-    for (const viewport of ['desktop', 'mobile'] as const) {
+    // 모바일 첫 화면은 판정하지 않는다: 좁은 화면 결과가 결함이 아닌 발견을 만들었다(12/9 사용자 판단). 예전 plan의 모바일 시나리오는 그대로 읽는다.
+    {
       const id = `S${next++}`;
-      scenarios.push({ id, title: `${(u => u.pathname + u.search + u.hash)(new URL(url))} 첫 화면 표시(${viewport === 'mobile' ? '모바일' : '데스크톱'})`, covers: [feature], start: { url }, ...(viewport === 'mobile' ? { viewport } : {}),
+      scenarios.push({ id, title: `${(u => u.pathname + u.search + u.hash)(new URL(url))} 첫 화면 표시(데스크톱)`, covers: [feature], start: { url },
         steps: [], checks: [{ id: `${id}.C1`, after: 'start', read: 'visual', op: 'satisfies', expected,
           source: { kind: 'inferred', rule: 'content-readable', quote: '페이지를 연 직후 보이는 머리말·본문 배치가 겹치거나 잘리지 않는지 본다(하네스 기본 점검)' } }],
         auto: 'visual', ...(t.anon ? { auth: 'anon' as const } : {}) });
@@ -1559,8 +1560,6 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
         const { image, maskBoxes } = await maskedScreenshot(page, { locateMasks: true });
         return { text: `현재 URL: ${page.url()}, 화면 크기 ${JSON.stringify(page.viewportSize())}\n${maskGuidance(maskBoxes)}`, image: image.toString('base64') };
       }),
-    tool('viewport', `화면 크기를 바꾼다. desktop ${DESKTOP.width}×${DESKTOP.height}, mobile ${MOBILE.width}×${MOBILE.height}. 모바일 전용 검사(접힌 메뉴·모달·버튼 접근)를 볼 때 쓴다.`,
-      { size: { enum: ['desktop', 'mobile'] } }, ['size'], ({ size }: { size: Viewport }) => viewport(size)),
     ...(confirm ? [tool('replay_report', '관찰 ID의 원래 시작 상태를 열고 기록된 행동을 순서대로 재생한다. 현재 화면 snapshot, 성공한 단계, 중단 사유를 돌려준다. 화면과 상태를 맞추는 용도다.',
       { observationId: { type: 'string' } }, ['observationId'], ({ observationId }) => replayReport(observationId))] : []),
     tool('pin', '계획에 쓸 요소를 고정하고 대상 ID(T1 등)를 받는다. pin만 하는 응답을 따로 쓰지 말고 다른 pin·이어서 할 행동(click·fill 등)과 같은 응답에서 행동보다 먼저 부른다(적은 순서대로 실행되고, pin이 실패하면 뒤 행동은 하지 않는다). 받은 대상 ID는 결과를 본 뒤에 계획에 쓴다(같은 응답의 add_scenarios에서 짐작해 쓰지 않는다).개수를 세거나 항목들을 읽을 요소는 group=true. '
@@ -1641,7 +1640,6 @@ const DRAFT_SCHEMA: Anthropic.Tool.InputSchema = {
         id: { type: 'string', description: 'S1, S2 ...' }, title: { type: 'string' },
         covers: { type: 'array', items: { type: 'string' }, description: '요구사항(R#) 또는 기능(F#) ID' },
         start: { type: 'object', additionalProperties: false, required: ['url'], properties: { url: { type: 'string' } } },
-        viewport: { enum: ['desktop', 'mobile'], description: '실행 화면 크기. 생략하면 desktop. 대상은 같은 크기에서 pin해야 한다' },
         steps: { type: 'array', items: {
           type: 'object', additionalProperties: false, required: ['id', 'op'],
           properties: { id: { type: 'string', description: 'S1.A1 ...' }, op: { enum: ['click', 'fill', 'select', 'press'] },

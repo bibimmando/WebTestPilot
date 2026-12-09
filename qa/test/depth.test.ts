@@ -87,7 +87,7 @@ test('서버 데이터 안내: 쓰기 허용 실행은 초기화 여부에 맞�
   assert.doesNotMatch(taskMessage({ ...base, policy: { ...base.policy, allowWrites: false } }), /서버 데이터:/);
 });
 
-test('기본 화면 판정: 지도의 모든 종류에 데스크톱·모바일 시각 검사를 넣고, 계획 검사를 통과하며 ID가 겹치지 않는다', () => {
+test('기본 화면 판정: 지도의 모든 종류에 데스크톱 시각 검사만 넣고(모바일 제외), 계획 검사를 통과하며 ID가 겹치지 않는다', () => {
   const origin = 'http://app.test';
   const map = { visited: [origin + '/', origin + '/item/1', origin + '/login'], templates: [
     { key: origin + '/', pages: [origin + '/'] }, { key: origin + '/item/:x', pages: [origin + '/item/1', origin + '/item/2'] }, { key: origin + '/login', pages: [origin + '/login'], anon: true },
@@ -97,12 +97,12 @@ test('기본 화면 판정: 지도의 모든 종류에 데스크톱·모바일 �
   plan.unplanned = [];
   const out = autoVisual(plan, map.templates, map, origin + '/', origin + '/');
   const added = out.scenarios.filter(s => s.auto === 'visual');
-  assert.equal(added.length, 6, '종류 3 × 화면 2');
+  assert.equal(added.length, 3, '종류 3 × 데스크톱');
   assert.equal(added[0].id, 'S106');
-  assert.deepEqual(added.map(s => s.viewport ?? 'desktop'), ['desktop', 'mobile', 'desktop', 'mobile', 'desktop', 'mobile']);
+  assert.deepEqual(added.map(s => s.viewport ?? 'desktop'), ['desktop', 'desktop', 'desktop']);
   assert.equal(added.at(-1)!.auth, 'anon', '로그인하지 않았을 때만 열리는 종류는 로그인 없이 연다');
   assert.equal(out.features.at(-1)!.id, 'F4');
-  assert.equal(added[2].start.url, origin + '/item/1', '방문한 대표 페이지');
+  assert.equal(added[1].start.url, origin + '/item/1', '방문한 대표 페이지');
   const errors = validate({ features: out.features, scenarios: out.scenarios, unplanned: [] }, [], new Map(), [origin]);
   assert.deepEqual(errors, []);
 });

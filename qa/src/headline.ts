@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Budget, runAgent, type Send, type Tool } from './agent.ts';
-import { buildReport, checkHeadline, factsHash, findingGroups, findingKey, headlineFacts, type Headlines } from './report.ts';
+import { BUG_TYPE_TEXT, type BugType, buildReport, checkHeadline, factsHash, findingGroups, findingKey, headlineFacts, type Headlines } from './report.ts';
 
 const SYSTEM = readFileSync(new URL('../prompts/headline.md', import.meta.url), 'utf8');
 
@@ -18,20 +18,22 @@ export async function writeHeadlines(o: { dir: string; send: Send; model: string
   const log: { key: string; stop: string; detail?: string; text?: string; cost: number }[] = [];
   for (const items of groups) {
     const facts = headlineFacts(items);
-    let accepted: string | undefined;
+    let accepted: string | undefined, typed: { type: BugType; typeReason: string } | undefined;
     const tool: Tool = {
       def: { name: 'headline', description: '발견 제목 한 줄을 제출한다.', strict: true, input_schema: {
-        type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string' } } } },
-      run: async (input: { text: string }) => {
+        type: 'object', additionalProperties: false, required: ['text', 'type', 'typeReason'], properties: {
+          text: { type: 'string' }, type: { type: 'string', enum: ['function', 'input', 'routing', 'ui'] }, typeReason: { type: 'string' } } } },
+      run: async (input: { text: string; type?: BugType; typeReason?: string }) => {
         const errors = checkHeadline(input.text, facts.verifiable);
         if (errors.length) return { text: `고쳐서 다시 제출하세요:\n- ${errors.join('\n- ')}`, isError: true };
         accepted = input.text.trim();
+        if (input.type && input.type in BUG_TYPE_TEXT && input.typeReason?.trim()) typed = { type: input.type, typeReason: input.typeReason.trim() };
         return { text: '받았습니다.', done: true };
       },
     };
     const r = await runAgent({ send: o.send, model: o.model, system: SYSTEM, tools: [tool], user: facts.text, budget: o.budget, maxTurns: 3, maxTokens: 2000, effort: 'low', nudge: true });
     const key = findingKey(items[0]);
-    if (accepted) out[key] = { text: accepted, model: o.model, facts: factsHash(items) };
+    if (accepted) out[key] = { text: accepted, model: o.model, facts: factsHash(items), ...typed };
     log.push({ key, stop: accepted ? 'done' : r.stop, ...(r.detail ? { detail: r.detail } : {}), ...(accepted ? { text: accepted } : {}), cost: r.turns.reduce((a, t) => a + (t.cost ?? 0), 0) });
     if (r.stop === 'budget') break;
   }
