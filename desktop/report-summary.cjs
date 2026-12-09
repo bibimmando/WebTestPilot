@@ -42,15 +42,16 @@ function reportSummary(report) {
     reproduction: i.reproduction?.result,
   }));
   if (report.version === 'report/3') {
-    const seen = new Set();
-    const preview = [...candidates.keys()].sort((a, b) => Number(findings[b].confidence === 'high') - Number(findings[a].confidence === 'high'))
-      .filter(i => {
-        const key = candidates[i].findingId;
-        if (!key) return true;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      }).slice(0, 10).map(i => findings[i]);
+    const severity = i => findings[i].confidence === 'high' ? 0 : findings[i].level === 'confirmed_bug' ? 1 : 2;
+    const representatives = new Map();
+    candidates.forEach((item, i) => {
+      const key = item.findingId ?? i;
+      const prior = representatives.get(key);
+      // 발견 상세와 같은 원본을 고른다. 복제본은 원본이 없는 경우에만 대표가 된다.
+      if (prior === undefined || (Number(!!item.variantOf) - Number(!!candidates[prior].variantOf) || severity(i) - severity(prior)) < 0)
+        representatives.set(key, i);
+    });
+    const preview = [...representatives.values()].sort((a, b) => severity(a) - severity(b)).slice(0, 10).map(i => findings[i]);
     return { levels: report.levels, bugTypes: report.bugTypes, checkItems: report.checkItems, findings: preview };
   }
 

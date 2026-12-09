@@ -38,6 +38,9 @@ export type ReportItem = {
   audit?: AuditItem;
   observationIds?: string[];
   findingId?: string;
+  /** 연결할 다른 고유 발견과 같은 원본 검사를 통과한 복제 페이지. */
+  possibleFindingIds?: string[];
+  passingVariants?: { id: string; page: string }[];
   /** 저장된 판정 파일의 레벨. 임시 판정에 레벨이 없으면 비어 있다. */
   storedLevel?: OutcomeLevel | LegacySystemLevel;
   /** 검사면 무엇을 어떻게 비교했는지(사실 원본). 보고서 문장은 이 값을 바꾸지 않는다 */
@@ -139,7 +142,7 @@ export function bugCounts(rep: Pick<Report, 'bugs' | 'visual'>, origins: string[
 }
 
 /** 사이트 지도에서 페이지마다 계산한 품질·사용성 점검(AI 없음). confirmed = 새로 열어 다시 점검해도 같음 */
-export type AuditItem = AuditFinding & { page: string; confirmed: boolean; bugType?: { type: BugType; basis: string } };
+export type AuditItem = AuditFinding & { page: string; confirmed: boolean; rechecked?: true; bugType?: { type: BugType; basis: string } };
 
 /** 두 점검이 같은 DOM 쌍과 촬영 조건을 기록했을 때만 같은 가림 발견으로 연결한다. */
 function coveredPairKey(url: string, subject: string | null | undefined, blocker: string | null | undefined, size: number[], scroll: number[]): string | undefined {
@@ -229,7 +232,8 @@ export type Report = {
   /** checkedBy: 메모가 언급한 관련 시나리오 ID */
   /** held는 이상 징후 검토에 집계한 관찰이다. */
   /** ground: 탐색 기록에서 찾은 근거(그 메모를 낸 대화가 받은 화면에서 확인한 인용). report_issue 근거(evidence)가 있으면 만들지 않는다 */
-  observations: (Plan['observations'][number] & { checkedBy?: string[]; held?: boolean; relatedBugId?: string; ground?: Ground; replays?: string[]; outcome?: { level: OutcomeLevel; reason: string } })[];
+  observations: (Plan['observations'][number] & { checkedBy?: string[]; held?: boolean; relatedBugId?: string; reviewGroupId?: number;
+    possibleFindingIds?: string[]; ground?: Ground; replays?: string[]; outcome?: { level: OutcomeLevel; reason: string } })[];
   /** 관련 시나리오에서 나온 판정. 관찰 자체의 판정은 아니다. */
   scenarioVerdicts?: Record<string, string[]>;
   /** 기대값 없이 잡힌 오류 신호. 판정이 아니라 검토 대상. normal은 정상 거절(401·403·422)일 수 있는 것 */
@@ -375,20 +379,30 @@ export function groundNote(note: string, turns: Turn[], said = turns.map(t => JS
   if (i < 0 || said.some((r, j) => j > i && r.includes(head))) return undefined;
   const tools = new Map<string, string>();
   const screens: { lines: string[]; url?: string }[] = [];
+  let currentUrl: string | undefined;
   for (const message of turns[i].request?.messages ?? []) {
-    if (!Array.isArray(message.content)) continue;
+    if (!Array.isArray(message.content)) {
+      if (message.role === 'user' && typeof message.content === 'string' && !tools.size && !screens.length)
+        currentUrl = message.content.match(/^시작 URL: (https?:\/\/\S+)\s*$/m)?.[1] ?? currentUrl;
+      continue;
+    }
     for (const block of message.content as LogBlock[]) {
       if (message.role === 'assistant' && block.type === 'tool_use' && block.id && block.name) tools.set(block.id, block.name);
-      if (message.role !== 'user' || block.type !== 'tool_result' || block.is_error) continue;
+      if (message.role !== 'user' || block.type !== 'tool_result') continue;
+      const tool = tools.get(block.tool_use_id ?? '');
       const text = logText(block.content);
-      const screen = screenBlock(text, tools.get(block.tool_use_id ?? ''));
-      if (screen) screens.push(screen);
+      if (tool && SCREEN_ACTIONS.has(tool)) currentUrl = block.is_error ? undefined : text.split(/\r?\n/, 1)[0].match(/\. 현재 URL: (\S+)$/)?.[1];
+      if (block.is_error) continue;
+      const screen = screenBlock(text, tool);
+      if (screen) screens.push({ ...screen, url: screen.url ?? currentUrl });
     }
   }
   const wanted = [...new Set([...[...note.matchAll(/['"‘“]([^'"’”]{2,60})['"’”]/g)].map(m => m[1].replace(/^[.… ]+|[.… ]+$/g, '')).filter(q => q.length >= 2),
     ...note.match(/\d+\/\d+/g) ?? [], ...note.match(/(?:GET|POST|PATCH|PUT|DELETE) \/[^\s)]+/g) ?? []])];
   const quotes = wanted.filter(q => screens.some(screen => screen.lines.some(line => line.includes(q))));
-  const at = quotes.length ? screens.findLast(screen => screen.lines.some(line => line.includes(quotes[0]))) : undefined;
+  const matching = quotes.length ? screens.filter(screen => screen.lines.some(line => line.includes(quotes[0]))) : [];
+  // 어느 페이지인지 모르는 나중 스냅샷보다 주소가 기록된 같은 인용을 우선한다.
+  const at = matching.findLast(screen => screen.url) ?? matching.at(-1);
   const line = at?.lines.find(line => line.includes(quotes[0]));
   return { quotes, total: wanted.length, ...(at?.url ? { url: at.url } : {}), ...(line ? { line: line.trim().slice(0, 200) } : {}) };
 }
@@ -647,7 +661,8 @@ export function buildReport(dir: string): Report {
     const reason = bugs.length ? `같은 결함일 수 있음: ${bugs.map(x => x.item.id).join(', ')}`
       : passed ? '관련 검사에서 위반 없음' : '관련 버그 없음';
     const ground = o.evidence || !explore.turns ? undefined : groundNote(o.note, explore.turns, said());
-    return { ...observed, held: true, outcome: { level: 'needs_evidence_review', reason }, ...(ground ? { ground } : {}) };
+    return { ...observed, held: true, outcome: { level: 'needs_evidence_review', reason },
+      ...(bugs.length ? { possibleFindingIds: bugs.map(x => x.item.id) } : {}), ...(ground ? { ground } : {}) };
   });
   // 메모에 적힌 시나리오 번호는 사람이 보는 참고다.
   const relatedIds = new Set(observations.filter(o => o.held).flatMap(o => o.checkedBy ?? []));
@@ -684,7 +699,7 @@ export function buildReport(dir: string): Report {
   const signals = judgment.errorSignals ?? [];
   const audit: AuditItem[] = (explore.sitemap?.audit ?? []).flatMap(a => a.findings.map(f => {
     const keyed = auditMatchKey(f);
-    return { ...f, page: a.url, confirmed: f.confirmed && !!keyed,
+    return { ...f, page: a.url, confirmed: f.confirmed && !!keyed, ...(f.confirmed && keyed ? { rechecked: true } : {}),
       detail: keyed ? f.detail : `${f.detail} (대상과 경계를 유일하게 다시 찾을 단서 부족)` };
   }));
   for (const b of explore.sitemap?.broken ?? []) audit.push({ kind: 'broken-link', viewport: 'desktop', level: 'ui_defect', target: b.url, page: b.from, confirmed: b.confirmed,
@@ -733,6 +748,11 @@ export function buildReport(dir: string): Report {
   for (const bug of bugs) bug.findingId = findingKey(bug);
   mergeAuditCovers(bugs);
   matchVisualAudit(dir, verdicts, bugs);
+  const sm = explore.sitemap, scheme = sm?.scheme;
+  const templateOf: Record<string, string> = {};
+  const keyOfPage = (u: string) => templateOf[u] ??= sm?.templates.find(t => t.pages.some(p => pathOf(p, scheme) === pathOf(u, scheme)))?.key ?? '';
+  groupScenarioBugs(bugs, items, plan, keyOfPage, scheme);
+  groupReviewObservations(observations, comparable, dir, scheme, keyOfPage);
   // 같은 앱 오류가 여러 시나리오의 실패로 따로 나오는 경우를 보이게 한다(Adminator 10/26: 오탐 6건 중 4건이 같은 화면 알림 뒤 실패).
   const notices = new Map<string, Set<string>>();
   for (const x of bugs) for (const e of x.evidence.filter(e => e.endsWith('.aria.txt'))) {
@@ -747,10 +767,7 @@ export function buildReport(dir: string): Report {
   const commonNotices = common.filter(t => !common.some(u => u !== t && t.includes(u))).map(text => ({ text, findings: [...sharing(text)] }));
 
   // 영역별 결과: 사이트 구조의 묶음마다 페이지 종류별 발견 수. 구조 정보가 없는 예전 실행은 영역 하나(전체)로 둔다.
-  const sm = explore.sitemap, scheme = sm?.scheme;
   const startUrl = summary.startUrl ?? sm?.visited[0] ?? plan.scenarios[0]?.start.url ?? (observationOnly ? plan.observations[0].page : '');
-  const templateOf: Record<string, string> = {};
-  const keyOfPage = (u: string) => templateOf[u] ??= sm?.templates.find(t => t.pages.some(p => pathOf(p, scheme) === pathOf(u, scheme)))?.key ?? '';
   const commonMin = Math.max(3, (sm?.visited.length ?? 0) * 0.6);
   const auditKey = (a: AuditItem) => `${a.kind}|${a.viewport}|${a.target}`;
   const auditPages = new Map<string, Set<string>>();
@@ -782,7 +799,7 @@ export function buildReport(dir: string): Report {
   const passedChecks = Object.values(passedClasses).reduce((a, b) => a + b, 0);
   const levels: Report['levels'] = {
     confirmed_bug: bugTypes.total,
-    needs_evidence_review: hold.filter(x => x.level === 'needs_evidence_review').length + observations.filter(o => o.held).length,
+    needs_evidence_review: hold.filter(x => x.level === 'needs_evidence_review').length + heldObservationGroups(observations).length,
     needs_retest: hold.filter(x => x.level === 'needs_retest').length,
     needs_rule_clarification: hold.filter(x => x.level === 'needs_rule_clarification').length + reviewQuestions.length,
     check_incomplete: incomplete.filter(x => x.check).length, passed: passedChecks,
@@ -886,33 +903,295 @@ function mergeAuditCovers(bugs: ReportItem[]): void {
 
 export const findingKey = (x: ReportItem) => x.findingId ?? (x.audit ? auditFindingKey(x.audit)
   : x.auto && x.visual?.criteria[0]?.status === 'unmet' ? 'auto-visual:' + x.auto.viewport + ':header' : x.variantOf ?? x.scenario);
+const checkSuffix = (id: string, scenario: string) => id.startsWith(scenario + '.') ? id.slice(scenario.length) : id;
+
+function groupScenarioBugs(bugs: ReportItem[], items: ReportItem[], plan: Plan, template: (url: string) => string, scheme: SiteMap['scheme']) {
+  const scenarios = new Map(plan.scenarios.map(s => [s.id, s]));
+  const failing = new Map(bugs.map(x => [x.id, x]));
+  const passes = new Map<string, ReportItem[]>(items.flatMap(x => !x.variantOf && x.level === 'passed' && x.check?.actual !== undefined
+    ? [[x.id, [x]] as const] : []));
+  const checks = new Map(plan.scenarios.flatMap(s => s.checks.map(c => [c.id, c] as const)));
+  for (const x of items) {
+    if (!x.variantOf || x.auto || x.audit || x.visual) continue;
+    const c = checks.get(x.id);
+    const originalId = x.variantOf + checkSuffix(x.id, x.scenario);
+    const base = checks.get(originalId);
+    const original = failing.get(originalId);
+    // 복제 과정에서 읽기 전용으로 바꾸거나 뺀 검사는 같은 실패로 취급하지 않는다.
+    if (c && base && originOf(x.page) === originOf(scenarios.get(x.variantOf)?.start.url ?? '') &&
+        c.read === base.read && c.op === base.op && c.target === base.target && c.pick === base.pick &&
+        c.unit === base.unit && c.offset === base.offset && c.expected === base.expected &&
+        c.source.kind === base.source.kind && c.source.rule === base.source.rule && c.source.id === base.source.id &&
+        checkSuffix(c.expected_from ?? '', x.scenario) === checkSuffix(base.expected_from ?? '', x.variantOf) &&
+        checkSuffix(c.after, x.scenario) === checkSuffix(base.after, x.variantOf)) {
+      if (x.level === 'confirmed_bug') x.findingId = original && !original.visual ? findingKey(original) : originalId;
+      if (x.level === 'passed' && x.check?.actual !== undefined) passes.set(originalId, [...passes.get(originalId) ?? [], x]);
+    } else if (x.level === 'confirmed_bug') x.findingId = x.scenario;
+  }
+  for (const x of bugs) {
+    const id = (x.variantOf ?? x.scenario) + checkSuffix(x.id, x.scenario);
+    const passed = passes.get(id);
+    if (passed?.length) x.passingVariants = passed.map(({ id, page }) => ({ id, page }));
+  }
+  const entries = bugs.flatMap(x => {
+    const c = checks.get(x.id), s = scenarios.get(x.scenario);
+    const pinned = c?.target && plan.targets[c.target];
+    if (!c || !s || !pinned || !x.check || x.visual || x.check.actual === undefined) return [];
+    const readUrl = x.check.url ?? pinned.url;
+    if (!originOf(readUrl)) return [];
+    return [{ x, c, s, target: pinned.target, group: pinned.group, readUrl }];
+  });
+  type Entry = typeof entries[number];
+  const targetMatches = (a: Target, b: Target) => {
+    if (sameTarget(a, b)) return !!(a.name || a.text || a.anchor || a.within || a.href || a.mainTitle);
+    // 같은 영역·역할에 유일한 대상을 읽을 때 개수 확인의 명시 여부만 허용한다.
+    // 접근 가능한 이름의 영역(within)과 눈에 보이는 글자로 찾는 영역(anchor)은 서로 다른 대상일 수 있다.
+    const { of: aCount, ...left } = a, { of: bCount, ...right } = b;
+    return !!(left.role && (left.within || left.anchor)) && left.nth === undefined &&
+      (aCount === 1 && bCount === undefined || bCount === 1 && aCount === undefined) && sameTarget(left, right);
+  };
+  const equivalent = (a: Entry, b: Entry) => {
+    const left = a.x.check!, right = b.x.check!;
+    const start = template(a.x.page), readAt = template(a.readUrl);
+    // pin의 주소는 읽은 주소와 다를 수 있다. 독립 실패는 실제 읽기 위치가 기록됐을 때만 합친다.
+    if (!left.url || !right.url || !start || !readAt || start !== template(b.x.page) || readAt !== template(b.readUrl) ||
+        a.s.variantOf || b.s.variantOf || a.group !== b.group || a.s.auth !== b.s.auth ||
+        (a.s.viewport ?? 'desktop') !== (b.s.viewport ?? 'desktop') || !targetMatches(a.target, b.target) ||
+        a.x.bugType?.type !== b.x.bugType?.type || a.c.read !== b.c.read || a.c.op !== b.c.op ||
+        a.c.source.kind !== b.c.source.kind || a.c.source.rule !== b.c.source.rule || a.c.source.id !== b.c.source.id ||
+        a.c.unit !== b.c.unit || a.c.offset !== b.c.offset || a.c.expected_from || b.c.expected_from ||
+        left.expected !== right.expected || !left.actual || !right.actual) return false;
+    if (a.c.pick === b.c.pick && left.actual === right.actual) return true;
+    // 추출식이 다르면 두 읽기가 모두 명시적으로 금지한 같은 값으로 판정된 경우만 묶는다.
+    return a.c.op === 'not_equals' && !!left.expected && [left.actual, right.actual].every(value => observationText(value) === left.expected);
+  };
+  const groups = findingGroups({ bugs, visual: [] });
+  const entryById = new Map(entries.map(e => [e.x.id, e]));
+  const merged: { key: string; checks: Entry[][] }[] = [];
+  for (const g of groups) {
+    const originals = g.filter(x => !x.variantOf);
+    if (!originals.length || !g.every(x => entryById.has(x.id))) continue;
+    const es = originals.map(x => entryById.get(x.id)!);
+    const sameFailure = (a: Entry, b: Entry) => a.x.scenario !== b.x.scenario &&
+      originOf(a.x.page) === originOf(b.x.page) && equivalent(a, b);
+    // 양쪽의 실패가 모두 대응할 때만 카드 전체를 합친다. 한쪽에만 남은 실패는 그 카드에서 계속 센다.
+    const group = merged.find(m => m.checks.every(prior => es.every(a => prior.some(b => sameFailure(a, b))) &&
+      prior.every(a => es.some(b => sameFailure(a, b)))));
+    if (!group) merged.push({ key: findingKey(g[0]), checks: [es] });
+    else {
+      for (const x of g) x.findingId = group.key;
+      group.checks.push(es);
+    }
+  }
+  for (const [i, a] of entries.entries()) for (const b of entries.slice(i + 1)) {
+    if (findingKey(a.x) === findingKey(b.x) || originOf(a.x.page) !== originOf(b.x.page)) continue;
+    const left = a.x.check!, right = b.x.check!;
+    const similar = targetMatches(a.target, b.target) && a.c.op === b.c.op &&
+      ((left.actual && left.actual === right.actual) || noteSimilarity(a.x.title, b.x.title) >= 0.5);
+    const oppositeRoutes = a.x.bugType?.type === 'routing' && b.x.bugType?.type === 'routing' &&
+      a.c.op === b.c.op && a.c.source.rule === b.c.source.rule && left.actual && left.actual === right.actual &&
+      pathOf(a.x.page, scheme) !== pathOf(a.readUrl, scheme) && pathOf(a.x.page, scheme) === pathOf(b.readUrl, scheme) &&
+      pathOf(b.x.page, scheme) === pathOf(a.readUrl, scheme);
+    if (!similar && !oppositeRoutes) continue;
+    (a.x.possibleFindingIds ??= []).push(findingKey(b.x));
+    (b.x.possibleFindingIds ??= []).push(findingKey(a.x));
+  }
+}
+
 export function findingGroups(rep: Pick<Report, 'bugs' | 'visual'>): ReportItem[][] {
   const severity = (x: ReportItem) => x.confidence === 'high' ? 0 : x.level === 'confirmed_bug' ? 1 : 2;
   const bySeverity = (a: ReportItem, b: ReportItem) => severity(a) - severity(b);
   const groups = new Map<string, ReportItem[]>();
   for (const x of [...rep.bugs, ...rep.visual]) groups.set(findingKey(x), [...groups.get(findingKey(x)) ?? [], x]);
-  return [...groups.values()].map(items => items.sort(bySeverity)).sort((a, b) => bySeverity(a[0], b[0]));
+  return [...groups.values()].map(items => items.sort((a, b) => Number(!!a.variantOf) - Number(!!b.variantOf) || bySeverity(a, b)))
+    .sort((a, b) => bySeverity(a[0], b[0]));
 }
 
 type Note = Pick<Observation, 'note' | 'evidence' | 'resource'> & { bug: boolean; checkedBy: string[] };
+const noteGrams = (s: string) => {
+  const t = s.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
+  return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2)));
+};
+const gramSimilarity = (a: Set<string>, b: Set<string>) => {
+  const overlap = [...a].filter(x => b.has(x)).length;
+  return overlap / ((a.size + b.size - overlap) || 1);
+};
+const noteSimilarity = (a: string, b: string) => gramSimilarity(noteGrams(a), noteGrams(b));
+type ReportObservation = Report['observations'][number];
+const heldObservationGroups = (observations: ReportObservation[]) => [...Map.groupBy(
+  observations.filter(o => o.held), o => o.reviewGroupId ?? o).values()];
+const QUOTED_TEXT = /['"‘“]([^'"’”]+)['"’”]/g;
+const quotedText = (s: string) => [...s.matchAll(QUOTED_TEXT)].map(m => observationText(m[1]));
+
+/** 면적의 단위만 바꿔 붙였을 때 성립하는 환산. 표시된 각각의 자릿수에서 생긴 반올림 오차만 허용한다. */
+function reversedAreas(text: string) {
+  const units: Record<string, number> = { '㎡': 1, 'm²': 1, 평: 400 / 121, 'ft²': 0.09290304 };
+  return [...text.matchAll(/(?<![\d.,+-])(\d+(?:\.\d+)?)\s*(㎡|m²|평|ft²)[\s/·,]+(\d+(?:\.\d+)?)\s*(㎡|m²|평|ft²)(?![\p{L}\d])/gu)]
+    .flatMap(([sample, a, u, b, v]) => {
+      const precision = (s: string) => 0.5 * 10 ** -(s.split('.')[1]?.length ?? 0);
+      const fits = (f: number, g: number) => Math.abs(Number(a) * f - Number(b) * g) <= precision(a) * f + precision(b) * g;
+      return !fits(units[u], units[v]) && fits(units[v], units[u])
+        ? [{ key: [units[u], units[v]].sort().join('/'), values: [Number(a), Number(b)], units: [u, v], sample }] : [];
+    });
+}
+
+/** 줄 들여쓰기로 저장된 영역과 카드의 하위 노드만 고른다. 영역이나 카드의 출처가 모호하면 빈 목록이다. */
+function cardAreaLines(snapshot: string, target: Target): string[] {
+  const lines = snapshot.split(/\r?\n/);
+  const area = target.within;
+  const indent = (line: string) => line.search(/\S/);
+  const endOf = (start: number) => {
+    const depth = indent(lines[start]);
+    let end = start + 1;
+    while (end < lines.length && (indent(lines[end]) < 0 || indent(lines[end]) > depth)) end++;
+    return end;
+  };
+  if (!area?.role || !area.name || area.within || Object.keys(area).length !== 2 || Object.keys(target).length !== 2) return [];
+  const label = literalLabel(area.name);
+  if (!label || !area.name.startsWith('^') || !area.name.endsWith('$')) return [];
+  const prefix = '- ' + area.role + ' ' + JSON.stringify(label);
+  const starts = lines.flatMap((line, i) => line.trimStart().startsWith(prefix) ? [i] : []);
+  if (starts.length !== 1) return [];
+  const start = starts[0], end = endOf(start);
+  const cardPrefix = '- ' + target.role;
+  return lines.slice(start + 1, end).flatMap((line, i) => {
+    const node = line.trimStart();
+    return node.startsWith(cardPrefix) && /^[: ["]/.test(node.slice(cardPrefix.length))
+      ? lines.slice(start + 1 + i, endOf(start + 1 + i)) : [];
+  });
+}
+
+function groupReviewObservations(observations: ReportObservation[], checks: {
+    item: ReportItem; check: Check; target: Pinned; login?: string; viewport: { width: number; height: number }; result?: CheckResult
+  }[], dir: string, scheme: SiteMap['scheme'], template: (url: string) => string) {
+  const byId = new Map(checks.map(c => [c.item.id, c.item]));
+  const cardRoles = new Set(['listitem', 'article']);
+  const areaClaims = new Map<ReportObservation, { note: string; quote?: string }>();
+  // 목록 범위 실패만으로 단위 뒤바뀜을 단정할 수 없다. 같은 검사 스냅샷에 실제 범위 밖 값과 환산 쌍이 함께 있어야 한다.
+  const areaChecks = checks.flatMap(({ item, check, target }) => {
+    if (item.level !== 'confirmed_bug' || check.op !== 'all_in_range' || !check.unit ||
+        !target.group || !cardRoles.has(target.target.role ?? '') || !item.check?.actual || !item.check.expected) return [];
+    const outside = (rangeKeys(item.check.actual) ?? []).filter(value => !compareValues('all_in_range', JSON.stringify([value]), item.check!.expected!));
+    const aria = item.evidence.find(p => p.endsWith('.aria.txt') && existsSync(join(dir, p)));
+    if (!outside.length || !aria) return [];
+    const pairs = cardAreaLines(readFileSync(join(dir, aria), 'utf8'), target.target).filter(line => /^\s*- (?:link|paragraph|listitem|article)\b/.test(line))
+      .flatMap(reversedAreas).filter(pair => pair.units.some((u, i) => u === check.unit && outside.includes(pair.values[i])));
+    return pairs.length ? [{ item, target, pairs }] : [];
+  });
+  for (const o of observations.filter(o => o.held)) {
+    const possible = o.possibleFindingIds?.flatMap(id => byId.has(id) ? [findingKey(byId.get(id)!)] : []) ?? [];
+    const evidence = o.evidence, m = evidence?.measurement;
+    const measured = evidence && m?.target && m.quoteInTarget && !m.reference && !evidence.ambiguousQuote && observationText(evidence.quote)
+      ? checks.filter(({ item, check, target, login, viewport, result }) => {
+        const where = o.occurrence, url = result?.url;
+        return item.level === 'confirmed_bug' && !!url && !!where && where.url === evidence.url && !!login && where.login === login &&
+          originOf(url) === originOf(evidence.url) && where.viewport.width === viewport.width && where.viewport.height === viewport.height &&
+          !target.group && sameTarget(m.target, target.target) && !check.expected_from && m.read === check.read &&
+          m.op === check.op && m.expected === check.expected && m.pick === check.pick && m.unit === check.unit && m.offset === check.offset &&
+          observationText(result?.actual) === observationText(evidence.quote) &&
+          (!evidence.basis?.requirementId || evidence.basis.requirementId === check.source.id);
+      }) : [];
+    const matchingTemplate = measured.filter(({ result }) => template(evidence!.url) && template(evidence!.url) === template(result!.url!));
+    if (new Set(matchingTemplate.map(({ item }) => findingKey(item))).size === 1) {
+      o.relatedBugId = matchingTemplate[0].item.id;
+      delete o.held;
+      delete o.outcome;
+      delete o.possibleFindingIds;
+      continue;
+    }
+    possible.push(...measured.map(({ item }) => findingKey(item)));
+    if (possible.length) o.possibleFindingIds = [...new Set(possible)];
+    if (!/\bcards?\b|카드/i.test(o.note) || !/뒤바뀌|뒤바뀐|뒤바뀜|서로 바뀌|\b(?:swapped|reversed)\b/i.test(o.note)) continue;
+    const pairs = quotedText(o.note).flatMap(reversedAreas);
+    if (!pairs.length) continue;
+    const candidates = areaChecks.filter(({ item, pairs: measured }) =>
+      originOf(item.page) === originOf(o.page) && measured.some(m => pairs.some(p => p.key === m.key)));
+    const measuredQuote = (o.evidence && !o.evidence.ambiguousQuote
+      ? [o.evidence.quote] : o.ground?.line ? [o.ground.line] : []).flatMap(reversedAreas);
+    const samePage = (url: string) => originOf(url) === originOf(o.page) && pathOf(url, scheme) === pathOf(o.page, scheme);
+    const evidenceUrl = o.evidence?.url ?? o.ground?.url;
+    const samePair = (a: typeof pairs[number], b: typeof pairs[number]) =>
+      a.key === b.key && a.units.every((u, i) => u === b.units[i] && a.values[i] === b.values[i]);
+    const verified = evidenceUrl && samePage(evidenceUrl) ? pairs.filter(p => measuredQuote.some(q => samePair(p, q))) : [];
+    if (verified.length && !evidence?.ambiguousQuote && m?.quoteInTarget !== false &&
+        (!m?.target || cardRoles.has(m.target.role ?? ''))) {
+      // 화면으로 확인한 환산 쌍에 한해서 수치만 자리표시자로 바꾼다. 메모의 다른 숫자와 인용은 그대로 비교한다.
+      const normalize = (quote: string) => {
+        const pair = reversedAreas(quote).find(p => verified.some(q => samePair(p, q)));
+        return pair ? quote.replace(pair.sample, 'N ' + pair.units[0] + ' M ' + pair.units[1]) : quote;
+      };
+      areaClaims.set(o, { note: o.note.replace(QUOTED_TEXT, (_, q: string) => '"' + normalize(q) + '"'),
+        ...(o.evidence ? { quote: normalize(o.evidence.quote) } : {}) });
+    }
+    const exact = candidates.filter(({ item, target, pairs: measured }) => {
+      const observationTarget = o.evidence?.measurement?.target;
+      if (o.evidence?.ambiguousQuote || o.evidence?.measurement?.quoteInTarget === false ||
+          observationTarget && !cardRoles.has(observationTarget.role ?? '')) return false;
+      return !!verified.length || samePage(item.check?.url ?? target.url) && pairs.some(p => measured.some(q => samePair(p, q)));
+    });
+    if (new Set(exact.map(({ item }) => findingKey(item))).size === 1) {
+      o.relatedBugId = exact[0].item.id;
+      delete o.held;
+      delete o.outcome;
+      delete o.possibleFindingIds;
+    } else if (candidates.length) o.possibleFindingIds = [...new Set([...o.possibleFindingIds ?? [], ...candidates.map(({ item }) => findingKey(item))])];
+  }
+
+  const entries = observations.flatMap((o, i) => {
+    if (!o.held) return [];
+    const claim = areaClaims.get(o);
+    const text = claim?.note ?? o.note;
+    const quotes = [...quotedText(text), ...(o.evidence ? [claim?.quote ?? o.evidence.quote] : [])].map(q => observationText(q.replace(/\s*[/·]\s*/g, ' ')));
+    // 숫자는 값으로 보존한다. 비슷한 문장 속 다른 날짜, 횟수, 범위를 같은 주장으로 세지 않는다.
+    const claimMarkers = o.note.match(/않|없|못|미만|이상|이하|초과|보다 크|보다 작|\b(?:not|never|no|less|more|before|after)\b/gi);
+    const signature = JSON.stringify([quotes, text.match(/\d+(?:[.,]\d+)*/g), claimMarkers, o.evidence?.expected,
+      o.resource?.status, o.resource?.url, o.resource?.signal, o.evidence?.basis?.requirementId,
+      o.occurrence?.login, o.occurrence?.viewport.width, o.occurrence?.viewport.height,
+      o.evidence?.excerpt?.trim().split('\n').at(-1)?.match(/^- ([\w-]+)/)?.[1],
+      o.evidence?.measurement?.read, o.evidence?.measurement?.op, o.evidence?.measurement?.expected, o.evidence?.measurement?.offset,
+      o.evidence?.measurement?.unit, o.evidence?.measurement?.pick, o.evidence?.measurement?.reference]);
+    return [{ o, i, signature, grams: noteGrams(text), quotes }];
+  });
+  const groups: (typeof entries)[] = [];
+  for (const n of entries) {
+    const found = groups.find(g => g.every(p => {
+      if (p.signature !== n.signature || !originOf(n.o.page) || originOf(p.o.page) !== originOf(n.o.page) ||
+          p.o.evidence?.ambiguousQuote || n.o.evidence?.ambiguousQuote) return false;
+      const acrossPages = p.o.page !== n.o.page;
+      const sameResource = !!n.o.resource?.url && !!n.o.resource.signal;
+      if (acrossPages && (!sameResource && (p.o.resource || !n.quotes.some(q => q.length >= 4)))) return false;
+      // 같은 페이지 안의 쿼리나 실제 실행 위치가 다르면 같은 메모로 합치지 않는다.
+      if (!acrossPages && (p.o.occurrence?.url !== n.o.occurrence?.url || p.o.evidence?.url !== n.o.evidence?.url)) return false;
+      if (acrossPages && [p.o, n.o].some(o => o.occurrence && o.evidence && o.occurrence.url !== o.evidence.url)) return false;
+      if (p.o.evidence?.measurement?.target || n.o.evidence?.measurement?.target) {
+        if (!sameTarget(p.o.evidence?.measurement?.target, n.o.evidence?.measurement?.target)) return false;
+      }
+      if (observationText(p.o.note) === observationText(n.o.note)) return true;
+      // 같은 페이지의 기존 0.5 기준에 숫자·인용 일치를 추가한다. 다른 페이지는 같은 인용과 더 높은 겹침(2/3)을 요구한다.
+      return gramSimilarity(p.grams, n.grams) >= (acrossPages ? 2 / 3 : 0.5);
+    }));
+    if (found) {
+      found.push(n);
+      n.o.reviewGroupId = found[0].o.reviewGroupId = found[0].i;
+    } else groups.push([n]);
+  }
+}
+
 /**
  * 같은 페이지의 비슷한 관찰 메모를 하나로 합친다. 탐색 대화와 확인 대화가 같은 관찰을 다시 적어 부록이 길고 겹쳤다(집터 12/1: 79건).
  * 글자 두 개 묶음의 겹침(Jaccard)이 threshold 이상이면 같은 메모로 본다.
  * 즉시 보고의 주소·인용이 다르면 각각 남긴다. 합칠 때는 증거가 있는 메모를 우선하고, 증거 유무가 같으면 더 긴 메모의 필드를 통째로 남긴다.
  */
 export function mergeNotes<T extends Note>(notes: T[], threshold = 0.5): (T & { merged: number })[] {
-  const grams = (s: string) => { const t = s.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase(); return new Set(Array.from({ length: Math.max(0, t.length - 1) }, (_, i) => t.slice(i, i + 2))); };
   const out: { representative: T; bug: boolean; checkedBy: string[]; merged: number; g: Set<string> }[] = [];
   for (const n of notes) {
-    const g = grams(n.note);
+    const g = noteGrams(n.note);
     const hit = out.find(o => {
       const a = o.representative.evidence, b = n.evidence;
       const first = o.representative.resource, next = n.resource;
       if (first?.status !== next?.status || first?.url !== next?.url) return false;
       if (a && b && (a.url !== b.url || a.quote !== b.quote)) return false;
-      let k = 0;
-      for (const x of g) if (o.g.has(x)) k++;
-      return k / ((g.size + o.g.size - k) || 1) >= threshold;
+      return gramSimilarity(g, o.g) >= threshold;
     });
     if (!hit) { out.push({ representative: n, bug: n.bug, checkedBy: n.checkedBy, merged: 0, g }); continue; }
     hit.merged++;
@@ -1156,9 +1435,9 @@ export function renderHtml(rep: Report, dir: string): string {
   // 도메인(origin): 허용 origin 순서, 그 밖에 결과에 나온 origin을 뒤에. 4~8은 내용이 있는 도메인마다 반복한다(없으면 첫 도메인 한 번).
   const signalOrigin = (g: Report['errorSignals'][number]) => originOf(g.path) || originOf(r.startUrl);
   const lineOrigin = (line: string) => originOf(line.match(/^(.*?): /)?.[1] ?? line);
-  const heldObservations = rep.observations.filter(o => o.held);
+  const heldObservations = heldObservationGroups(rep.observations);
   // 저장 계획에 상대 경로만 있는 메모도 시작 도메인의 보류에 표시한다.
-  const heldByOrigin = Map.groupBy(heldObservations, o => originOf(o.page) || originOf(r.startUrl) || r.origins[0] || '페이지 주소 미상');
+  const heldByOrigin = Map.groupBy(heldObservations, ([o]) => originOf(o.page) || originOf(r.startUrl) || r.origins[0] || '페이지 주소 미상');
   const domains = [...new Set([...r.origins, originOf(r.startUrl), ...[...rep.bugs, ...rep.visual, ...rep.hold, ...rep.incomplete.items, ...rep.uiDefects, ...rep.improvements].map(x => originOf(x.page)),
     ...heldByOrigin.keys(),
     ...rep.errorSignals.map(signalOrigin), ...rep.coverage.failedUrls.map(lineOrigin), ...rep.auditErrors.map(lineOrigin)].filter(Boolean))];
@@ -1170,9 +1449,14 @@ export function renderHtml(rep: Report, dir: string): string {
   const shown = domains.some(has) ? domains.filter(has) : domains.slice(0, 1);
   const bc = rep.bugTypes ?? bugCounts(rep, domains);
   const numOf = (g: ReportItem[]) => findings.indexOf(g) + 1;
+  const findingNumbers = new Map(findings.map((g, i) => [findingKey(g[0]), i + 1]));
+  const possibleLinks = (keys: string[], prefix = '같은 결함일 수 있음: ') => {
+    const numbers = [...new Set(keys.flatMap(k => findingNumbers.get(k) ?? []))].sort((a, b) => a - b);
+    return numbers.length ? prefix + numbers.map(n => `<a href="#f${n}">발견 ${n}</a>`).join(', ') : '';
+  };
 
-  const checkKey = (x: ReportItem) => x.id.slice(x.scenario.length);
-  const pagesOf = (items: ReportItem[]) => [...new Set(items.map(x => x.page))];
+  const checkKey = (x: ReportItem) => (x.variantOf ?? x.scenario) + checkSuffix(x.id, x.scenario);
+  const pagesOf = (items: { page: string }[]) => [...new Set(items.map(x => x.page))];
   const plainTitle = (t: string) => t.replace(' (같은 템플릿 다른 페이지)', '');
   // 발견 제목: AI가 쓴 문제 한 줄(사실 대조를 통과한 것)이 있으면 그것, 없으면 기대 동작(시나리오 제목).
   const headlineOf = (g: ReportItem[]) => rep.headlines?.[findingKey(g[0])]?.text;
@@ -1182,12 +1466,11 @@ export function renderHtml(rep: Report, dir: string): string {
   const areaLine = (page: string) => { const key = rep.templateOf?.[page]; const a = key ? areaOfTemplate(key) : undefined; return key && a ? `${esc(areaName(a))} › ${esc(host(key))}` : ''; };
 
   const auditStatus = (a: AuditItem) => {
-    if (a.repeat === 'same-screen') return '동일 화면 지속 · 독립 재현 미확인';
-    if (a.repeat === 'single-measurement') return '한 번 관측 · 독립 재현 미확인';
-    if (!a.confirmed) return '동일 조건 재점검 미확인';
-    if (!isRoute(a.kind) || a.kind === 'back-state') return '다시 실행해 위치 확인(관찰)';
-    if (a.kind === 'broken-link' && !a.detail.includes(' 뒤: ')) return '다시 요청해 응답 확인(관찰)';
-    return '저장된 이동 기록으로 비교 · 독립 재현 미시도';
+    if (a.rechecked || a.photo?.phase === 'recheck') return '다시 열어 확인됨';
+    if (a.repeat === 'same-screen') return '동일 화면 지속 · 재확인 기록 없음';
+    if (a.repeat === 'single-measurement') return '한 번 관측 · 재확인 기록 없음';
+    if (a.confirmed && a.kind === 'broken-link' && !a.detail.includes(' 뒤: ')) return '다시 요청해 응답 확인';
+    return '재확인 기록 없음';
   };
   const reproText = (x: ReportItem) => x.reproduction
     ? `${{ reproduced: '재현됨', not_reproduced: '재현 안 됨', inconclusive: '재현 시도 결과 미확인' }[x.reproduction.result]}${x.reproduction.reasonName ? ` (${x.reproduction.reasonName})` : ''}`
@@ -1286,7 +1569,10 @@ export function renderHtml(rep: Report, dir: string): string {
   const itemCard = (items: ReportItem[], n?: number) => {
     const x = items[0], v = x.visual, capture = v?.capture;
     const pages = pagesOf(items);
-    const checks = [...Map.groupBy(items.filter(y => y.check && !y.visual), checkKey).values()];
+    const comparison = (y: ReportItem) => JSON.stringify([y.check?.target, y.check?.read, y.check?.op, y.check?.expected,
+      y.check?.expectedFromText, y.check?.actual]);
+    const checks = [...Map.groupBy(items.filter(y => y.check && !y.visual), checkKey).values()]
+      .filter(g => g.length > 1 || g[0].scenario === x.scenario || !items.some(y => y.scenario === x.scenario && comparison(y) === comparison(g[0])));
     // 실행된 시나리오와 저장 행동을 기준으로 삼는다. 계산 점검에서 만든 '페이지 열기'는 이 경로로 오지 않는다.
     const runnable = Boolean(x.scenario && x.steps.length && !/^(?:not_executed|uncertain_execution)/.test(x.observed));
     const process = [(runnable ? processSteps(x.steps) : photoNote('따라 할 수 있는 행동 기록 없음')),
@@ -1298,24 +1584,42 @@ export function renderHtml(rep: Report, dir: string): string {
     const actual = v ? `<p class="strong red">${esc(visualHead)}</p>${visualDetail.length ? photoNote(visualDetail.join(' — ')) : ''}`
       : `<p class="strong red">${esc(targetOf(x))}: ${outOfRange(x) || actValue(x, 200)}</p>${photoNote(clip(actualLine(x), 200))}
         ${x.check?.actual && x.check.actual.length > 200 && !outOfRange(x) ? photoNote(`전체 값은 대상별 비교 · ${x.id}`) : ''}`;
-    const linked = new Set(items.flatMap(y => y.observationIds ?? []));
-    const related = rep.observations.filter(o => o.observationId && linked.has(o.observationId)).map(o => {
-      const details = observationContent(o);
-      return `<p class="small">관련 관찰 ${esc(o.observationId)} · ${esc(LEVEL_TEXT[o.outcome?.level ?? 'needs_evidence_review'])} · ${esc(details.status)}</p>
-        <details class="screen-only"><summary>관찰 기록 ${esc(o.observationId)}</summary><p>${esc(o.note)}</p>
-        ${kv([['증거', details.evidence], ['발견 과정', details.process], ['확인 상태', details.status], ['관련 항목', details.related]])}</details>`;
-    }).join('');
+    const linked = new Set(items.map(y => y.id));
+    const observationIds = new Set(items.flatMap(y => y.observationIds ?? []));
+    const related = rep.observations.filter(o => (o.relatedBugId && linked.has(o.relatedBugId)) || (o.observationId && observationIds.has(o.observationId)));
+    const relatedObs = related.length ? evidenceLine(`관련 관찰 ${related.length}건`, pageList(pagesOf(related), Infinity))
+      + related.map(observationDetails).join('') : '';
+    const possibleObs = rep.observations.filter(o => o.held && o.possibleFindingIds?.includes(findingKey(x)));
+    const observationLinks = possibleObs.map(o => `<a href="#${obsAnchor(o)}">${esc(o.observationId ?? host(o.page))}</a>`);
+    const possible = possibleLinks(items.flatMap(y => y.possibleFindingIds ?? []));
+    const extra = items.filter(y => y !== x && !y.audit && y.scenario !== x.scenario);
+    const failed = pagesOf(items.filter(y => y.variantOf && y.page !== x.page));
+    const failedSet = new Set([x.page, ...failed]);
+    const passed = [...new Map(items.flatMap(y => y.passingVariants ?? []).map(y => [y.id, y])).values()];
+    const passedOnly = passed.filter(y => !failedSet.has(y.page));
+    const otherRepros = extra.length ? evidenceLine('재현 절차', extra.map(y => `<a class="screen-only" href="#repro-${esc(y.id)}">${esc(y.scenario)} · ${esc(host(y.page))}</a><span class="print-only">${esc(y.id)} · ${esc(host(y.page))}</span>`).join(', ')
+      + '<span class="print-only"> · 같은 실행의 report.html에서 열기</span>')
+      + extra.map(y => `<details class="screen-only"><summary>${esc(y.id)} · ${esc(host(y.page))}</summary>
+        <div id="repro-${esc(y.id)}">${steps(y.steps)}${shot(y)}${y.visual ? criteria(y) : ''}
+        ${y.check && !y.visual ? pair(expValue(y), compareActual(y)) : ''}
+        ${evidenceLine('증거 파일', [...y.evidence, ...y.reproduction?.evidence ?? []].map(esc).join(', '))}
+        ${y.captureErrors?.length ? evidenceLine('증거 수집 실패', y.captureErrors.map(esc).join(' · ')) : ''}</div></details>`).join('') : '';
+    const relatedContent = evidenceLine('', possible) + (observationLinks.length ? evidenceLine('같은 결함일 수 있는 관찰', observationLinks.join(', ')) : '')
+      + (failed.length ? evidenceLine(`다른 페이지에서도 재현: ${failed.length}곳`, pageList(failed, Infinity)) : '')
+      + (passedOnly.length ? evidenceLine('같은 검사 통과', pageList(pagesOf(passedOnly), Infinity)) : '')
+      + (passed.some(y => failedSet.has(y.page)) ? evidenceLine('다른 검사 항목 통과', passed.filter(y => failedSet.has(y.page)).map(y => `${esc(host(y.page))} · ${esc(y.id)}`).join(', ')) : '')
+      + otherRepros + relatedObs;
     const question = x.questionId ? rep.questions.find(q => q.id === x.questionId) : undefined;
     const judgment = `<p><b>${LEVEL_TEXT[x.level]}</b>${x.level !== 'confirmed_bug' ? ` · ${esc(holdText(x.reason))}` : ''}</p>
       <p class="small">다시 실행 <b>${esc(reproText(x))}</b></p>${x.captureErrors?.length ? evidenceLine('증거 수집 실패', x.captureErrors.map(esc).join(' · ')) : ''}`;
     const comparisons = v ? `<h4>화면 조건</h4>${row(esc(targetOf(x)), criteria(x) + (v.blocksUse !== undefined ? `<p class="small">조작을 막음: <b>${v.blocksUse ? '예' : '아니요'}</b></p>` : ''))}`
       : checks.length ? `<h4>대상별 기대와 실제</h4>${checks.map((g, i) => targetRow(g, i + 1)).join('')}` : '';
     const body = row('요약', pair(esc(plainTitle(x.title)), actual))
+      + row('관련 항목', relatedContent)
       + row(runnable ? '재현 방법' : '발견 과정', process, 'process')
       + row('판단 기준', [esc(basisName(x)), basisLine(x)].filter(Boolean).join(' · '), 'rule')
       + row('판정', judgment) + comparisons
-      + (items.some(y => y.audit) ? row('같은 가림 점검', auditLocations(items, '발견 상세 → 같은 가림 점검')) : '')
-      + (related ? row('관련 항목', related) : '');
+      + (items.some(y => y.audit) ? row('같은 가림 점검', auditLocations(items, '발견 상세 → 같은 가림 점검')) : '');
     const title = esc(headlineOf(items) ?? plainTitle(x.title));
     const meta = [areaLine(x.page), x.preconditions.length ? `시작 조건: ${x.preconditions.map(esc).join(', ')}` : ''].filter(Boolean).join(' · ');
     return n ? `<section class="finding" id="f${n}">
@@ -1394,18 +1698,33 @@ export function renderHtml(rep: Report, dir: string): string {
       + (o.replays ?? []).map(text => `<p>${esc(text)}</p>`).join('')
       + (o.confirmationNote ? evidenceLine('확인 대화', esc(o.confirmationNote)) : '');
     const scenarios = (o.checkedBy ?? []).map(id => `${esc(id)} (판정: ${(rep.scenarioVerdicts?.[id] ?? ['판정 기록 없음']).map(esc).join(', ')})`).join(', ');
-    const related = [o.relatedBugId ? `관련 버그: ${esc(o.relatedBugId)}` : esc(o.outcome?.reason),
+    const reason = o.outcome?.reason;
+    const linked = reason?.startsWith('같은 결함일 수 있음: ') ?
+      [esc(reason), possibleLinks(o.possibleFindingIds ?? [], '')].filter(Boolean).join(' · ')
+      : possibleLinks(o.possibleFindingIds ?? []) || esc(reason);
+    const related = [o.relatedBugId ? `관련 버그: ${esc(o.relatedBugId)}` : linked,
       scenarios ? `관련 시나리오(메모): ${scenarios}` : ''].filter(Boolean).map(t => `<p>${t}</p>`).join('');
     const status = o.replays?.some(line => /^다시 실행 ([1-9]\d*)\/\1단계 완료$/.test(line)) ? '다시 실행해 위치 확인(관찰)'
       : o.replays?.length ? '재현 시도 결과 미확인' : '재현 시도 안 함';
     return { evidence, process, related, status };
   };
-  const observationCard = (o: Report['observations'][number]) => {
+  const observationAnchors = new Map(rep.observations.map((o, i) => [o, esc(o.observationId ?? 'observation-' + (i + 1))]));
+  const obsAnchor = (o: ReportObservation) => observationAnchors.get(o)!;
+  const observationDetails = (o: ReportObservation) => {
     const details = observationContent(o);
-    return `<div class="hold"${o.observationId ? ` id="${esc(o.observationId)}"` : ''}>
-      <p class="hh"><b>${esc(o.note)}</b><span class="small">${esc(host(o.page))} ${esc(o.observationId)}</span></p>
+    return `<details class="screen-only" id="${obsAnchor(o)}"><summary>관찰 기록 ${esc(o.observationId ?? host(o.page))}</summary><p>${esc(o.note)}</p>
       ${kv([['기대 동작', esc(o.evidence?.expected)], ['증거', details.evidence], ['발견 과정', details.process],
-        ['확인 상태', details.status], ['관련 항목', details.related]])}</div>`;
+        ['확인 상태', details.status], ['관련 항목', details.related]])}</details>`;
+  };
+  const observationCard = (o: ReportObservation, others: ReportObservation[] = []) => {
+    const details = observationContent(o);
+    const pages = pagesOf([o, ...others]);
+    const locations = others.length ? evidenceLine(`${pages.length}곳에서 관찰`, pageList(pages, Infinity)) : '';
+    return `<div class="hold" id="${obsAnchor(o)}">
+      <p class="hh"><b>${esc(o.note)}</b><span class="small">${esc(host(o.page))} ${esc(o.observationId)}</span></p>
+      ${locations}
+      ${kv([['기대 동작', esc(o.evidence?.expected)], ['증거', details.evidence], ['발견 과정', details.process],
+        ['확인 상태', details.status], ['관련 항목', details.related]])}${others.map(observationDetails).join('')}</div>`;
   };
   const questionCard = (q: Report['questions'][number]) => `<div class="qbox" id="${esc(q.id)}">
     <p class="strong">${esc(q.question)}</p><p class="small">${esc(host(q.page))} · ${esc(q.id)}${q.feature ? ` · 관련 기능 ${esc(q.feature)}` : ''}</p>
@@ -1429,7 +1748,11 @@ export function renderHtml(rep: Report, dir: string): string {
       if (!checks.length && !observed.length && !questions.length) return '';
       return `<h3 class="sub">${LEVEL_TEXT[level]} <b>${checks.length + observed.length + questions.length}건</b></h3>
         ${checks.map(x => itemCard([x])).join('')}
-        ${observed.map(observationCard).join('')}
+        ${observed.map(group => {
+          const strongest = [...group].sort((a, b) => Number(!!b.evidence) - Number(!!a.evidence) ||
+            (b.ground?.quotes.length ?? 0) - (a.ground?.quotes.length ?? 0))[0];
+          return observationCard(strongest, group.filter(o => o !== strongest));
+        }).join('')}
         ${questions.map(questionCard).join('')}`;
     }).join('');
     // 오류 신호가 난 시나리오에서 나온 발견: 같은 요청을 다시 보지 않게 연결한다.
@@ -1666,7 +1989,7 @@ export function renderHtml(rep: Report, dir: string): string {
     ${incompleteSummary()}<div class="screen-only">${incompleteByReason()}</div></section>
   <section class="sec">${sh('7', `통과 검사 ${rep.levels.passed}개`)}
     <p>${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}개`).join(' · ') || '없음'}</p>
-    ${rep.observations.filter(o => o.outcome?.level === 'passed').map(observationCard).join('')}
+    ${rep.observations.filter(o => o.outcome?.level === 'passed').map(o => observationCard(o)).join('')}
   </section>
 
   <section class="ap"><p class="kicker">부록</p><h2>A 오류 신호</h2>${joined('signals')}
