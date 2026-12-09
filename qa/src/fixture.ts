@@ -270,9 +270,17 @@ export async function check(page: Page, checkId: string): Promise<void> {
     if (expected === undefined) r = { status: 'unresolved', reason: `expected_from ${c.expected_from}의 실제 값이 없거나, 그 값에서 같은 unit·pick으로 비교할 값을 꺼내지 못함` };
     else {
       const loc = c.target === undefined ? undefined : toLocator(page, plan.targets[c.target].target);
+      const reference = c.expected_from ? checks.get(c.expected_from) : undefined;
+      const baseline = reference?.target && reference.after === c.after && reference.read === c.read
+        ? toLocator(page, plan.targets[reference.target].target) : undefined;
       const deadline = Date.now() + TIMEOUT;
       started = Date.now();
       for (;;) {
+        // 서로 다른 locator라도 같은 시점에 같은 요소를 읽었다면 독립된 비교 근거가 아니다.
+        if (loc && baseline && await loc.count() === 1 && await baseline.count() === 1 && await loc.and(baseline).count() === 1) {
+          r = { status: 'unresolved', reason: '같은 시점에 같은 요소를 두 번 읽는 비교' };
+          break;
+        }
         const t = c.target === undefined ? undefined : plan.targets[c.target].target;
         // 영역에서 아예 사라진 대상은 "보이지 않음"이 확실하다. 일부만 남았으면 어느 것인지 모르므로 못 읽음으로 둔다.
         const changed = !!loc && await shapeChanged(page, t!);

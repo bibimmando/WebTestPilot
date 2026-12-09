@@ -14,7 +14,7 @@ import { crawl } from '../src/sitemap.ts';
 import { siteStructure } from '../src/structure.ts';
 import { openContext } from '../src/browser.ts';
 import { runPlan } from '../src/run.ts';
-import { judge } from '../src/triage.ts';
+import { judge, reproduce } from '../src/triage.ts';
 import { buildReport } from '../src/report.ts';
 
 let browser: Browser | undefined;
@@ -29,6 +29,15 @@ before(async () => {
     // 허용 origin 밖으로 보내는 리다이렉트(정책 위반 기록용)
     if (req.url === '/away') { res.writeHead(302, { location: 'http://localhost:9/' }); return res.end(); }
     const path = new URL(req.url!, 'http://local').pathname;
+    if (path === '/quote-dispatch' || path === '/quote-inbound') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end(path === '/quote-dispatch'
+        ? `<main><h1>출고 견적</h1><button onclick="document.querySelector('output').textContent='출고 결과 5'">출고 비용 계산</button>
+          <section aria-label="출고 견적 [합계]"><output>대기 중</output></section><p>배송 수단 미정</p>
+          <a href="/quote-inbound">입고 견적 받기</a></main>`
+        : `<main><h1>입고 견적</h1><button onclick="document.querySelector('dd').textContent='입고 결과 4'">입고 비용 적용</button>
+          <div role="region" aria-label="입고 비용"><dl><dt>계산</dt><dd>계산 전</dd></dl></div></main>`);
+    }
     if (path === '/check-stock' || path === '/check-outgoing' || path === '/check-one') {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       const actual = path === '/check-outgoing' ? '5' : '4';
@@ -1243,8 +1252,8 @@ test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡�
   assert.match(msg(join), /시작 페이지 대화가 맡습니다/);
   assert.ok(msg(join).includes(GUIDES.form));
   const confirm = taskMessage(task, { map, template: join as never, url: join.key, nextScenario: 1, nextFeature: 1,
-    confirm: { notes: ['결과가 맞지 않음'], planned: [] } });
-  assert.match(confirm, /관찰 확인 대화[^]*보고마다[^]*화면을 열고[^]*pin[^]*add_scenarios/);
+    confirm: { observations: [{ page: join.key, note: '결과가 맞지 않음' }], planned: [] } });
+  assert.match(confirm, /관찰 확인 대화[^]*보고마다[^]*같은 행동[^]*pin[^]*add_scenarios/);
 });
 
 const contrastFixtures = [
@@ -1418,149 +1427,141 @@ test('제출이 거부되고 남은 시나리오가 없어도 계획에 적은 �
 });
 
 
-test('P7·P9: 서로 다른 대화의 관찰을 분리하고 새 측정 계약을 최종 계획과 판정까지 보존한다', async () => {
-  const requirement = { id: 'R1', text: '정산 결과에 숫자 4를 표시한다.' };
-  const input = { note: '정산 결과 확인', quote: '계산 완료', expected: '정산 결과 4',
-    basis: { kind: 'requirement', detail: requirement.id, requirementId: requirement.id, quote: requirement.text } };
-  const checks: string[] = [];
-  const observationsByPage = new Map<string, string>();
-  const unplanned: Draft['unplanned'] = [];
-  let confirmations = 0;
-  let active = 0;
-  let maxActive = 0;
-  const fake: typeof runAgent = async ({ user, tools }) => {
-    const prompt = String(user);
-    const confirming = prompt.includes('이 대화는 관찰 확인 대화입니다');
-    const tool = (name: string, args: object) => tools.find(x => x.def.name === name)!.run(args as never);
-    const snap = await tool('snapshot', {});
-    const outgoing = prompt.split('\n')[0].includes('/check-outgoing');
-    const path = outgoing ? '/check-outgoing' : '/check-stock';
-    const url = origin + path;
-    const scenario = prompt.match(/ID는 이어서 씁니다: 시나리오 (S\d+)부터/)?.[1] ?? 'S1';
-    const draft = async () => {
-      const picked = await tool('pin', { ref: ref(snap.text, 'region "정산 결과"'), group: false });
-      assert.ok(!picked.isError, picked.text);
-      return { scenarios: [{ id: scenario, title: '정산', start: { url }, covers: ['R1'], steps: [],
-        checks: [{ id: `${scenario}.C1`, target: picked.text.match(/T\d+/)![0], after: 'start',
-          read: 'text', op: 'equals', expected: '4', pick: '(\\d+)', source: { kind: 'requirement', id: requirement.id, quote: requirement.text } }] }],
-        unplanned: [] };
-    };
-    const done = (result?: unknown, stop: 'done' | 'no_submit' | 'error' = 'done') => ({ result, stop, turns: [], messages: [] });
-    if (!confirming) {
-      maxActive = Math.max(maxActive, ++active);
-      try {
-        const report = await tool('report_issue', { ...input, ...(outgoing ? {} : {
-          measurement: { targetRef: ref(snap.text, 'region "정산 결과"'), read: 'text', op: 'equals', expected: '4', pick: '(\\d+)' },
-        }) });
-        assert.ok(!report.isError, report.text);
-        observationsByPage.set(path, report.text.match(/O-[0-9a-f-]+/)![0]);
-        if (outgoing) {
-          const rejected = await tool('submit_plan', { scenarios: [], unplanned: [], withdraw: ['S999'] });
-          assert.ok(rejected.isError);
-          return done(undefined, 'no_submit');
-        }
-        const result = await tool('submit_plan', await draft());
-        assert.ok(result.done, result.text);
-        checks.push(`${scenario}.C1`);
-        return done(result.done);
-      } finally { active--; }
-    }
-
-    confirmations++;
-    const id = observationsByPage.get(path)!;
-    const other = observationsByPage.get(outgoing ? '/check-stock' : '/check-outgoing')!;
-    assert.ok(prompt.includes(id) && !prompt.includes(other), prompt);
-    if (outgoing) {
-      assert.match(prompt, /원래 시작 URL[^\n]*pin[^\n]*add_scenarios[^\n]*link_observation/);
-      const wrongId = await tool('link_observation', { observationId: other, checkId: checks[0], measurement: '다른 확인 대화가 맡은 관찰' });
-      assert.ok(wrongId.isError, wrongId.text);
-      assert.match(wrongId.text, /^a\b/);
-      assert.ok(wrongId.text.includes(id) && !wrongId.text.includes(other), wrongId.text);
-      const crossed = await tool('link_observation', { observationId: id, checkId: checks[0], measurement: '같은 인용만 다시 표시됨' });
-      assert.ok(crossed.isError && crossed.text.includes('같은 페이지'), crossed.text);
-      const proposal = await draft();
-      proposal.scenarios[0].checks.push({ ...proposal.scenarios[0].checks[0], id: `${scenario}.C2`, expected: '5',
-        source: { kind: 'requirement', id: requirement.id, quote: '정산 결과' } });
-      const added = await tool('add_scenarios', proposal);
-      assert.ok(!added.isError, added.text);
-      const wrong = await tool('link_observation', { observationId: id, checkId: `${scenario}.C2`, measurement: '같은 대상과 인용을 다시 봄' });
-      assert.ok(wrong.isError && wrong.text.includes('요구사항 ID와 원문'), wrong.text);
-    }
-    const checkId = outgoing ? `${scenario}.C1` : checks[0];
-    const linked = await tool('link_observation', { observationId: id, checkId, measurement: '정산 결과 영역에서 숫자를 읽어 요구사항의 4와 비교' });
-    assert.ok(!linked.isError, `${linked.text}\n${prompt}`);
-    if (outgoing) {
-      const fresh = await tool('report_issue', { ...input, note: '확인 중 추가로 본 관찰' });
-      assert.ok(!fresh.isError, fresh.text);
-    }
-    const feature = prompt.match(/기능 (F\d+)부터/)![1];
-    if (!outgoing) unplanned.push({ requirement: feature, reason: '정산 결과의 날짜 표시는 기대 근거를 확보하지 못함' });
-    const result = await tool('submit_plan', outgoing ? { scenarios: [], unplanned: [] } : {
-      features: [{ id: feature, name: '정산 날짜 표시', page: url }], scenarios: [], unplanned,
-    });
-    assert.ok(result.done, result.text);
-    return done(result.done);
-  };
-  const dir = mkdtempSync(fileURLToPath(new URL('../runs/test-step11-', import.meta.url)));
-  const send: Send = async req => {
-    const first = req.messages[0].content;
-    const message = typeof first === 'string' ? first : first.find(b => b.type === 'text')?.text ?? '';
-    const checkId = message.match(/실패한 항목 (S\d+\.C1)/)![1];
-    return { id: 'm', type: 'message', role: 'assistant', model: req.model, stop_reason: 'tool_use', stop_sequence: null,
-      content: [{ type: 'tool_use', id: 't', name: 'classify', input: { class: 'app_defect_candidate', reason: '정산 결과 불일치',
-        quotes: [{ file: `evidence/${checkId}.aria.txt`, text: 'heading "정산"' }] } }],
-      usage: { input_tokens: 10, output_tokens: 10 },
-    } as Anthropic.Message;
-  };
+test('P1·P2·P5·P7: 가짜 모델로 즉시 보고부터 확인 검사 실행·재현·보고서까지 검증한다', async () => {
+  const requirement = { id: 'R1', text: '계산 버튼을 누르면 결과 영역에 숫자 4를 표시한다.' };
+  const source = { kind: 'requirement' as const, id: requirement.id, quote: requirement.text };
+  const dir = mkdtempSync(fileURLToPath(new URL('../runs/test-step14-', import.meta.url)));
+  const scripts = new Map<string, Send>();
+  const draftIds = new Map<string, string>();
   const policy = { origins: [origin] };
-  const result = await explore({ browser: browser!, policy, startUrl: origin + '/check-stock', requirements: [requirement],
-    send, agent: fake, model: 'claude-opus-5-5', observationModel: 'claude-sonnet-5-5', confirmObservations: true,
-    concurrency: 2, budget: new Budget(1), maxTurns: 20, pagesPerTemplate: 1, outDir: dir });
-  assert.equal(maxActive, 2);
-  assert.equal(confirmations, 2);
-  const original = result.observations.filter(o => o.note === input.note);
-  assert.equal(new Set(original.map(o => o.observationId)).size, 2);
-  assert.equal(new Set(original.map(o => o.occurrence?.conversationId)).size, 2);
-  assert.ok(original.every(o => o.confirmation?.checkId && o.occurrence?.login === 'anonymous' && o.occurrence?.viewport.width === 1280));
-  assert.equal(original.find(o => o.page.endsWith('/check-outgoing'))?.evidence?.measurement, undefined);
-  const plan = result.plan!;
+  const send: Send = async req => {
+    const content = req.messages[0].content;
+    const prompt = typeof content === 'string' ? content : content.find(b => b.type === 'text')?.text ?? '';
+    if (req.tools?.some(t => 'name' in t && t.name === 'classify')) {
+      const checkId = prompt.match(/실패한 항목 (S\d+\.C1)/)![1];
+      return scripted([() => [{ name: 'classify', input: { class: 'app_defect_candidate', reason: '계산 결과 불일치',
+        quotes: [{ file: 'evidence/' + checkId + '.aria.txt', text: '출고 견적 [합계]' }] } }]])(req);
+    }
+    const confirming = prompt.includes('이 대화는 관찰 확인 대화입니다');
+    const broken = prompt.split('\n')[0].includes('/quote-dispatch');
+    const page = origin + (broken ? '/quote-dispatch' : '/quote-inbound');
+    const target = broken ? '출고 견적 [합계]' : '입고 비용';
+    const button = broken ? '출고 비용 계산' : '입고 비용 적용';
+    const key = page + ':' + confirming;
+    if (!scripts.has(key)) {
+      const id = prompt.match(/시나리오 (S\d+)부터/)![1];
+      const feature = prompt.match(/기능 (F\d+)부터/)![1];
+      const plans = { scenarios: [], unplanned: [] };
+      const click: Step = snap => [{ name: 'click', input: { ref: ref(snap, 'button "' + button + '"') } }];
+      const issue = { note: '계산 뒤 결과 숫자 확인', quote: broken ? '[합계]' : '입고 결과 4', expected: requirement.text,
+        basis: { kind: 'requirement', detail: requirement.id, requirementId: requirement.id, quote: requirement.text } };
+      if (!confirming) {
+        scripts.set(key, scripted([
+          () => [{ name: 'snapshot', input: {} }], click, () => [{ name: 'snapshot', input: {} }],
+          snap => [{ name: 'report_issue', input: { ...issue, ...(broken ? {} : {
+            measurement: { targetRef: ref(snap, 'region "' + target + '"'), read: 'text', op: 'equals', expected: '4', pick: '(\\d+)' },
+          }) } }],
+          (last, all) => {
+            assert.match(last, /관찰 ID/);
+            return broken ? [{ name: 'report_issue', input: { ...issue, note: '배송 수단 안내 확인', quote: '배송 수단 미정',
+              measurement: { targetRef: ref(all.at(-2)!, 'region "' + target + '"'), read: 'text', op: 'equals', expected: '4', pick: '(\\d+)' } } }] :
+              [{ name: 'submit_plan', input: plans }];
+          }, () => [{ name: 'submit_plan', input: plans }],
+        ]));
+      } else {
+        assert.match(prompt, /원래 시작 URL[^\n]*pin[^\n]*add_scenarios/);
+        assert.match(prompt, /"observationId":"O-.*"login":"anonymous".*"viewport":.*"op":"click"/);
+        assert.match(prompt, new RegExp(button));
+        draftIds.set(page, id);
+        let action = '';
+        const draft = (t: string): Draft => ({
+          scenarios: [{ id, title: target, start: { url: page }, covers: ['R1'], steps: [{ id: id + '.A1', op: 'click', target: action }],
+            checks: [{ id: id + '.C1', after: id + '.A1', target: t, read: 'text', op: 'equals', expected: '4', pick: '(\\d+)', source }] }],
+          unplanned: [],
+        });
+        scripts.set(key, scripted([
+          () => [{ name: 'navigate', input: { url: page } }, { name: 'snapshot', input: {} }],
+          snap => [{ name: 'pin', input: { ref: ref(snap, 'button "' + button + '"'), group: false } }],
+          (last, all) => { action = last.match(/T\d+/)![0]; return click(all.at(-2)!, all); },
+          () => [{ name: 'snapshot', input: {} }],
+          snap => [{ name: 'pin', input: { ref: ref(snap, 'region "' + target + '"'), group: false } }],
+          last => {
+            const proposal = draft(last.match(/T\d+/)![0]);
+            if (!broken) return [{ name: 'add_scenarios', input: proposal }];
+            return [
+              { name: 'add_scenarios', input: { ...proposal, scenarios: [{ ...proposal.scenarios[0], id: 'S1' }] } },
+              { name: 'add_scenarios', input: { ...proposal, scenarios: proposal.scenarios.map(s => ({
+                ...s, checks: s.checks.map(c => ({ ...c, target: 'T99999' })),
+              })) } },
+              { name: 'add_scenarios', input: proposal },
+            ];
+          },
+          last => {
+            assert.match(last, /받아 두었습니다/);
+            if (!broken) return null;
+            assert.match(last, /번호 구간|안에서 쓰세요/);
+            assert.match(last, /T99999/);
+            return [{ name: 'submit_plan', input: { ...plans, features: [{ id: feature, name: '배송 예정일', page }],
+              unplanned: [{ requirement: feature, reason: '예정일의 기준이 없음' }] } }];
+          },
+        ]));
+      }
+    }
+    return scripts.get(key)!(req);
+  };
+  const result = await explore({ browser: browser!, policy, startUrl: origin + '/quote-dispatch', requirements: [requirement],
+    send, model: 'claude-opus-5-5', observationModel: 'claude-sonnet-5-5', confirmObservations: true,
+    concurrency: 2, budget: new Budget(10), maxTurns: 20, pagesPerTemplate: 1, outDir: dir });
+  const plan = result.plan;
+  assert.ok(plan, JSON.stringify(result.conversations));
   assert.deepEqual(validatePlan(plan, [origin]), []);
-  assert.equal(plan.scenarios.length, 2, '이미 있는 정산 검사를 새로 만들지 않는다');
-  assert.ok(plan.scenarios.every(s => s.checks.length === 1), '관찰의 기대를 바꾼 검사는 실행하지 않는다');
-  assert.equal(unplanned.length, 1);
-  assert.deepEqual(plan.unplanned, unplanned);
-  assert.ok(plan.features.some(f => f.id === unplanned[0].requirement), '검사로 만들지 못한 기능도 선언과 사유를 함께 남긴다');
-  assert.ok(result.conversations.filter(c => c.confirm).every(c => c.maxTurns === 10));
-  writeFileSync(join(dir, 'explore.json'), JSON.stringify(result));
+  assert.equal(draftIds.size, 2);
+  assert.deepEqual(new Set(plan.scenarios.map(s => s.id)), new Set(draftIds.values()));
+  assert.equal(new Set(Object.keys(plan.targets)).size, 4);
+  assert.equal(plan.features[0].id, plan.unplanned[0].requirement);
+  assert.equal(result.conversations.filter(c => c.confirm && c.planned && c.maxTurns === 10).length, 2);
+  assert.equal(new Set(result.observations.map(o => o.observationId)).size, 3);
+  writeFileSync(join(dir, 'explore.json'), JSON.stringify({ conversations: result.conversations }));
   writeFileSync(join(dir, 'plan.json'), JSON.stringify(plan));
-  const run = await runPlan({ plan, policy, runDir: join(dir, 'run'), timeoutMs: 1500 });
+  const run = await runPlan({ plan, policy, runDir: join(dir, 'run'), timeoutMs: 3000 });
   assert.deepEqual(run.problems, []);
-  await judge({ plan, run, send, model: 'claude-sonnet-5-5', budget: new Budget(1), reproduceDir: join(dir, 'repro'), timeoutMs: 1500 });
+  const judgment = await judge({ plan, run, send, model: 'claude-sonnet-5-5', budget: new Budget(1), reproduceDir: join(dir, 'repro'), timeoutMs: 3000 });
   const report = buildReport(dir);
   assert.equal(report.levels.confirmed_bug, 1);
   assert.equal(report.levels.passed, 1);
-  assert.equal(report.levels.needs_evidence_review, 1, '확인 대화의 새 관찰만 검토에 남는다');
-  assert.deepEqual(report.bugs[0].observationIds, [observationsByPage.get('/check-outgoing')]);
-  const normal = report.observations.find(o => o.observationId === observationsByPage.get('/check-stock'));
-  assert.equal(normal?.outcome?.reason, '연결 검사에서 위반 없음');
-  assert.match(report.observations.find(o => o.held)?.outcome?.reason ?? '', /후속 확인 대상을 열지 않음/);
-  const confirmed = run.scenarios.find(s => s.id === report.bugs[0].scenario)!;
-  confirmed.checks[0].url = origin + '/check-stock';
+  assert.equal(report.levels.needs_evidence_review, 2, '일치한 결함 관찰만 별도 집계에서 빠진다');
+  assert.equal(report.bugs[0].reproduction?.result, 'reproduced');
+  const defect = report.observations.find(o => o.page.endsWith('/quote-dispatch') && o.note.startsWith('계산'));
+  const unrelated = report.observations.find(o => o.note.startsWith('배송'));
+  const normal = report.observations.find(o => o.page.endsWith('/quote-inbound'));
+  assert.deepEqual(report.bugs[0].observationIds, [defect?.observationId]);
+  assert.ok(!defect?.held);
+  assert.equal(unrelated?.outcome?.reason, '관련 버그 없음');
+  assert.equal(unrelated?.evidence?.measurement?.quoteInTarget, false);
+  assert.equal(unrelated?.held, true);
+  assert.match(normal?.outcome?.reason ?? '', /관련 검사에서 위반 없음/);
+
+  // 형제 URL의 관측은 그 검사 자체의 판정을 바꾸지 않고 원관찰과도 합치지 않는다.
+  run.scenarios.find(s => s.id === report.bugs[0].scenario)!.checks[0].url = origin + '/quote-inbound';
   writeFileSync(join(dir, 'run', 'results.json'), JSON.stringify(run));
   const wrongPage = buildReport(dir);
-  assert.equal(wrongPage.levels.confirmed_bug, 0);
-  assert.equal(wrongPage.levels.check_incomplete, 1);
-  assert.match(wrongPage.observations.find(o => o.observationId === observationsByPage.get('/check-outgoing'))?.outcome?.reason ?? '', /같은 URL/);
-
+  assert.equal(wrongPage.levels.confirmed_bug, 1);
+  assert.equal(wrongPage.observations.find(o => o.observationId === defect?.observationId)?.held, true);
+  const candidate = { ...judgment.verdicts.find(v => v.id === report.bugs[0].id)! };
+  await reproduce({ run, verdicts: [candidate], runDir: join(dir, 'repro-other-page'), timeoutMs: 3000 });
+  assert.equal(candidate.reproduction, 'reproduction_inconclusive');
+  assert.match(candidate.reproductionDetail ?? '', /읽기 URL/);
 });
 
 for (const [label, invalidId, extraRequirement] of [
   ['미선언 기능', 'F999', false],
   ['실행 요청에 없는 요구사항', 'R99', true],
+  ['다른 대화가 사용한 대상 ID', 'T1', false],
 ] as const) test(`확인 대화 계약 위반(${label}): 다른 대화의 검사는 실행한다`, async () => {
   const requirement = { id: 'R1', text: '정산 결과에 숫자 4를 표시한다.' };
   const unknown = { requirement: invalidId, reason: '확인하지 못함' };
-  const contractError = new RegExp(`unknown requirement or feature "${invalidId}"`);
+  const reusedTarget = invalidId.startsWith('T');
+  const contractError = reusedTarget ? /대상 T1: 다른 대화의 계획이 이미 쓰는 ID/ : new RegExp(`unknown requirement or feature "${invalidId}"`);
   const question = '입고 정산은 어떤 날짜를 기준으로 하나요?';
   const agent: typeof runAgent = async ({ user, tools }) => {
     const prompt = String(user);
@@ -1595,15 +1596,21 @@ for (const [label, invalidId, extraRequirement] of [
       assert.ok(!asked.isError, asked.text);
       return finish();
     }
-    const rejected = await tool('submit_plan', { ...draft, unplanned: [unknown] });
-    assert.ok(rejected.isError);
-    assert.match(rejected.text, contractError);
-    const linked = await tool('link_observation', { observationId: prompt.match(/O-[0-9a-f-]+/)![0], checkId: `${id}.C1`, measurement: '정산 영역에서 숫자를 읽어 4와 비교' });
-    assert.ok(!linked.isError, linked.text);
+    if (!reusedTarget) {
+      const rejected = await tool('submit_plan', { ...draft, unplanned: [unknown] });
+      assert.ok(rejected.isError);
+      assert.match(rejected.text, contractError);
+    }
     const submitted = await tool('submit_plan', draft);
     assert.ok(submitted.done, submitted.text);
     const plan = submitted.done as Plan;
     // 제출 계약 검사 뒤 계획이 어긋났을 때 최종 방어가 동작하는지 확인한다.
+    if (reusedTarget) {
+      const check = plan.scenarios[0].checks[0];
+      plan.targets = { T1: plan.targets[check.target!] };
+      check.target = 'T1';
+      return finish(plan);
+    }
     return finish({ ...plan, unplanned: [unknown],
       requirements: extraRequirement ? [...plan.requirements, { id: invalidId, text: '이전 실행의 요구사항' }] : plan.requirements });
   };
@@ -1616,8 +1623,8 @@ for (const [label, invalidId, extraRequirement] of [
   assert.equal(confirmation?.stop, 'error');
   assert.match(confirmation?.detail ?? '', contractError);
   const observation = result.observations.find(o => o.note === '정산 숫자가 다름');
-  assert.ok(observation?.evidence && !observation.confirmation?.checkId);
-  assert.match(observation.confirmation?.reason ?? '', contractError);
+  assert.ok(observation?.evidence);
+  assert.match(observation.confirmationNote ?? '', contractError);
   assert.deepEqual(result.plan?.scenarios.map(s => s.start.url), [origin + '/check-stock']);
   assert.ok(result.plan?.features.some(f => f.id === 'F1' && f.name === '출고 내역'));
   assert.deepEqual(result.plan?.questions.map(q => [q.question, q.feature]), [[question, undefined]]);
@@ -1644,6 +1651,6 @@ test('즉시 보고 A안: 단일 템플릿, 옵션 해제, 예산 소진에서 �
       send: async () => assert.fail('모델 호출 없음'), agent, model: 'fake', observationModel: 'fake', confirmObservations: enabled,
       budget: new Budget(1), maxTurns: 10, maxPages: 2 });
     assert.ok(result.observations.length > 0);
-    assert.ok(result.observations.every(o => o.observationId && o.confirmation?.reason?.includes(reason) && !o.confirmation.checkId));
+    assert.ok(result.observations.every(o => o.observationId && o.confirmationNote?.includes(reason)));
   }
 });

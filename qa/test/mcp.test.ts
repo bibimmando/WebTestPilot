@@ -35,7 +35,7 @@ test('MCP 서버: CLI처럼 도구를 불러 계획을 제출하면 plan.json을
   }));
   try {
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map(t => t.name).sort(), ['add_scenarios', 'ask_user', 'click', 'fill', 'link_observation', 'navigate', 'pin', 'press', 'read_guide', 'report_issue', 'restart', 'screenshot', 'select', 'snapshot', 'submit_plan', 'viewport']);
+    assert.deepEqual(tools.map(t => t.name).sort(), ['add_scenarios', 'ask_user', 'click', 'fill', 'navigate', 'pin', 'press', 'read_guide', 'report_issue', 'restart', 'screenshot', 'select', 'snapshot', 'submit_plan', 'viewport']);
     const ops = (tools.find(t => t.name === 'submit_plan')!.inputSchema as any).properties.scenarios.items.properties.checks.items.properties.op.enum;
     // record는 12/1부터 모델이 쓸 수 있는 판정 없는 읽기다(뒤 검사의 expected_from 기준).
     assert.ok(ops.includes('sorted_asc') && ops.includes('sorted_desc') && ops.includes('record'), '도구 스키마는 계약의 연산을 그대로 연다');
@@ -59,13 +59,12 @@ test('MCP 서버: CLI처럼 도구를 불러 계획을 제출하면 plan.json을
           source: { kind: 'requirement', id: 'R1', quote: '쿠폰 적용 버튼이 보인다' } }] }],
     } });
     assert.equal(added.isError, false, text(added));
-    const linked = await client.callTool({ name: 'link_observation', arguments: { observationId, checkId: 'S1.C1', measurement: '시작 화면에서 쿠폰 적용 버튼의 표시 상태를 읽음' } });
-    assert.match(text(linked), /연결했습니다/);
     const ok = await client.callTool({ name: 'submit_plan', arguments: { scenarios: [], unplanned: [] } });
     assert.match(text(ok), /저장/);
     const plan = JSON.parse(readFileSync(out, 'utf8'));
     assert.equal(plan.targets.T1.target.role, 'button');
-    assert.equal(plan.observations[0].confirmation.checkId, 'S1.C1');
+    assert.equal(plan.observations[0].observationId, observationId);
+    assert.equal(plan.scenarios[0].checks[0].id, 'S1.C1');
     assert.deepEqual(plan.violations, []);
   } finally {
     await client.close();

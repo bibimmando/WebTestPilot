@@ -8,12 +8,13 @@ import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright';
-import type { Plan, Check, Observation, ObservationStep } from './plan.ts';
+import { sameTarget, type Plan, type Check, type Observation, type ObservationStep, type Pinned } from './plan.ts';
+import type { CheckResult } from './reconcile.ts';
 import { BUG_BASIS_TEXT, REPRO_REASON_TEXT, SYSTEM_LEVEL_TEXT, systemGroup, systemVerdict, type Judgment, type Verdict, type OutcomeLevel, type LegacySystemLevel, type SystemDecision, type SystemLevel } from './triage.ts';
 import { visualBlocksUse } from './visual.ts';
 import type { RunResult } from './run.ts';
 import type { SiteMap } from './sitemap.ts';
-import { MOBILE, auditMatchKey, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
+import { MOBILE, VIEWPORTS, auditMatchKey, hashRoute, type AuditFinding, type Policy, type Target } from './browser.ts';
 import { RESOURCE_TEXT, scoredObservation } from './resource-observation.ts';
 import { lostReturnLinks, pathOf } from './sitemap.ts';
 import { covers, maskPasswordLines } from './explore.ts';
@@ -222,9 +223,9 @@ export type Report = {
   hold: ReportItem[];
   questions: Judgment['pendingQuestions'];
   /** checkedBy: 메모가 언급한 관련 시나리오 ID */
-  /** held는 연결된 판정 없이 남은 관찰이다. */
+  /** held는 이상 징후 검토에 집계한 관찰이다. */
   /** ground: 탐색 기록에서 찾은 근거(그 메모를 낸 대화가 받은 화면에서 확인한 인용). report_issue 근거(evidence)가 있으면 만들지 않는다 */
-  observations: (Plan['observations'][number] & { checkedBy?: string[]; held?: boolean; ground?: Ground; outcome?: { level: OutcomeLevel; reason: string } })[];
+  observations: (Plan['observations'][number] & { checkedBy?: string[]; held?: boolean; relatedBugId?: string; ground?: Ground; outcome?: { level: OutcomeLevel; reason: string } })[];
   /** 관련 시나리오에서 나온 판정. 관찰 자체의 판정은 아니다. */
   scenarioVerdicts?: Record<string, string[]>;
   /** 기대값 없이 잡힌 오류 신호. 판정이 아니라 검토 대상. normal은 정상 거절(401·403·422)일 수 있는 것 */
@@ -390,9 +391,72 @@ const incompleteKind = (x: ReportItem) => x.classification.class === 'automation
   : x.reason.replace(/\(원인 [^)]*\)/, '(앞 항목에서 멈춤)').replace(/\(unresolved[^)]*\)/, '').replace(/^실행 환경 네트워크 끊김\(.*\)$/, '실행 환경 네트워크 끊김');
 
 /** 저장된 실행 결과 폴더에서 report.json 내용을 만든다. 새 검사·모델 호출은 하지 않는다. */
+const observationPage = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    return { path: parsed.origin + parsed.pathname + hashRoute(parsed), query: parsed.search };
+  } catch { return undefined; }
+};
+const observationText = (value?: string) => (value ?? '').replace(/\s+/g, ' ').trim();
+// 대상의 이름과 텍스트는 정규식으로 저장된다. 인용과 비교할 때 정규식 구문을 글자로 오인하지 않는다.
+function literalLabel(pattern?: string): string {
+  const match = /^\^?((?:\\[.*+?^$\x7b\x7d()[\]|\\/]|[^\\.*+?^$\x7b\x7d()[\]|])*)\$?$/.exec(pattern ?? '');
+  return observationText(match?.[1].replace(/\\(.)/g, '$1'));
+}
+
+/** 원관찰과 검사 판정의 관계를 표시하는 데만 쓰며, 검사 등급에는 관여하지 않는다. */
+function observationMatch(o: Observation, c: {
+  check: Check; target: Pinned; result?: CheckResult;
+  reference?: { target?: Target; read: Check['read']; url?: string; actionIndex: number };
+  login?: 'anonymous' | 'authenticated'; viewport: { width: number; height: number };
+}): 'same' | 'possible' | undefined {
+  const { evidence, occurrence } = o;
+  const page = observationPage(occurrence?.url ?? evidence?.url ?? o.page);
+  const at = observationPage(c.result?.url ?? c.target.url);
+  if (!page || !at || page.path !== at.path) return;
+  if (occurrence?.login && c.login && occurrence.login !== c.login) return;
+  if (occurrence?.viewport && (!c.viewport || occurrence.viewport.width !== c.viewport.width || occurrence.viewport.height !== c.viewport.height)) return;
+  const quote = observationText(evidence?.quote);
+  if (!quote) return;
+  const measurement = evidence?.measurement;
+  const target = c.target.target;
+  const identical = !!measurement?.target && sameTarget(measurement.target, target);
+  const label = [target.name, target.text].some(p => literalLabel(p).includes(quote));
+  const read = observationText(c.result?.raw ?? c.result?.actual).includes(quote);
+  if (measurement?.quoteInTarget === false && !label && !read) return;
+  if (!identical && !label && !read) return;
+  const ref = measurement?.reference;
+  const observedRef = ref && observationPage(ref.url);
+  const plannedRef = c.reference?.url && observationPage(c.reference.url);
+  const sameClaim = !measurement || (measurement.read === c.check.read && measurement.op === c.check.op &&
+    measurement.expected === c.check.expected && measurement.offset === c.check.offset &&
+    measurement.pick === c.check.pick && measurement.unit === c.check.unit &&
+    (!ref || (!!c.reference && sameTarget(ref.target, c.reference.target) && ref.read === c.reference.read &&
+      ref.actionIndex === c.reference.actionIndex && !!observedRef && !!plannedRef &&
+      observedRef.path === plannedRef.path && observedRef.query === plannedRef.query)));
+  const basis = evidence?.basis;
+  if (!sameClaim || (basis?.kind === 'requirement' && basis.requirementId &&
+      (c.check.source.kind !== 'requirement' || basis.requirementId !== c.check.source.id))) return 'possible';
+  if (!c.result?.url || !occurrence?.viewport || !occurrence.login || !c.login || c.target.group || page.query !== at.query) return 'possible';
+  if (identical && measurement?.quoteInTarget !== false && (measurement?.quoteInTarget || label || read)) return 'same';
+  const owner = evidence?.excerpt?.trim().split('\n').at(-1)?.match(/^- ([\w-]+)/)?.[1];
+  const sameRole = !owner || owner === 'text' || !target.role || owner === target.role;
+  return !measurement?.target && sameRole && label && !evidence?.ambiguousQuote ? 'same' : 'possible';
+}
+
+/** 저장된 판정의 필수 읽기 URL 조건은 예전 실행을 재생성할 때만 복원한다. */
+function legacyReadUnverified(v: Verdict, check?: Check, result?: RunResult['scenarios'][number]): boolean {
+  const legacy = check as (Check & { confirmationUrl?: string; confirmationReferenceUrl?: string }) | undefined;
+  if (v.system?.level !== 'check_incomplete' || !legacy?.confirmationUrl ||
+      (v.observed !== 'mismatch' && v.observed !== 'passed')) return false;
+  return result?.checks.find(c => c.id === v.id)?.url !== legacy.confirmationUrl ||
+    (!!legacy.confirmationReferenceUrl && result?.checks.find(c => c.id === legacy.expected_from)?.url !== legacy.confirmationReferenceUrl);
+}
+
 export function buildReport(dir: string): Report {
   const explore = existsSync(join(dir, 'explore.json'))
-    ? read<{ sitemap?: SiteMap; conversations?: { template: string; templates?: string[]; stop: string; planned: boolean; turns: number; detail?: string }[]; complete?: boolean; turns?: Turn[];
+    ? read<{ sitemap?: SiteMap; conversations?: { template: string; templates?: string[]; stop: string; planned: boolean; turns: number; detail?: string;
+      confirmationScenarios?: string[]; confirmationObservationIds?: string[] }[]; complete?: boolean; turns?: Turn[];
       stop?: string; detail?: string; observations?: Observation[]; exploredUrls?: string[]; policy?: Policy }>(join(dir, 'explore.json')) : {};
   const summary = existsSync(join(dir, 'summary.json'))
     ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'explore' | 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
@@ -439,7 +503,8 @@ export function buildReport(dir: string): Report {
     const stepEvidence = v.kind === 'act' ? r?.steps.find(x => x.id === v.id)?.evidence : undefined;
     const rep = v.reproduction;
     // 저장된 분류·재현 기록에 현재 규칙을 적용하고, 같은 항목을 부록 D에 센다.
-    const verdict = v.system ? systemVerdict(plan, v, r) : { level: 'check_incomplete' as const, reason: '판정 없음' };
+    const verdict: SystemDecision = !v.system ? { level: 'check_incomplete', reason: '판정 없음' }
+      : legacyReadUnverified(v, c, r) ? { level: 'check_incomplete', reason: v.system.reason } : systemVerdict(plan, v, r);
     const group = system[systemGroup(v, requirementIds, s, c)];
     if (verdict.level !== 'improvement') group[verdict.level] = (group[verdict.level] ?? 0) + 1;
     return {
@@ -476,36 +541,51 @@ export function buildReport(dir: string): Report {
   const items = verdicts.map(item);
   const verdictChanges = items.flatMap(({ id, storedLevel, level }) => storedLevel && storedLevel !== level ? [{ id, storedLevel, level }] : []);
   const of = (...levels: OutcomeLevel[]) => items.filter(x => levels.includes(x.level));
-  const byId = new Map(items.map(x => [x.id, x]));
+  const confirmationScenarios = new Map(explore.conversations?.flatMap(c =>
+    (c.confirmationScenarios ?? []).map(id => [id, c.confirmationObservationIds ?? []] as const)));
+  const manifestPath = join(runDir, 'manifest.json');
+  let loggedIn = summary.login ? summary.login.status === 'ok' : undefined;
+  if (existsSync(manifestPath)) try {
+    loggedIn = read<{ loggedIn?: boolean }>(manifestPath).loggedIn ?? loggedIn;
+  } catch { /* 실행 조건이 저장되지 않으면 확인 가능한 범위에서만 비교한다. */ }
+  const comparable = items.flatMap(x => {
+    if (x.level !== 'confirmed_bug' && (x.level !== 'passed' || !confirmationScenarios.has(x.scenario))) return [];
+    const s = scenarioOf.get(x.scenario)!;
+    const check = s.checks.find(c => c.id === x.id);
+    const target = check?.target ? plan.targets[check.target] : undefined;
+    if (!check || !target || check.precondition || check.read === 'visual' || check.source.kind === 'observed') return [];
+    const result = resultOf.get(s.id)?.checks.find(c => c.id === check.id);
+    const baseline = s.checks.find(c => c.id === check.expected_from);
+    const reference = baseline ? { target: baseline.target ? plan.targets[baseline.target]?.target : undefined,
+      read: baseline.read, url: resultOf.get(s.id)?.checks.find(c => c.id === baseline.id)?.url,
+      actionIndex: baseline.after === 'start' ? 0 : s.steps.findIndex(a => a.id === baseline.after) + 1 } : undefined;
+    const login: NonNullable<Observation['occurrence']>['login'] | undefined =
+      s.auth === 'anon' ? 'anonymous' : loggedIn === undefined ? undefined : loggedIn ? 'authenticated' : 'anonymous';
+    return [{ item: x, check, target, result, login, viewport: VIEWPORTS[s.viewport ?? 'desktop'], reference }];
+  });
   const observations: Report['observations'] = (plan.observations ?? []).map(scoredObservation).map(o => {
     const ids = [...new Set(o.note.match(/\bS\d+\b/g) ?? [])].filter(id => o.kind === 'bug' || scenarioOf.has(id));
-    const linked = ids.length ? { ...o, checkedBy: ids } : o;
-    if (o.kind !== 'bug') return linked;
-    const target = o.observationId && o.confirmation?.checkId ? byId.get(o.confirmation.checkId) : undefined;
-    if (target) {
-      const s = scenarioOf.get(target.scenario)!;
-      const c = s.checks.find(x => x.id === target.id);
-      const result = resultOf.get(s.id);
-      const url = c && result?.checks.find(x => x.id === c.id)?.url;
-      const ref = s.checks.find(x => x.id === c?.expected_from);
-      const expectedReferenceUrl = o.evidence?.measurement?.reference?.url ?? (ref?.target ? plan.targets[ref.target]?.url : undefined);
-      if (!c?.confirmationUrl && expectedReferenceUrl && (target.level === 'passed' || target.level === 'confirmed_bug') &&
-          result?.checks.find(x => x.id === c?.expected_from)?.url !== expectedReferenceUrl) {
-        return { ...linked, held: true, outcome: { level: 'needs_evidence_review', reason: '연결 검사가 관찰과 같은 URL에서 비교 기준을 읽었는지 확인하지 못함' } };
-      }
-      if (o.occurrence && !c?.confirmationUrl && (url ? url !== o.occurrence.url : target.level === 'passed' || target.level === 'confirmed_bug')) {
-        return { ...linked, held: true, outcome: { level: 'needs_evidence_review',
-          reason: url ? '연결 검사가 관찰과 다른 URL에서 실행됨' : '연결 검사 읽기 시점의 URL이 저장되지 않음' } };
-      }
-      (target.observationIds ??= []).push(o.observationId!);
-      return { ...linked, outcome: { level: target.level, reason: target.level === 'passed' ? '연결 검사에서 위반 없음' : target.reason } };
+    const observed = ids.length ? { ...o, checkedBy: ids } : o;
+    if (o.kind !== 'bug') return observed;
+    const matches = comparable.flatMap(c => {
+      if (c.item.level === 'passed' && (!o.observationId || !confirmationScenarios.get(c.item.scenario)?.includes(o.observationId))) return [];
+      const match = observationMatch(o, c);
+      return match ? [{ item: c.item, match }] : [];
+    });
+    const bugs = matches.filter(x => x.item.level === 'confirmed_bug');
+    const definite = bugs.filter(x => x.match === 'same');
+    if (definite.length === 1 && o.observationId) {
+      const bug = definite[0].item;
+      (bug.observationIds ??= []).push(o.observationId);
+      return { ...observed, relatedBugId: bug.id };
     }
+    const passed = matches.some(x => x.item.level === 'passed' && x.match === 'same');
+    const reason = bugs.length ? `같은 결함일 수 있음: ${bugs.map(x => x.item.id).join(', ')}`
+      : passed ? '관련 검사에서 위반 없음' : '관련 버그 없음';
     const ground = o.evidence || !explore.turns ? undefined : groundNote(o.note, explore.turns, said());
-    const reason = o.confirmation?.reason ?? (o.confirmation?.checkId ? '연결 검사 판정이 저장되지 않음' :
-      o.observationId ? '측정할 검사에 연결되지 않음' : '저장 기록에 관찰과 검사의 연결 없음');
-    return { ...linked, held: true, outcome: { level: 'needs_evidence_review', reason }, ...(ground ? { ground } : {}) };
+    return { ...observed, held: true, outcome: { level: 'needs_evidence_review', reason }, ...(ground ? { ground } : {}) };
   });
-  // 메모에 적힌 시나리오 번호는 참고용이다. 판정과의 연결에는 관찰 ID를 쓴다.
+  // 메모에 적힌 시나리오 번호는 사람이 보는 참고다.
   const relatedIds = new Set(observations.filter(o => o.held).flatMap(o => o.checkedBy ?? []));
   const scenarioVerdicts = new Map<string, Set<string>>();
   for (const x of items) {
@@ -1099,18 +1179,13 @@ export function renderHtml(rep: Report, dir: string): string {
       ${related ? `<p class="small">관련 시나리오(메모): ${related}</p>` : ''}
       ${kv([['기대 동작', e?.expected ? esc(e.expected) + basis : ''],
         ['실제 동작', e?.expected ? `${esc(o.note)}<br><span class="small">“${esc(e.quote)}”</span>` : ''],
-        ['확인 결과', o.outcome ? esc(o.outcome.reason) : ''],
+        ['확인 결과', o.relatedBugId ? esc(`관련 버그: ${o.relatedBugId}`) : o.outcome ? esc(o.outcome.reason) : ''],
         ['관찰 출처', o.occurrence ? esc(`${o.observationId} · 대화 ${o.occurrence.conversationId} · ${o.occurrence.login === 'authenticated' ? '로그인' : '비로그인'} · ${o.occurrence.viewport.width}×${o.occurrence.viewport.height}`) : ''],
-        ['검사 연결', o.confirmation?.checkId ? esc([o.confirmation.checkId, o.confirmation.measurement].filter(Boolean).join(' · ')) : ''],
+        ['확인 대화', o.confirmationNote ? esc(o.confirmationNote) : ''],
         ['자원 재시도', resourceText(o)],
         ['근거', groundText(o)],
         ['재현 방법', e?.expected && e.steps?.length ? observationSteps(e.steps) : '']])}
       ${image ? `<figure>${image}<p class="cap">보고 시점 화면</p></figure>` : shotError ? `<p class="small">보고 시점 촬영 실패: ${esc(shotError)}</p>` : ''}</div>`;
-  };
-  const linkedObservations = (x: ReportItem) => {
-    const ids = new Set(x.observationIds ?? []);
-    return rep.observations.filter(o => o.observationId && ids.has(o.observationId))
-      .map((o, k) => observationCard({ ...o, merged: 0 }, k + 1)).join('');
   };
   const domainBlock = (d: string, i: number) => {
     const fs = findings.filter(g => originOf(g[0].page) === d);
@@ -1132,7 +1207,7 @@ export function renderHtml(rep: Report, dir: string): string {
       return `<h3 class="sub">${LEVEL_TEXT[level]} <b>${checks.length + observed.length + questions.length}건</b></h3>
         ${checks.map(x => `<div class="hold"><p class="hh"><b>${esc(holdTarget(x))}</b> <span class="small">${esc(x.id)} · ${esc(host(x.page))}</span></p>
           ${kv([['기대 동작', holdExpected(x)], ['실제 동작', actValue(x)], ['사유', esc(holdText(x.reason))],
-            ['답할 질문', x.question ? esc(x.question) : ''], ['재현 결과', esc(reproText(x))], ['재현 절차', steps(x.steps)]])}${shot(x)}</div>${linkedObservations(x)}`).join('')}
+            ['답할 질문', x.question ? esc(x.question) : ''], ['재현 결과', esc(reproText(x))], ['재현 절차', steps(x.steps)]])}${shot(x)}</div>`).join('')}
         ${observed.map((o, k) => observationCard(o, checks.length + k + 1)).join('')}
         ${questions.map(q => `<div class="qbox"><p><b>${esc(q.question)}</b>${q.overLimit ? ' · 질문 한도 초과' : ''}</p><ul>${q.options.map(o => `<li>${esc(o)}</li>`).join('')}</ul></div>`).join('')}`;
     }).join('');
@@ -1178,7 +1253,7 @@ export function renderHtml(rep: Report, dir: string): string {
     for (const a of list) g.set(a.page, [...g.get(a.page) ?? [], a]);
     return list.length ? `<table class="lst ab"><tr><th>구분</th><th>종류</th><th>화면</th><th>내용</th></tr>${[...g].map(([page, xs]) => `<tr class="pg"><td colspan="4"><b>${esc(host(page))}</b></td></tr>${xs.map(a => `<tr class="${a.confirmed && a.level === 'ui_defect' ? '' : 'soft'}"><td class="nw">${a.confirmed ? auditLevel(a) : '미확인'}</td><td class="nw">${esc(AUDIT_TEXT[a.kind])}</td><td class="nw">${viewport(a.viewport)}</td><td>${esc(a.detail)}</td></tr>`).join('')}`).join('')}</table>` : '<p class="empty">없음</p>';
   };
-  const restObs = rep.observations.filter(o => !o.held && !o.outcome);
+  const restObs = rep.observations.filter(o => !o.held && !o.outcome && !o.relatedBugId);
   const obsCount = [...restObs.reduce((m, o) => m.set(o.page, [...m.get(o.page) ?? [], { note: o.note, resource: o.resource, bug: false, checkedBy: [] }]), new Map<string, Note[]>()).values()].reduce((n, xs) => n + mergeNotes(xs).length, 0);
   const obsByPage = () => {
     // 분류(탐색 뒤 분류 모델)에서 버그 후보로 간 관찰을 앞에 두고, 그다음 검사로 만든 관찰을 둔다. 판정을 거치지 않았으므로 버그 수에는 넣지 않는다.
@@ -1318,8 +1393,8 @@ export function renderHtml(rep: Report, dir: string): string {
   <section class="sec next">${sh('2', '수정할 버그')}${joined('bugs')}
     ${(rep.commonNotices ?? []).map(n => `<p class="small"><b>같은 화면 알림</b> · 발견 ${n.findings.map(k => findings.findIndex(g => findingKey(g[0]) === k) + 1).filter(Boolean).join(', ')} · “${esc(clip(n.text, 120))}”</p>`).join('')}
   </section>
-  <section class="sec next">${sh('3', '확인할 사항')}${joined('review')}</section>
-  <section class="sec next">${sh('4', '검사 미완료 · 사유 확인')}${joined('incomplete')}${incompleteByReason()}${rep.incomplete.items.map(linkedObservations).join('')}</section>
+  <section class="sec next">${sh('3', '확인할 사항')}${heldObservations.length ? '<p class="small">같은 결함인지 확실하지 않으면 버그와 관찰을 각각 집계한다.</p>' : ''}${joined('review')}</section>
+  <section class="sec next">${sh('4', '검사 미완료 · 사유 확인')}${joined('incomplete')}${incompleteByReason()}</section>
   <section class="sec next">${sh('5', `통과 검사 ${rep.levels.passed}개`)}
     <p>${Object.entries(rep.passed.byClass).map(([k, n]) => `${esc(CLASS_TEXT[k] ?? k)} ${n}개`).join(' · ') || '없음'}</p>
     ${rep.observations.filter(o => o.outcome?.level === 'passed').map((o, k) => observationCard({ ...o, merged: 0 }, k + 1)).join('')}

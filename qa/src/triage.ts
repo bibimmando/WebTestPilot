@@ -485,10 +485,14 @@ export async function reproduce(o: { run: RunResult; verdicts: Verdict[]; runDir
     // 시각 검사는 촬영 상태만 같으므로 서명으로 비교하지 않는다. 같은 위반이 다시 보이는지는 replayVisual이 이미지로 판단한다.
     if (v.visual) continue;
     const check = plan.scenarios.flatMap(s => s.checks).find(c => c.id === v.id);
-    if (check?.confirmationUrl && !sameConfirmationPages(check, second)) {
-      inconclusive('execution_incomplete', '재실행에서 관찰과 같은 URL의 값을 읽었는지 확인하지 못함');
-      continue;
-    }
+    // 같은 값이 나와도 본 검사나 기준값을 다른 페이지에서 읽었다면 같은 위반의 재현이 아니다.
+    const anotherPage = [check?.id, check?.expected_from].some(id => {
+      if (!id) return false;
+      const before = first.checks.find(c => c.id === id)?.url;
+      const after = second.checks.find(c => c.id === id)?.url;
+      return !!before && !!after && before !== after;
+    });
+    if (anotherPage) { inconclusive('execution_incomplete', '최초 실행과 재실행의 읽기 URL이 다름'); continue; }
     const relative = check?.expected_from !== undefined;
     const before = signature(first, v, relative);
     const after = signature(second, v, relative);
@@ -506,11 +510,6 @@ export async function reproduce(o: { run: RunResult; verdicts: Verdict[]; runDir
   return again;
 }
 
-function sameConfirmationPages(check: Check, result?: ScenarioResult): boolean {
-  return result?.checks.find(x => x.id === check.id)?.url === check.confirmationUrl &&
-    (!check.confirmationReferenceUrl || result?.checks.find(x => x.id === check.expected_from)?.url === check.confirmationReferenceUrl);
-}
-
 /** 실행·분류·재현에서 확인한 증거로 후속 조치를 정한다. */
 export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): SystemDecision {
   const incomplete = (reason: string): SystemDecision => ({ level: 'check_incomplete', reason });
@@ -518,8 +517,6 @@ export function systemVerdict(plan: Plan, v: Verdict, result?: ScenarioResult): 
     ({ level: 'confirmed_bug', confidence, bugBasis, reason });
   const s = plan.scenarios.find(x => x.id === v.scenario);
   const c = v.kind === 'check' ? s?.checks.find(x => x.id === v.id) : undefined;
-  if (c?.confirmationUrl && (v.observed === 'mismatch' || v.observed === 'passed') && !sameConfirmationPages(c, result))
-    return incomplete('관찰과 같은 URL에서 값을 읽었는지 확인하지 못함');
   const asked = c?.questionId ? plan.questions?.find(q => q.id === c.questionId) : undefined;
   if (asked && (v.class.startsWith('passed') || v.observed === 'mismatch') && !['policy_blocked', 'write_blocked', 'automation_failure'].includes(v.class)) return { level: 'needs_rule_clarification', reason: '검사의 기대가 업무 규칙 답변에 달려 있음', question: asked.question, questionId: asked.id };
   if (v.class === 'passed' || v.class === 'passed_inferred' || v.class === 'passed_observed') return { level: 'passed', reason: '검사 통과' };

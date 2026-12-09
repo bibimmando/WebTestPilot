@@ -350,6 +350,10 @@ test('화면 제약 근거: 검사 대상 자신의 이름이나 기대값을 �
   assert.deepEqual(errs(check('T4', '1 × Arc Pendant Light added to your bag.')).filter(e => e.includes('S1.C2')), [], '이름을 포함한 결과 안내는 받는다');
   named.set('T6', { target: { role: 'status', text: '.*?' }, group: false, url: origin + '/p' });
   assert.deepEqual(errs(check('T6', '최대 10개')).filter(e => e.includes('S1.C2')), [], '글자가 없는 넓은 패턴으로 안내를 거부하지 않는다');
+  named.set('T7', { target: { role: 'status', text: '^계산 완료$' }, group: false, url: origin + '/p' });
+  named.set('T8', { target: { role: 'link', name: '^상세 페이지$' }, group: false, url: origin + '/p' });
+  assert.match(errs(check('T8', '상세 페이지')).join('\n'), /checked element's own name/);
+  assert.match(errs(check('T7', '계산 완료')).join('\n'), /checked element's own name/);
 });
 
 test('규칙별 허용 연산: 정렬 규칙에 목록 조건, 페이지 넘김에 같음 비교로 결함을 통과시키는 우회를 막는다', () => {

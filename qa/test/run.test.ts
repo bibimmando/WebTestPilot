@@ -360,6 +360,30 @@ test('선택 상자 값은 화면과 select 동작이 쓰는 옵션 라벨로 �
   assert.deepEqual(r.scenarios[0].checks.slice(0, 2).map(c => c.actual), ['최신순', '조회수 높은순']);
 });
 
+test('P3: 같은 시점에 두 locator로 한 요소를 읽으면 불일치가 아니라 미해결로 남긴다', async () => {
+  const url = origin + '/styled.html';
+  const requirement = { id: 'R1', text: '카테고리 명칭은 제목과 다른 값이다' };
+  const source = src(requirement.id, requirement.text);
+  const p: Plan = {
+    version: 1, observations: [], features: [], questions: [], requirements: [requirement], unplanned: [],
+    targets: {
+      T1: { target: { role: 'paragraph', text: '^Textiles$' }, group: false, url },
+      T2: { target: { text: '^Textiles$' }, group: false, url },
+      T3: { target: { role: 'heading', mainTitle: true }, group: false, url },
+    },
+    scenarios: [{ id: 'S1', title: '이름 비교', start: { url }, steps: [], covers: ['R1'], checks: [
+      { id: 'S1.C1', after: 'start', target: 'T1', read: 'text', op: 'record', expected: '', source: { kind: 'observed' } },
+      { id: 'S1.C2', after: 'start', target: 'T2', read: 'text', op: 'not_equals', expected_from: 'S1.C1', source },
+      { id: 'S1.C3', after: 'start', target: 'T3', read: 'text', op: 'not_equals', expected_from: 'S1.C1', source },
+    ] }],
+  };
+  const run = await runPlan({ plan: p, policy: { origins: [origin] }, runDir: runDir('same-checkpoint'), timeoutMs: 1000 });
+  assert.deepEqual(run.problems, []);
+  assert.deepEqual(run.scenarios[0].checks.map(c => c.status), ['passed', 'unresolved', 'passed']);
+  const verdict = preclassify(p, run).find(v => v.id === 'S1.C2')!;
+  assert.equal(systemVerdict(p, verdict).level, 'check_incomplete');
+});
+
 test('대상 없이 누른 브라우저 이동 단축키(Alt+ArrowLeft·Right)는 실제로 뒤로·앞으로 간다', async () => {
   const url = `${origin}/save.html`;
   const p: Plan = {

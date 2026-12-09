@@ -7,7 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, ListPromptsRequestSchema, GetPromptRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { openContext } from './browser.ts';
-import { assertStartAllowed, exploreTools, finalizeObservationLinks, SYSTEM, taskMessage, type Held, type Part, type Scope } from './explore.ts';
+import { assertStartAllowed, exploreTools, SYSTEM, taskMessage, type Held, type Part, type Scope } from './explore.ts';
 import type { Plan, Requirement } from './plan.ts';
 import { login, readAppConfig } from './login.ts';
 import { resourceMonitor } from './resource-observation.ts';
@@ -60,7 +60,6 @@ server.setRequestHandler(CallToolRequestSchema, async req => {
     const r = await tool.run(req.params.arguments ?? {});
     if (r.done !== undefined) {
       const plan = r.done as Plan;
-      finalizeObservationLinks(held.issues ?? [], held.links, [plan]);
       writeFileSync(a.out!, JSON.stringify({ ...plan, observations: [...plan.observations, ...(held.issues ?? [])], blocked, violations }, null, 2));
       return { content: [{ type: 'text', text: `${r.text} 저장: ${a.out}` }] };
     }

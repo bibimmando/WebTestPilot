@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { buildReport, groundNote, mergeNotes, noticesIn, renderHtml, writeReport } from '../src/report.ts';
-import type { Plan } from '../src/plan.ts';
+import type { Observation, Plan } from '../src/plan.ts';
 import type { RunResult } from '../src/run.ts';
 import type { Judgment } from '../src/triage.ts';
 
@@ -467,7 +467,7 @@ test('관찰 전용 실행: 계획·실행 파일 없이 탐색 범위와 종료
   assert.deepEqual(r.report.run.scenarios, { planned: 0, started: 0 });
   assert.equal(r.report.passed.checks, 0);
   assert.equal(r.report.bugs.length, 0);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')).observations, [{ ...issue, held: true, outcome: { level: 'needs_evidence_review', reason: '저장 기록에 관찰과 검사의 연결 없음' } }]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8')).observations, [{ ...issue, held: true, outcome: { level: 'needs_evidence_review', reason: '관련 버그 없음' } }]);
   assert.ok(r.pdf, r.pdfError ?? 'PDF 파일 없음');
   assert.equal(readFileSync(r.pdf).subarray(0, 5).toString(), '%PDF-');
   const html = readFileSync(join(dir, 'report.html'), 'utf8');
@@ -507,6 +507,100 @@ test('보류 카드: 같은 시나리오의 다른 판정이 있어도 관찰을
   assert.doesNotMatch(card, /<th>기대 동작<\/th>/);
   const appendix = html.slice(html.indexOf('C 탐색 중 관찰한 이상'), html.indexOf('D 실행 정보'));
   assert.ok(!appendix.includes(note));
+});
+
+test('P5·P6: 저장본의 링크 유무와 무관하게 실행 조건과 대상이 같은 관찰만 한 번 센다', () => {
+  const dir = savedRun();
+  writeFileSync(join(dir, 'explore.json'), '{}');
+  const planPath = join(dir, 'plan.json');
+  const resultsPath = join(dir, 'run', 'results.json');
+  const plan: Plan = JSON.parse(readFileSync(planPath, 'utf8'));
+  const results: RunResult = JSON.parse(readFileSync(resultsPath, 'utf8'));
+  const target = { role: 'region', name: '^목록 결과 \\[새 항목\\]$' };
+  plan.targets.T2 = { target, group: false, url };
+  const check = plan.scenarios[0].checks[0];
+  Object.assign(check, { read: 'text', expected: '완료' });
+  const result = results.scenarios[0].checks[0];
+  Object.assign(result, { url, expected: '완료', actual: '대기' });
+  writeFileSync(resultsPath, JSON.stringify(results));
+  writeFileSync(join(dir, 'run', 'manifest.json'), JSON.stringify({ loggedIn: false }));
+  const base: Observation = { page: url, observationId: 'O-base', note: '목록이 갱신되지 않음', kind: 'bug',
+    occurrence: { conversationId: 'D1', url, login: 'anonymous', viewport: { width: 1280, height: 720 } },
+    evidence: { url, quote: '[새 항목]' } };
+  const observe = (id: string, opts: Partial<Observation> = {}): Observation => ({ ...base, observationId: id, ...opts });
+  const legacy = { confirmation: { checkId: check.id, measurement: '예전 저장 링크' } };
+  plan.observations = [
+    observe('O-match'),
+    { ...observe('O-other', { evidence: { url, quote: '배송료 누락' } }), ...legacy },
+    observe('O-ambiguous', { evidence: { url, quote: '[새 항목]', ambiguousQuote: true } }),
+    observe('O-other-role', { evidence: { url, quote: '[새 항목]', excerpt: '- status: [새 항목]' } }),
+    observe('O-login', { occurrence: { ...base.occurrence!, login: 'authenticated' } }),
+    observe('O-size', { occurrence: { ...base.occurrence!, viewport: { width: 390, height: 844 } } }),
+    observe('O-page', { occurrence: { ...base.occurrence!, url: 'http://app.test/another' } }),
+    observe('O-query', { occurrence: { ...base.occurrence!, url: url + '?id=other' } }),
+    observe('O-missing', { occurrence: undefined }),
+  ];
+  writeFileSync(planPath, JSON.stringify(plan));
+  const report = buildReport(dir);
+  const outcome = (id: string) => report.observations.find(o => o.observationId === id)?.outcome?.reason;
+  assert.equal(report.version, 'report/3');
+  assert.equal(report.levels.confirmed_bug, 1);
+  assert.equal(report.levels.needs_evidence_review, 8);
+  assert.deepEqual(report.bugs[0].observationIds, ['O-match']);
+  assert.equal(report.observations.find(o => o.observationId === 'O-match')?.relatedBugId, 'S1.C1');
+  assert.equal(outcome('O-match'), undefined);
+  assert.equal(outcome('O-ambiguous'), '같은 결함일 수 있음: S1.C1');
+  assert.equal(outcome('O-missing'), '같은 결함일 수 있음: S1.C1');
+  assert.equal(outcome('O-query'), '같은 결함일 수 있음: S1.C1');
+  assert.equal(outcome('O-other-role'), '같은 결함일 수 있음: S1.C1');
+  for (const id of ['O-other', 'O-login', 'O-size', 'O-page']) assert.equal(outcome(id), '관련 버그 없음', id);
+  const html = renderHtml(report, dir);
+  assert.match(html, /관련 버그: S1\.C1/);
+  assert.match(html, /같은 결함일 수 있음: S1\.C1/);
+  assert.match(html, /버그와 관찰을 각각 집계/);
+
+  // 같은 결과를 읽어도 비교 기준을 다른 URL에서 읽은 경우에는 관찰을 따로 남긴다.
+  const reference = { ...check, id: 'S1.C0', after: 'start', op: 'record' as const, target: 'T1' };
+  plan.scenarios[0].checks.unshift(reference);
+  check.expected_from = reference.id;
+  delete check.expected;
+  const measurement = { target, quoteInTarget: true, read: check.read, op: check.op,
+    reference: { target: plan.targets.T1.target, url, read: 'text' as const, actionIndex: 0 } };
+  plan.observations = [observe('O-reference', { evidence: { ...base.evidence!, measurement } })];
+  results.scenarios[0].checks.unshift({ ...result, id: reference.id, url: url + '?id=other', status: 'passed' });
+  writeFileSync(planPath, JSON.stringify(plan));
+  writeFileSync(resultsPath, JSON.stringify(results));
+  assert.equal(buildReport(dir).observations[0].outcome?.reason, '같은 결함일 수 있음: S1.C1');
+  results.scenarios[0].checks[0].url = url;
+  writeFileSync(resultsPath, JSON.stringify(results));
+  assert.equal(buildReport(dir).observations[0].relatedBugId, 'S1.C1');
+
+  // 예전 판정이 실제 읽기 URL 미확인으로 미완료였으면 재생성해도 등급을 유지한다.
+  Object.assign(check, { confirmationUrl: url + '?id=original' });
+  const verdictsPath = join(dir, 'run', 'verdicts.json');
+  const judgment: Judgment = JSON.parse(readFileSync(verdictsPath, 'utf8'));
+  const verdict = judgment.verdicts[0];
+  verdict.system = { level: 'check_incomplete', reason: '관찰과 같은 URL에서 값을 읽었는지 확인하지 못함' };
+  writeFileSync(planPath, JSON.stringify(plan));
+  writeFileSync(verdictsPath, JSON.stringify(judgment));
+  const replay = buildReport(dir);
+  assert.equal(replay.levels.confirmed_bug, 0);
+  assert.equal(replay.incomplete.items.find(x => x.id === check.id)?.level, 'check_incomplete');
+
+  plan.scenarios[0].checks = [{ ...check, expected_from: undefined, expected: '완료' }];
+  plan.observations = [observe('O-assigned'), observe('O-unassigned')];
+  result.status = 'passed';
+  results.scenarios[0].checks = [result];
+  Object.assign(verdict, { class: 'passed_inferred', observed: 'passed', system: { level: 'passed', reason: '통과' } });
+  writeFileSync(planPath, JSON.stringify(plan));
+  writeFileSync(resultsPath, JSON.stringify(results));
+  writeFileSync(verdictsPath, JSON.stringify(judgment));
+  writeFileSync(join(dir, 'explore.json'), JSON.stringify({ conversations: [{
+    template: url, stop: 'done', turns: 5, planned: true, confirmationScenarios: ['S1'], confirmationObservationIds: ['O-assigned'],
+  }] }));
+  const passed = buildReport(dir);
+  assert.equal(passed.levels.passed, 1);
+  assert.deepEqual(passed.observations.map(o => o.outcome?.reason), ['관련 검사에서 위반 없음', '관련 버그 없음']);
 });
 
 test('관찰 병합: 대표 메모의 본문·페이지·인용·사진이 한 묶음으로 남는다', () => {
