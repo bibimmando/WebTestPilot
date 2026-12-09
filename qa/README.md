@@ -219,6 +219,36 @@ $prompt | codex exec -s read-only --skip-git-repo-check `
 - `default_tools_approval_mode='approve'`가 없으면 비대화형 실행에서 도구 호출이 거부된다.
 - Windows PowerShell 5.1에서는 TOML 문자열을 작은따옴표로 쓴다.
 
+## 구독 CLI로 6개 사이트 검사하기 (팀원용, API 비용 0)
+
+Claude Code(Max 구독)로 탐색·판정을 모두 돌려 6개 사이트의 보고서를 만든다. API 키를 쓰지 않으므로 API 비용은 0이고, 구독 사용 한도만 쓴다. 대상은 개발·회귀용 사이트다(상용 2곳: cssgradient.io·redketchup.io, 자체 4곳: Maison·Adminator·Agora·집터).
+
+### 준비 (처음 한 번)
+
+1. 저장소를 받고 [설치](#설치)를 따른다(Node.js 24 이상, `npm ci`, `npx playwright install chromium`, `qa`에서 `npm ci`).
+2. 터미널에서 `claude`를 실행해 `/login`으로 **Max 구독 계정**에 로그인한 뒤 종료한다. `claude --version`이 나오면 된다.
+3. 저장소 루트에 `.env`를 만든다. `.env.example`의 계정 변수(`maison_id`·`maison_pw`·`QA8083_USER`·`QA8083_PASS`·`AGORA_USER`·`AGORA_PASS`·`JIPTEO_USER`·`JIPTEO_PASS`) 값은 팀에서 따로 받는다. **`.env`는 커밋하지 않는다.**
+4. `ANTHROPIC_API_KEY`가 환경에 있어도 스크립트가 자식 프로세스에서 지운다. 그래도 저장된 Console 키로 과금될 위험이 있으면 실행 시작 때 멈춘다(구독 로그인 확인).
+
+### 실행
+
+Git Bash(Windows) 또는 터미널(macOS·Linux)에서:
+
+```bash
+cd qa
+bash scripts/run-six.sh claude-cli            # 6곳 모두
+bash scripts/run-six.sh claude-cli maison     # 한 곳만
+```
+
+- 사이트마다 약 20~45분, 6곳 합쳐 3~4시간 걸린다. 결과 PDF는 `qa/runs/six/<사이트>.pdf`, 전체 실행 폴더는 `qa/runs/six-<사이트>-<시각>/`(report.html에 전체 기록).
+- Maison·집터는 쓰기 허용 + 등록된 초기화(`/_reset`)로 돈다. 공유 서버이므로 같은 사이트를 두 사람이 동시에 돌리지 않는다.
+- **사용 한도(5시간)에 걸리면** 그 사이트는 보고서 없이 끝난다. 한도가 풀린 뒤 **같은 명령을 다시 실행**하면 보고서가 있는 사이트는 건너뛰고, 탐색까지 끝난 사이트는 `--resume`으로 실행부터 이어 간다.
+- ChatGPT 구독(Codex CLI, `codex login`)이 있으면 `bash scripts/run-six.sh codex-cli`로도 돌릴 수 있다.
+
+### 보고서의 비용 칸
+
+구독 실행은 API 실지출이 $0으로 나온다. 실행 정보에 구독 사용 토큰과 단가표 기준 **API 환산 추정 비용**이 따로 나온다(추정값이며 실제 청구가 아니다).
+
 ## 지금 하지 않는 것
 
 다음은 결과에 "범위 밖"으로 표시된다.
