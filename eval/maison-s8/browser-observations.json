@@ -1,0 +1,146 @@
+{
+  "resetBefore": 200,
+  "recommendation": {
+    "card": "Orb Table Lamp",
+    "href": "/product/harvest-dining-table",
+    "actualTitle": "Harvest Dining Table"
+  },
+  "signup8": {
+    "url": "http://13.124.7.113:8081/signup",
+    "body": "비밀번호는 8자 이상이어야 합니다."
+  },
+  "allFilter": {
+    "initialCards": 0,
+    "url": "http://13.124.7.113:8081/products",
+    "cards": 13,
+    "bodyCount": "13 pieces"
+  },
+  "quantity": {
+    "before": "1",
+    "after": "1"
+  },
+  "addBagToast": "1 × Arc Pendant Light added to your bag.",
+  "cart": {
+    "heading": "Your Bag is Empty",
+    "productCards": 0
+  },
+  "wishlist": {
+    "saved": "1 piece saved",
+    "cards": 0,
+    "addAll": 1,
+    "afterAddAll": "1 piece saved",
+    "toast": "1 piece moved to your bag."
+  },
+  "accountBefore": "Demo User",
+  "accountBlank": {
+    "value": "   ",
+    "accountButton": "계정 메뉴 ()",
+    "body": "Name\nDISPLAY NAME *\nSAVED"
+  },
+  "mobile:/": {
+    "viewport": 390,
+    "documentWidth": 1286,
+    "overflow": [
+      {
+        "text": "",
+        "right": 1286.8001098632812
+      },
+      {
+        "text": "",
+        "right": 1286.8001098632812
+      },
+      {
+        "text": "",
+        "right": 1286.8001098632812
+      }
+    ]
+  },
+  "mobile:/products": {
+    "viewport": 390,
+    "documentWidth": 1280,
+    "overflow": [
+      {
+        "text": "",
+        "right": 1286.8001098632812
+      },
+      {
+        "text": "",
+        "right": 1286.8001098632812
+      },
+      {
+        "text": "",
+        "right": 1286.8001098632812
+      }
+    ]
+  },
+  "mobile:/about": {
+    "viewport": 390,
+    "documentWidth": 1286,
+    "overflow": [
+      {
+        "text": "",
+        "right": 1286
+      },
+      {
+        "text": "",
+        "right": 1286
+      },
+      {
+        "text": "",
+        "right": 1286
+      }
+    ]
+  },
+  "mobile:/order/MA-1001": {
+    "viewport": 390,
+    "documentWidth": 1280,
+    "overflow": [
+      {
+        "text": "Maison",
+        "right": 1280
+      },
+      {
+        "text": "Maison Curated home objects and lifestyle pieces for considered living. STAY CON",
+        "right": 1280
+      },
+      {
+        "text": "COLLECTIONS Lighting Ceramics Furniture Textiles Objects & Vases Seasonal Collec",
+        "right": 1280
+      }
+    ]
+  },
+  "headerOverlap": {
+    "/info/shipping-returns": {
+      "headerBottom": 81,
+      "titleTop": 44.46918487548828,
+      "titleBottom": 104.46918487548828,
+      "overlaps": true
+    },
+    "/info": {
+      "headerBottom": 81,
+      "titleTop": 41.1701774597168,
+      "titleBottom": 101.17017364501953,
+      "overlaps": true
+    }
+  },
+  "focus": {
+    "before": {
+      "outline": "rgb(42, 38, 34) none 3px",
+      "boxShadow": "none",
+      "border": "0px solid rgb(229, 224, 220)"
+    },
+    "after": {
+      "outline": "rgb(42, 38, 34) none 3px",
+      "boxShadow": "none",
+      "border": "0px solid rgb(229, 224, 220)"
+    }
+  },
+  "clippedText": {
+    "clientWidth": 143,
+    "scrollWidth": 157,
+    "overflow": "hidden",
+    "textOverflow": "clip",
+    "whiteSpace": "nowrap"
+  },
+  "resetAfter": 200
+}

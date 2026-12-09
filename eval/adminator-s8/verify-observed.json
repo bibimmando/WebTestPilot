@@ -1,0 +1,258 @@
+{
+  "startUrl": "http://13.124.7.113:8083/",
+  "blockedWrites": [
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    },
+    {
+      "method": "POST",
+      "url": "http://13.124.7.113:8083/api/chat/rooms/ece0422a-9554-49b0-a128-94fec1892ae3/read"
+    }
+  ],
+  "checks": {
+    "identity": {
+      "title": "Dashboard · 2026 Redesign Preview",
+      "headings": [
+        "Welcome, testuser",
+        "Needs attention",
+        "Switch Account"
+      ],
+      "links": [
+        "\n      \n      Home\n      \n    ",
+        "\n      \n      My tasks\n      \n    ",
+        "\n      \n      Calendar\n      \n    ",
+        "\n      \n      Work report\n      \n    ",
+        "\n      \n      Email\n      \n    ",
+        "\n      \n      Chat\n      \n    ",
+        "\n      \n      People\n      \n    ",
+        "\n      \n      Needs attention\n      \n    ",
+        "Search work",
+        "New mail",
+        "\n                JD\n                \n                  John Doe liked your post\n                  5 MIN AGO\n                \n              ",
+        "\n                MD\n                \n                  Moo Doe liked your cover image\n                  7 MIN AGO\n                \n              ",
+        "\n                LD\n                \n                  Lee Doe commented on your video\n                  10 MIN AGO\n                \n              ",
+        "View all notifications →",
+        "\n                JD\n                \n                  John Doe5 MIN\n                  Want to create your own customized data generator for your app…\n                \n              ",
+        "\n                MD\n                \n                  Moo Doe15 MIN\n                  Want to create your own customized data generator for your app…\n                \n              ",
+        "\n                LD\n                \n                  Lee Doe25 MIN\n                  Want to create your own customized data generator for your app…\n                \n              ",
+        "View all messages →",
+        "\n              \n              Settings\n            ",
+        "\n              \n              Profile\n            ",
+        "\n              \n              Messages\n            ",
+        "\n              \n              Logout\n            ",
+        "New event",
+        "New task",
+        "New mail",
+        "Customize home",
+        "View all",
+        "Work report",
+        "Colorlib"
+      ],
+      "screenshot": "shots/site-identity.png"
+    },
+    "mobileHeader": {
+      "url": "http://13.124.7.113:8083/chat.html",
+      "searchWork": null,
+      "topText": "Adminator\nInternal collaboration\nWORK\nHome\nMy tasks\nCalendar\nWork report\nCOLLABORATION\nEmail\nChat\nPeople\nNeeds attention\nT\ntestuser\ntestuser@adminator.test\nSwitch AccountLog out\nChat\nSearch work\nNew mail\n3\n3\nT\nCONVERSATIONS\nChat — team\n\nReal account messaging · Persisted messages, live updates and participant read receipts.\n\nSearch\nNew chat\n☆ Favor",
+      "screenshot": "shots/mobile-header-chat.png"
+    },
+    "contrast": {
+      "newChat": {
+        "text": "New chat",
+        "color": "rgb(255, 255, 255)",
+        "backgroundColor": "rgb(255, 255, 255)"
+      },
+      "al": null,
+      "screenshot": "shots/chat-contrast.png"
+    },
+    "newTaskReset": {
+      "valueAfterNewTask": "QA reset verification",
+      "url": "http://13.124.7.113:8083/tasks.html",
+      "screenshot": "shots/tasks-new-task-reset.png"
+    },
+    "calendar": {
+      "boxes": {
+        "Today": {
+          "x": 807.1,
+          "y": 260.2,
+          "width": 61.5,
+          "height": 30
+        },
+        "Next": null,
+        "Day": {
+          "x": 951.4,
+          "y": 259.9,
+          "width": 46.4,
+          "height": 30.6
+        },
+        "Week": {
+          "x": 999.8,
+          "y": 259.9,
+          "width": 56.7,
+          "height": 30.6
+        }
+      },
+      "buttonMeta": [
+        {
+          "text": "Switch Account",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 1189,
+            "y": 296,
+            "width": 132.3,
+            "height": 40.1
+          }
+        },
+        {
+          "text": "Quick add event",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 280,
+            "y": 239.9,
+            "width": 280,
+            "height": 42.1
+          }
+        },
+        {
+          "text": "",
+          "aria": "Previous",
+          "title": null,
+          "rect": {
+            "x": 773.1,
+            "y": 260.2,
+            "width": 30,
+            "height": 30
+          }
+        },
+        {
+          "text": "Today",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 807.1,
+            "y": 260.2,
+            "width": 61.5,
+            "height": 30
+          }
+        },
+        {
+          "text": "",
+          "aria": "Next",
+          "title": null,
+          "rect": {
+            "x": 872.6,
+            "y": 260.2,
+            "width": 30,
+            "height": 30
+          }
+        },
+        {
+          "text": "Day",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 951.4,
+            "y": 259.9,
+            "width": 46.4,
+            "height": 30.6
+          }
+        },
+        {
+          "text": "Week",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 999.8,
+            "y": 259.9,
+            "width": 56.7,
+            "height": 30.6
+          }
+        },
+        {
+          "text": "Month",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 1058.5,
+            "y": 259.9,
+            "width": 61.3,
+            "height": 30.6
+          }
+        },
+        {
+          "text": "Agenda",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 1121.8,
+            "y": 259.9,
+            "width": 68.9,
+            "height": 30.6
+          }
+        },
+        {
+          "text": "",
+          "aria": "Filter",
+          "title": null,
+          "rect": {
+            "x": 1239.5,
+            "y": 260.2,
+            "width": 30,
+            "height": 30
+          }
+        },
+        {
+          "text": "New event",
+          "aria": null,
+          "title": null,
+          "rect": {
+            "x": 1277.5,
+            "y": 257.9,
+            "width": 109.5,
+            "height": 34.6
+          }
+        }
+      ],
+      "statusText": [
+        "Preferences recovered. Your account settings are applied. Retry preferences",
+        "crypto.randomUUID is not a function",
+        "",
+        "",
+        ""
+      ],
+      "dialogsBefore": 0,
+      "dialogsAfterNewEvent": 0,
+      "urlAfterNewEvent": "http://13.124.7.113:8083/calendar.html?new=1",
+      "screenshot": "shots/calendar-toolbar.png"
+    },
+    "peopleEmail": {
+      "href": "compose.html",
+      "url": "http://13.124.7.113:8083/compose.html",
+      "toValue": "",
+      "composeFound": true,
+      "screenshot": "shots/people-email-empty.png"
+    },
+    "oneCharSearch": {
+      "valid": false,
+      "message": "Please lengthen this text to 2 characters or more (you are currently using 1 character).",
+      "statusAfterProject": true,
+      "noResultsAfterProject": true,
+      "screenshot": "shots/search-one-char.png"
+    },
+    "recentChat": {
+      "href": "chat.html?room=ece0422a-9554-49b0-a128-94fec1892ae3",
+      "urlAfterClick": "http://13.124.7.113:8083/chat.html?room=ece0422a-9554-49b0-a128-94fec1892ae3"
+    }
+  }
+}
