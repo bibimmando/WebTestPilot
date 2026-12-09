@@ -125,10 +125,11 @@ export function snapshot(page: Page, ref?: string, depth?: number): Promise<stri
 // 브라우저 이동 단축키는 페이지가 아니라 브라우저 화면 틀이 처리한다. Playwright 키 입력은 페이지에만 전달돼 실제로 이동하지 않는다(Maison 실측: Alt+ArrowLeft 뒤 URL 그대로).
 const HISTORY_KEYS: Record<string, 'back' | 'forward'> = { 'Alt+ArrowLeft': 'back', 'Alt+ArrowRight': 'forward', 'Meta+[': 'back', 'Meta+]': 'forward',
   'Meta+ArrowLeft': 'back', 'Meta+ArrowRight': 'forward', BrowserBack: 'back', BrowserForward: 'forward' };
+export const isHistoryKey = (key: string): boolean => Object.hasOwn(HISTORY_KEYS, key);
 /** 대상 없이 누르는 키. 브라우저 이동 단축키는 같은 뜻의 이동(goBack·goForward)으로 실행한다. 돌아갈 기록이 없으면 실제 브라우저처럼 아무 일도 없다 */
 export async function pressKey(page: Page, key: string, timeout: number): Promise<void> {
   // 계획의 키는 임의 문자열이다. 상속 속성(constructor 등)을 이동 키로 읽지 않는다.
-  const h = Object.hasOwn(HISTORY_KEYS, key) ? HISTORY_KEYS[key] : undefined;
+  const h = isHistoryKey(key) ? HISTORY_KEYS[key] : undefined;
   if (!h) return page.keyboard.press(key);
   await (h === 'back' ? page.goBack({ timeout }) : page.goForward({ timeout }));
 }
@@ -585,7 +586,7 @@ export function numberForms(w: string): string[] {
   return [w, other];
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
 /** ariaSnapshotJSON의 노드. 텍스트 조각은 문자열로 온다. 모델에게 보여 주는 YAML snapshot과 같은 트리·ref다. */
 export type AriaNode = string | { role: string; name?: string; text?: string; ref?: string; children?: AriaNode[] };

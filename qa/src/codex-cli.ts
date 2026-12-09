@@ -14,13 +14,13 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
-import { turnNotes, type AgentResult, type runAgent, type Send, type ToolOutcome } from './agent.ts';
+import { CLI_FINISH_MESSAGE, CLI_RESULT_GRACE_MS, cliTokens, subscriptionUsage, turnNotes,
+  type AgentResult, type runAgent, type Send, type ToolOutcome } from './agent.ts';
 
 type Options = Parameters<typeof runAgent>[0];
 type Request = Parameters<Send>[0];
-type Tokens = { input_tokens: number; cached_input_tokens?: number; output_tokens: number };
 type CodexItem = { id: string; type: string; text?: string; server?: string; tool?: string; arguments?: unknown };
-type CodexEvent = { type: string; item?: CodexItem; usage?: Tokens; error?: { message?: string }; message?: string };
+type CodexEvent = { type: string; item?: CodexItem; usage?: unknown; error?: { message?: string }; message?: string };
 const TOKEN_ENV = 'QA_CODEX_MCP_TOKEN';
 const AUTH = ['-c', "forced_login_method='chatgpt'", '-c', "cli_auth_credentials_store='auto'"];
 
@@ -60,7 +60,7 @@ export async function confirmCodexSubscription(): Promise<void> {
   throw new Error('codex CLI: ChatGPT 구독 로그인을 확인할 수 없습니다. codex login status로 확인하세요.');
 }
 
-type Execution = { usage?: Tokens; text?: string; error?: string };
+type Execution = { usage?: Anthropic.Usage; text?: string; error?: string };
 
 async function execCodex(o: { cwd: string; model: string; prompt: string; images: string[]; schema?: string;
   mcp?: { url: string; token: string }; onEvent?: (event: CodexEvent) => void; onStart?: (stop: () => void) => void }): Promise<Execution> {
@@ -88,7 +88,7 @@ async function execCodex(o: { cwd: string; model: string; prompt: string; images
     let event: CodexEvent;
     try { event = JSON.parse(line); } catch { malformed = true; return; }
     if (!event || typeof event.type !== 'string') { malformed = true; return; }
-    if (event.type === 'turn.completed') { result.usage = event.usage; completed = true; }
+    if (event.type === 'turn.completed') { result.usage = usage(event.usage); completed = true; }
     if (event.type === 'turn.failed') failure = event.error?.message ?? 'Codex 턴 실패';
     if (event.type === 'error') lastError = event.message;
     if (event.type === 'item.completed' && event.item?.type === 'agent_message') result.text = event.item.text;
@@ -106,15 +106,17 @@ async function execCodex(o: { cwd: string; model: string; prompt: string; images
   return result;
 }
 
-function usage(tokens?: Tokens): Anthropic.Usage {
-  const cached = tokens?.cached_input_tokens ?? 0;
-  return { input_tokens: Math.max(0, (tokens?.input_tokens ?? 0) - cached), output_tokens: tokens?.output_tokens ?? 0,
-    cache_read_input_tokens: tokens?.cached_input_tokens ?? null, cache_creation_input_tokens: null, cache_creation: null,
-    inference_geo: null, output_tokens_details: null, server_tool_use: null, service_tier: null };
+function usage(raw: unknown): Anthropic.Usage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { input_tokens, cached_input_tokens, output_tokens } = raw as Record<string, unknown>;
+  const tokens = cliTokens({ input_tokens, output_tokens, cache_read_input_tokens: cached_input_tokens });
+  const cached = tokens?.cache_read_input_tokens ?? 0;
+  // Codex의 입력 사용량에는 캐시에서 읽은 토큰이 포함된다.
+  if (tokens && cached <= tokens.input_tokens) return { ...tokens, input_tokens: tokens.input_tokens - cached };
 }
 
-function message(model: string, content: Anthropic.ContentBlock[], id: string = randomUUID(), tokens?: Tokens): Anthropic.Message {
-  return { id, model, content, role: 'assistant', type: 'message', usage: usage(tokens),
+function message(model: string, content: Anthropic.ContentBlock[], id: string = randomUUID(), tokens?: Anthropic.Usage): Anthropic.Message {
+  return { id, model, content, role: 'assistant', type: 'message', usage: tokens ?? cliTokens({ input_tokens: 0, output_tokens: 0 })!,
     stop_reason: content.some(block => block.type === 'tool_use') ? 'tool_use' : 'end_turn',
     stop_sequence: null, stop_details: null, container: null, diagnostics: null };
 }
@@ -236,7 +238,7 @@ async function sendOnce(req: Request): Promise<Anthropic.Message> {
 export async function codexConversation(o: Options): Promise<AgentResult> {
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: o.user }];
   const turns: AgentResult['turns'] = [];
-  const end = (stop: AgentResult['stop'], extra: Partial<AgentResult> = {}): AgentResult => ({ stop, messages, turns, ...extra });
+  const end = (stop: AgentResult['stop'], extra: Partial<AgentResult> = {}): AgentResult => ({ stop, messages, turns, usage: null, ...extra });
   if (o.maxTurns <= 0) return end('max_turns');
   const state = { maxTurns: o.maxTurns, extended: false };
   const byName = new Map(o.tools.map(tool => [tool.def.name, tool]));
@@ -282,9 +284,13 @@ export async function codexConversation(o: Options): Promise<AgentResult> {
         if (notes.length) output += `\n\n${notes.join('\n')}`;
         if (i + 1 >= state.maxTurns) final = { stop: 'max_turns' };
       }
+      if (final) {
+        output += CLI_FINISH_MESSAGE;
+        // 브라우저 도구는 즉시 닫고 최종 turn.completed만 잠시 기다린다.
+        stopTimer = setTimeout(() => stopChild?.(), CLI_RESULT_GRACE_MS).unref();
+      }
       // 보고서에서 도구 이름과 화면 본문을 연결할 수 있게 실제 결과를 기록한다.
       messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: output, ...(outcome.isError ? { is_error: true } : {}) }] });
-      if (final) stopTimer = setTimeout(() => stopChild?.(), 300).unref();
       return { content: [{ type: 'text' as const, text: output }, ...(outcome.image ? [{ type: 'image' as const, data: outcome.image, mimeType: 'image/png' }] : [])],
         isError: outcome.isError ?? false };
     });
@@ -331,7 +337,7 @@ export async function codexConversation(o: Options): Promise<AgentResult> {
       }
     }
     if (!final && text.length && turns.length < state.maxTurns) append(text);
-    const tokens = run.usage ? { usage: { tokens: usage(run.usage) } } : {};
+    const tokens = { usage: subscriptionUsage(o.model, run.usage) };
     if (final) return end(final.stop, { ...final, ...tokens });
     return run.error ? end('error', { detail: `codex CLI: ${run.error}`, ...tokens }) : end('no_submit', tokens);
   } catch (e) { return end('error', { detail: `codex CLI: ${(e as Error).message}` }); }

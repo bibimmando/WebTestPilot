@@ -73,7 +73,8 @@ export type ResourceObservation = { status: 'unverified' | 'policy-blocked' | 'r
 export type ObservationBasis = { kind: 'requirement' | 'screen' | 'compare' | 'inference'; detail: string; requirementId?: string; quote?: string };
 export type ObservationOp = 'navigate' | 'restart' | 'click' | 'fill' | 'select' | 'press' | 'viewport';
 export type ObservationStep = { op: ObservationOp; uncertain: true }
-  | { op: ObservationOp; uncertain?: false; target?: string; targetRole?: string; ambiguousTarget?: true; value?: string; url: string; note?: string };
+  | { op: ObservationOp; uncertain?: false; target?: string; targetRole?: string; ambiguousTarget?: true; value?: string; url: string; note?: string;
+      requestedUrl?: string; startViewport?: { width: number; height: number } };
 export type ObservationKind = 'bug' | 'suspect' | 'env' | 'tool' | 'note';
 export type Draft = { features?: Feature[]; scenarios: Scenario[]; unplanned: { requirement: string; reason: string }[]; observations?: Observation[] };
 

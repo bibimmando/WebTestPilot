@@ -38,7 +38,14 @@ if (script.failure) {
     await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${process.env[tokenName]}` } } }));
     log.tools = (await client.listTools()).tools.map(t => t.name);
     for (const [i, call] of script.calls.entries()) {
-      const args = call.input ?? {};
+      const args = { ...call.input };
+      if (call.snapshotRef) {
+        const screen = log.results[call.snapshotRef.call].content[0].text;
+        const line = screen.split('\n').find(line => line.includes(call.snapshotRef.label));
+        const ref = line?.match(/\[ref=([^\]]+)\]/)?.[1];
+        if (!ref) throw new Error('가짜 모델이 snapshot에서 ref를 찾지 못함');
+        args.ref = ref;
+      }
       const item = { id: `item_${i}`, type: 'mcp_tool_call', server: 'qa', tool: call.name, arguments: args };
       // 첫 요청은 stdout보다 HTTP가 먼저 도착하고, 이후 호출은 반대 순서다.
       if (i > 0) emit({ type: 'item.started', item: { ...item, status: 'in_progress' } });
@@ -50,5 +57,6 @@ if (script.failure) {
     await client.close();
   }
   emit({ type: 'item.completed', item: { id: 'final', type: 'agent_message', text: script.text ?? '확인했습니다.' } });
-  emit({ type: 'turn.completed', usage: { input_tokens: 13, cached_input_tokens: 3, output_tokens: 5 } });
+  if (script.finalDelayMs) await new Promise(resolve => setTimeout(resolve, script.finalDelayMs));
+  emit({ type: 'turn.completed', usage: Object.hasOwn(script, 'usage') ? script.usage : { input_tokens: 13, cached_input_tokens: 3, output_tokens: 5 } });
 }

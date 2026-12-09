@@ -16,7 +16,7 @@ import { writeReport } from './report.ts';
 import { writeHeadlines } from './headline.ts';
 import { login, loginReturn, readAppConfig, type StorageState } from './login.ts';
 import { resetApp, type ResetResult } from './reset.ts';
-import { Budget, type Send } from './agent.ts';
+import { Budget, cliTokens, subscriptionUsage, summarizeSubscriptionUsage, type Send } from './agent.ts';
 import { openaiSend } from './openai.ts';
 import { cliConversation, cliSend, confirmCliSubscription } from './claude-cli.ts';
 import { codexConversation, codexSend, confirmCodexSubscription } from './codex-cli.ts';
@@ -178,8 +178,13 @@ try {
     complete: e.complete, exploredUrls: e.exploredUrls, turns: e.turns, observations, policy: { origins: policy.origins, allowWrites: policy.allowWrites } });
   saveExplore();
   if (e.sitemap) save('site-structure.json', siteStructure(e.sitemap, new URL(a.url).href));
-  summary = { explore: { stop: e.stop, detail: e.detail, turns: e.turns.length, spentUsd: budget.spent, conversations: e.conversations,
-    templates: e.sitemap?.templates.map(t => ({ key: t.key, pages: t.pages.length })), unvisited: e.sitemap?.unvisited.length } };
+  const exploreProvider = prior?.explore?.provider ?? prior?.provider ?? a.provider;
+  const usageSummary = prior?.subscriptionUsage ?? (['codex-cli', 'claude-cli'].includes(exploreProvider)
+    ? summarizeSubscriptionUsage(e.conversations.filter(c => c.stop !== 'not_attempted').map(c => resumed
+      ? subscriptionUsage(prior?.models?.plan ?? '', cliTokens(c.usage?.tokens)) : c.usage)) : undefined);
+  summary = { explore: { provider: exploreProvider, stop: e.stop, detail: e.detail, turns: e.turns.length, spentUsd: budget.spent, conversations: e.conversations,
+    templates: e.sitemap?.templates.map(t => ({ key: t.key, pages: t.pages.length })), unvisited: e.sitemap?.unvisited.length },
+    ...(usageSummary ? { subscriptionUsage: usageSummary } : {}) };
   observationReport = !e.plan && observations.length > 0;
   if (!e.plan && !observationReport) { emit({ type: 'stop', stop: e.stop, detail: e.detail, spentUsd: budget.spent }); throw new Error(`계획 없음: ${e.stop} ${e.detail ?? ''}`); }
   if (e.plan) {

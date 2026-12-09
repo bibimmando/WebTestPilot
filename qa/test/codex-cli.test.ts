@@ -48,14 +48,16 @@ function setup(maxTurns: number, extend?: () => { turns: number; why: string }) 
   return { run, ran, budget };
 }
 
-test('Codex 탐색은 HTTP MCP의 도구 결과와 제출된 계획을 남긴다', async t => {
-  const log = fixture(t, { calls: [call('snapshot'), call('add_scenarios', { text: note }), call('submit_plan'), call('snapshot')] });
+test('Codex 탐색은 HTTP MCP의 도구 결과, 계획, 늦게 도착한 대화 토큰을 남긴다', async t => {
+  const log = fixture(t, { finalDelayMs: 450, calls: [call('snapshot'), call('add_scenarios', { text: note }), call('submit_plan'), call('snapshot')] });
   const { run, ran, budget } = setup(8);
   const result = await run();
   assert.equal(result.stop, 'done', result.detail ?? '');
   assert.deepEqual(result.result, { scenarios: [{ text: note }] });
   assert.deepEqual(ran, ['snapshot@7', 'add_scenarios@6', 'submit_plan@5']);
   assert.equal(budget.spent, 0);
+  assert.deepEqual([result.usage?.tokens.input_tokens, result.usage?.tokens.cache_read_input_tokens, result.usage?.tokens.output_tokens], [10, 3, 5]);
+  assert.equal(result.usage?.apiEquivalentUsd, (10 * 2 + 3 * 0.1 + 5 * 10) / 1e6);
   const seen = log();
   assert.deepEqual(seen.tools, ['snapshot', 'add_scenarios', 'submit_plan']);
   assert.equal(seen.unauthorized, 401);
@@ -70,6 +72,19 @@ test('Codex 탐색은 HTTP MCP의 도구 결과와 제출된 계획을 남긴다
     [['snapshot'], ['add_scenarios'], ['submit_plan']]);
   assert.equal(result.turns[1].response?.id, 'item_1');
   assert.deepEqual(groundNote(note, result.turns)?.quotes, ['보기 설정']);
+});
+
+test('P6: Codex 탐색의 누락되거나 형식이 바뀐 사용량은 null로 남긴다', async t => {
+  for (const usage of [null, { input_tokens: '13', output_tokens: 5 }]) {
+    await t.test(JSON.stringify(usage), async sub => {
+      fixture(sub, { calls: [call('submit_plan')], usage });
+      const { run, budget } = setup(1);
+      const r = await run();
+      assert.equal(r.stop, 'done');
+      assert.equal(r.usage, null);
+      assert.equal(budget.spent, 0);
+    });
+  }
 });
 
 test('Codex 탐색 턴 상한은 한 번 연장되고 다음 도구는 실행하지 않는다', async t => {

@@ -8,13 +8,15 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { turnNotes, type AgentResult, type runAgent, type Send, type ToolOutcome } from './agent.ts';
+import { CLI_FINISH_MESSAGE, CLI_RESULT_GRACE_MS, cliTokens, subscriptionUsage, turnNotes,
+  type AgentResult, type runAgent, type Send, type ToolOutcome } from './agent.ts';
 
 /** QA_CLAUDE_BIN: claude 실행 파일(.js·.mjs·.ts면 node로 실행, 테스트용 가짜 CLI). 없으면 npm 전역 설치의 claude.exe, 그다음 PATH의 claude */
 function bin(): { cmd: string; pre: string[] } {
@@ -181,7 +183,8 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
   let final: Omit<AgentResult, 'messages' | 'turns'> | undefined;
   // 지금 응답(assistant 메시지 하나): CLI는 내용 블록마다 assistant 이벤트를 따로 내므로 메시지 ID로 모은다.
   let current: { id: string; content: Anthropic.ContentBlock[]; uses: Anthropic.ToolUseBlock[]; done: number; results: Anthropic.ToolResultBlockParam[]; usage?: Anthropic.Usage } | undefined;
-  let turn = -1, lastResult: { subtype?: string; is_error?: boolean; result?: string; usage?: Anthropic.Usage; total_cost_usd?: number } | undefined;
+  let turn = -1, lastResult: PrintResult | undefined;
+  let stopTimer: NodeJS.Timeout | undefined;
 
   const byName = new Map(o.tools.map(t => [t.def.name, t]));
   const token = randomUUID();
@@ -197,9 +200,10 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
 
   async function call(name: string, input: unknown) {
     // CLI가 응답 이벤트를 표준 출력에 내기 전에 도구 호출이 먼저 올 수 있다. 이 호출이 속한 응답이 보일 때까지 잠깐 기다린다.
-    for (let waited = 0; (!current || current.done >= current.uses.length) && waited < 10_000; waited += 20) await new Promise(r => setTimeout(r, 20));
+    for (let waited = 0; !final && (!current || current.done >= current.uses.length) && waited < 10_000; waited += 20) await new Promise(r => setTimeout(r, 20));
     if (final) return { content: [{ type: 'text' as const, text: '대화가 이미 끝났습니다.' }], isError: true };
-    const at = current!;
+    if (!current || current.done >= current.uses.length) return { content: [{ type: 'text' as const, text: '도구 호출의 응답을 찾지 못했습니다.' }], isError: true };
+    const at = current;
     const tool = byName.get(name.replace(/^mcp__qa__/, ''));
     let out: ToolOutcome;
     try { out = tool ? await tool.run(input, { turnsLeft: state.maxTurns - turn - 1, maxTurns: state.maxTurns }) : { text: `알 수 없는 도구: ${name}`, isError: true }; }
@@ -214,6 +218,7 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
       if (notes.length) text += `\n\n${notes.join('\n')}`;
       if (turn + 1 >= state.maxTurns) finish('max_turns');
     }
+    if (final) text += CLI_FINISH_MESSAGE;
     at.results.push({ type: 'tool_result', tool_use_id: use?.id ?? `call_${turn}_${at.done}`, content: text, ...(out.isError ? { is_error: true } : {}) });
     return { content: [{ type: 'text' as const, text }, ...(out.image ? [{ type: 'image' as const, data: out.image, mimeType: 'image/png' }] : [])], isError: out.isError ?? false };
   }
@@ -248,20 +253,15 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
   function finish(stop: AgentResult['stop'], extra: Partial<AgentResult> = {}) {
     if (final) return;
     final = { stop, ...extra };
-    // 이 도구 결과가 CLI에 전달된 뒤 끝낸다.
-    setTimeout(() => child.kill(), 300).unref();
+    // 새 도구를 실행하지 않고 result 사용량이 도착할 때까지 잠시 기다린다.
+    stopTimer = setTimeout(() => child.kill(), CLI_RESULT_GRACE_MS).unref();
   }
 
-  let buf = '';
-  child.stdout.on('data', d => {
-    buf += d;
-    for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
+  createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => {
+      if (!line.trim()) return;
       let ev: any;
-      try { ev = JSON.parse(line); } catch { continue; }
-      if (ev.type === 'assistant' && ev.message) {
+      try { ev = JSON.parse(line); } catch { return; }
+      if (ev?.type === 'assistant' && ev.message && !final) {
         const m = ev.message;
         if (!current || current.id !== m.id) {
           // 앞 응답과 그 도구 결과를 대화 기록에 남기고 새 턴을 연다(분석 스크립트가 쓰는 explore.json turns 모양).
@@ -278,17 +278,17 @@ export async function cliConversation(o: Options): Promise<AgentResult> {
         // 이 사용량은 응답 시작 때 값이라 출력 토큰이 적게 잡힌다. 대화 합계는 result 이벤트의 값을 쓴다(usage 필드).
         if (m.usage) current.usage = m.usage;
         turns[turns.length - 1].response = { ...m, content: current.content, usage: current.usage } as Anthropic.Message;
-      } else if (ev.type === 'result') lastResult = ev;
-    }
+      } else if (ev?.type === 'result') lastResult = ev;
   });
 
   const code = await new Promise<number | null>(r => child.on('close', r));
+  clearTimeout(stopTimer);
   http.close();
   await transport.close().catch(() => {});
   rmSync(cwd, { recursive: true, force: true });
   if (current) messages.push({ role: 'assistant', content: current.content }, ...(current.results.length ? [{ role: 'user' as const, content: current.results }] : []));
-  // 대화 합계 사용량(CLI result 이벤트). 우리가 끝낸 대화(done·max_turns)는 result 이벤트가 없어 비어 있다.
-  const usage = lastResult?.usage ? { usage: { tokens: lastResult.usage, apiEquivalentUsd: lastResult.total_cost_usd } } : {};
+  // CLI 자체 비용 추정 대신 실행에서 사용하는 모델 단가표로 환산한다.
+  const usage = { usage: subscriptionUsage(o.model, cliTokens(lastResult?.usage)) };
   if (final) return { ...final, messages, turns, ...usage };
   // 도구 없이 글로 끝났으면 제출 없이 끝난 것(runAgent의 end_turn과 같다). CLI 오류(로그인 만료·사용 한도 등)는 error로 남긴다.
   if (lastResult && !lastResult.is_error && lastResult.subtype === 'success') return { stop: 'no_submit', messages, turns, ...usage };

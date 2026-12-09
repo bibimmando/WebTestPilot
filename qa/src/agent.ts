@@ -31,6 +31,61 @@ export const IMAGE_TOKENS = 5000;
 
 const tier = (p: Price, promptTokens: number): Rate => (p.over100k && promptTokens > 100_000 ? p.over100k : p);
 
+function apiCost(priceTable: Price, u: Anthropic.Usage): number {
+  const created = u.cache_creation_input_tokens ?? 0;
+  const created1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  const read = u.cache_read_input_tokens ?? 0;
+  const price = tier(priceTable, u.input_tokens + created + read);
+  return (u.input_tokens * price.input + (created - created1h) * price.input * 1.25 + created1h * price.input * 2
+    + read * (price.cacheRead ?? price.input * 0.1) + u.output_tokens * price.output) / 1e6;
+}
+
+export const CLI_RESULT_GRACE_MS = 5000;
+export const CLI_FINISH_MESSAGE = '\n\n대화가 끝났습니다. 더 이상 도구를 부르지 말고 “종료”라고 답하세요.';
+
+const tokenCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+/** 최종 CLI 이벤트에 지원되는 토큰 형식이 없으면 미수집으로 남긴다. */
+export function cliTokens(raw: unknown): Anthropic.Usage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cache_creation } = raw as Partial<Anthropic.Usage>;
+  if (!tokenCount(input_tokens) || !tokenCount(output_tokens) ||
+      [cache_read_input_tokens, cache_creation_input_tokens].some(n => n != null && !tokenCount(n))) return undefined;
+  if (cache_creation != null && (!tokenCount(cache_creation.ephemeral_5m_input_tokens) || !tokenCount(cache_creation.ephemeral_1h_input_tokens) ||
+      cache_creation.ephemeral_5m_input_tokens + cache_creation.ephemeral_1h_input_tokens !== cache_creation_input_tokens)) return undefined;
+  return { input_tokens, output_tokens, cache_read_input_tokens: cache_read_input_tokens ?? null,
+    cache_creation_input_tokens: cache_creation_input_tokens ?? null, cache_creation: cache_creation ?? null,
+    inference_geo: null, output_tokens_details: null, server_tool_use: null, service_tier: null };
+}
+
+export type SubscriptionUsage = { tokens: Anthropic.Usage; apiEquivalentUsd?: number };
+
+export function subscriptionUsage(model: string, tokens: Anthropic.Usage | undefined): SubscriptionUsage | null {
+  if (!tokens) return null;
+  const price = Object.hasOwn(PRICES, model) ? PRICES[model] : undefined;
+  const input = tokens.input_tokens + (tokens.cache_read_input_tokens ?? 0) + (tokens.cache_creation_input_tokens ?? 0);
+  // CLI 합계만으로는 개별 요청이 장문 요율에 들어갔는지 알 수 없다.
+  return { tokens, ...(price && !(price.over100k && input > 100_000) ? { apiEquivalentUsd: apiCost(price, tokens) } : {}) };
+}
+
+export type SubscriptionSummary = {
+  collectedConversations: number; missingConversations: number; pricedConversations: number;
+  tokens?: { input: number; cacheRead: number; cacheCreation: number; output: number };
+  apiEquivalentUsd?: number;
+};
+
+/** 분류·판정 단발 호출은 calls.json에 남는다. 이 집계는 탐색·확인 대화만 센다. */
+export function summarizeSubscriptionUsage(usages: (SubscriptionUsage | null | undefined)[]): SubscriptionSummary {
+  const collected = usages.filter(usage => usage != null);
+  const priced = collected.flatMap(u => u.apiEquivalentUsd === undefined ? [] : [u.apiEquivalentUsd]);
+  const tokens = collected.reduce((t, { tokens: u }) => ({
+    input: t.input + u.input_tokens, output: t.output + u.output_tokens,
+    cacheRead: t.cacheRead + (u.cache_read_input_tokens ?? 0), cacheCreation: t.cacheCreation + (u.cache_creation_input_tokens ?? 0),
+  }), { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
+  return { collectedConversations: collected.length, missingConversations: usages.length - collected.length, pricedConversations: priced.length,
+    ...(collected.length ? { tokens } : {}), ...(priced.length ? { apiEquivalentUsd: priced.reduce((a, b) => a + b, 0) } : {}) };
+}
+
 export class BudgetError extends Error {}
 
 /** 요청(또는 그 일부)의 입력 토큰 상한: UTF-8 바이트 수. 이미지는 base64 길이가 아니라 장당 토큰 상한으로 센다(바이트로 세면 수십 배 과대 예약된다). */
@@ -100,12 +155,7 @@ export class Budget {
     this.held = Math.max(0, this.held - reserved);
     this.settled();
     if (!PRICES[model]) throw new BudgetError(`가격을 모르는 모델의 응답: ${model}`);
-    const created = u.cache_creation_input_tokens ?? 0;
-    const created1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
-    const read = u.cache_read_input_tokens ?? 0;
-    const price = tier(PRICES[model], u.input_tokens + created + read);
-    const cost = (u.input_tokens * price.input + (created - created1h) * price.input * 1.25 + created1h * price.input * 2
-      + read * (price.cacheRead ?? price.input * 0.1) + u.output_tokens * price.output) / 1e6;
+    const cost = apiCost(PRICES[model], u);
     this.spent += cost;
     return cost;
   }
@@ -117,8 +167,8 @@ export type AgentResult = {
   detail?: string;
   messages: Anthropic.MessageParam[];
   turns: { request: Anthropic.MessageCreateParamsNonStreaming; response?: Anthropic.Message; reserved: number; cost?: number }[];
-  /** 구독 CLI 대화(claude-cli.ts)의 대화 합계 사용량. CLI가 스스로 끝낸 대화에만 있다 */
-  usage?: { tokens: Anthropic.Usage; apiEquivalentUsd?: number };
+  /** 구독 CLI의 대화 합계 사용량. 최종 이벤트가 없거나 형식이 다르면 null */
+  usage?: SubscriptionUsage | null;
 };
 
 export async function runAgent(o: {

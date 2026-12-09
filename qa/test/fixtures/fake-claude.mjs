@@ -21,7 +21,6 @@ for (const [n, turn] of script.entries()) {
   const id = `msg_${n}`, usage = { input_tokens: 10, output_tokens: 5 };
   if (!Array.isArray(turn)) {
     out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'text', text: turn.text }], usage } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: turn.text });
     break;
   }
   // 실제 CLI처럼 내용 블록마다 assistant 이벤트를 따로 낸다(같은 메시지 ID).
@@ -33,3 +32,6 @@ for (const [n, turn] of script.entries()) {
   }
 }
 await client.close();
+const terminal = JSON.parse(process.env.FAKE_CLAUDE_RESULT ?? '{}');
+if (terminal.delayMs) await new Promise(resolve => setTimeout(resolve, terminal.delayMs));
+out({ type: 'result', subtype: 'success', is_error: false, result: '확인', usage: terminal.usage, total_cost_usd: 123 });

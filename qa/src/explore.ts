@@ -3,11 +3,11 @@ import { announce, emit, point, watch } from './live.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright';
+import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { StorageState } from './login.ts';
-import { ariaText, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
-import { deniedLink, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
+import { ariaText, escapeRegExp, parseSnapshot, toLocator, type AriaNode } from './browser.ts';
+import { deniedLink, isHistoryKey, openContext, pressKey, snapshot, resolveRef, resolveGroup, resolveText, resolvePosition, settle, stableOnReload, DESKTOP, MOBILE, VIEWPORTS, type Policy, type Viewport } from './browser.ts';
 import { autoFix, validate, validatePlan, shapeErrors, combineDraft, scenariosWithErrors, freeze, mergePlans, cloneScenarios, startTargetsElsewhere, READS, COMPARES, type Draft, type Observation, type ObservationBasis, type ObservationKind, type ObservationMeasurement, type ObservationOp, type ObservationStep, type Pinned, type Plan, type Question, type Requirement } from './plan.ts';
 import { rulesText } from './rules.ts';
 import { crawl, groupTemplates, pathOf, type SiteMap, type Template } from './sitemap.ts';
@@ -23,6 +23,8 @@ export const SYSTEM = `${readFileSync(new URL('../prompts/explore.md', import.me
 ## 일반 규칙 목록 (inferred 근거로 인용할 수 있는 규칙)
 
 ${rulesText()}`;
+const CONFIRM_SYSTEM = SYSTEM.split('\n').filter(line => !line.includes('read_guide')).join('\n')
+  + '\n확인 대화에서는 pin의 as 별칭만 같은 응답의 add_scenarios에서 쓸 수 있습니다. T 번호는 pin 결과를 보고 쓰세요.';
 /** 기능 유형별 점검 안내(read_guide). "## 유형" 절마다 하나. 필요한 유형만 대화에 들어가게 시스템 프롬프트에 넣지 않는다 */
 export const GUIDES: Record<string, string> = Object.fromEntries(readFileSync(new URL('../prompts/guides.md', import.meta.url), 'utf8')
   .split(/^## /m).slice(1).map(s => [s.slice(0, s.indexOf('\n')).trim(), s.slice(s.indexOf('\n') + 1).trim()]));
@@ -143,8 +145,8 @@ function pinFirst(tools: Tool[], recent: string[], steps: ObservationStep[]): To
   let turn: number | undefined, failed = false;
   return tools.map(t => ({ ...t, run: async (input, ctx) => {
     if (ctx && ctx.turnsLeft !== turn) { turn = ctx.turnsLeft; failed = false; recent.length = 0; }
-    if (ctx && failed && CHANGES_PAGE.has(t.def.name)) {
-      steps.push({ op: t.def.name as ObservationOp, uncertain: true });
+    if (ctx && failed && (CHANGES_PAGE.has(t.def.name) || t.def.name === 'replay_report')) {
+      if (CHANGES_PAGE.has(t.def.name)) steps.push({ op: t.def.name as ObservationOp, uncertain: true });
       return { text: '같은 응답의 앞선 pin이 실패해 이 행동은 하지 않았습니다. pin을 고친 뒤 다시 부르세요.', isError: true };
     }
     // 도구 실패는 오류 결과로도, 예외(runTool이 "도구 오류"로 바꿈)로도 온다.
@@ -250,7 +252,7 @@ export type Scope = { map: SiteMap; template: Template; url: string; nextScenari
 
 type Confirmation = NonNullable<Scope['confirm']>;
 
-/** 보고마다 화면 열기·snapshot·pin·검사 추가 4턴, 마지막 제출 1턴을 잡는다. 하한은 행동·재시도 시간을, 상한은 호출 비용을 제한한다. */
+/** 보고마다 재생 1턴과 pin·검사 추가 및 보완 3턴, 마지막 제출 1턴을 잡는다. 기존 10~20턴 상한으로 호출 비용을 제한한다. */
 export function confirmationTurns(notes: number): number {
   return Math.min(20, Math.max(10, 4 * notes + 1));
 }
@@ -362,12 +364,16 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         emit({ type: 'conversation', id: template.key, url, state: 'start', index, total: jobs.length, retry: job.retryOf !== undefined });
         await watch(page, template.key);
         const steps: ObservationStep[] = [];
-        try {
-          await page.goto(url);
-          steps.push({ op: 'navigate', url: page.url() });
-          part.urls.add(page.url());
-        } catch {
-          steps.push({ op: 'navigate', uncertain: true });
+        // 행동 기록이 있는 확인 대화에서는 재생이 시작 URL을 연다. 페이지를 두 번 열어 초기화 요청이 중복되는 것을 막는다.
+        if (!job.confirm?.observations.some(x => x.evidence?.steps?.length)) {
+          try {
+            const startViewport = page.viewportSize();
+            await page.goto(url);
+            steps.push({ op: 'navigate', url: page.url(), ...(url === page.url() ? {} : { requestedUrl: url }), ...(startViewport ? { startViewport } : {}) });
+            part.urls.add(page.url());
+          } catch {
+            steps.push({ op: 'navigate', uncertain: true });
+          }
         }
         // 동시에 시작한 대화는 S#·F#를 앞 대화의 제출 전에 정하므로, 대화마다 100개씩 번호 구간을 나눈다.
         // 구간을 넘는 ID는 제출에서 거부한다(완료 순서에 따라 어느 대화가 거부될지 달라지지 않게).
@@ -375,7 +381,8 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
           : Math.max(0, ...[...part.taken].filter(id => id.startsWith(prefix)).map(id => Number(id.slice(1)))) + 1;
         const held: Held = {};
         const log: Log = { tools: [], rejections: [] };
-        const tools = announce(logged(log, exploreTools(page, { ...o, storageState: state }, violations, single ? undefined : part, concurrency > 1 ? [index * 100 + 1, index * 100 + 100] : undefined, held, steps, u => part.urls.add(u), { id })), template.key, page);
+        const tools = announce(logged(log, exploreTools(page, { ...o, storageState: state }, violations, single ? undefined : part, concurrency > 1 ? [index * 100 + 1, index * 100 + 100] : undefined, held, steps, u => part.urls.add(u),
+          { id, confirm: job.confirm, blocked: guarded.blocked })), template.key, page);
         const retry = job.retryOf === undefined ? undefined : done[job.retryOf].result.turns.length;
         const group = job.group && job.group.length > 1 ? { templates: job.group, lines: groupLines(structure!, job.group, map), previous } : undefined;
         const user = taskMessage(o, single ? undefined : { map, template, url, nextScenario: next('S'), nextFeature: next('F'), retry, ...(group ? { group } : {}), ...(job.confirm ? { confirm: job.confirm } : {}) });
@@ -388,7 +395,8 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
           const free = o.budget.remainingUsd - (o.keepUsd ?? 0);
           return why && free >= 1 && !(o.deadline !== undefined && Date.now() > o.deadline) ? { turns: Math.max(4, Math.round(limit.maxTurns * 0.4)), why } : undefined;
         };
-        const result = await (o.agent ?? runAgent)({ send: o.send, model: o.model, system: SYSTEM, tools, user, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}),
+        const system = job.confirm ? CONFIRM_SYSTEM : SYSTEM;
+        const result = await (o.agent ?? runAgent)({ send: o.send, model: o.model, system, tools, user, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}),
           maxTurns: limit.maxTurns, status: held.status, ...(extend ? { extend } : {}) });
         if (result.stop === 'budget') stopped = '예산 소진';
         const collected = { id, observations: held.observations, issues: held.issues };
@@ -517,7 +525,7 @@ async function exploreSite(o: Parameters<typeof explore>[0]): Promise<ExploreRes
         confirm: job.confirm.observations.length, confirmationScenarios: ((result.result as Plan | undefined)?.scenarios ?? []).map(s => s.id),
         confirmationObservationIds: job.confirm.observations.flatMap(x => x.observationId ?? []),
       } : {}), url, stop: result.stop, ...(result.detail ? { detail: result.detail } : {}), turns: result.turns.length, planned: !!result.result,
-        ...(limit ? { maxTurns: limit.maxTurns, tier: limit.tier } : {}), ...(log ? log : {}), ...(result.usage ? { usage: result.usage } : {}) }
+        ...(limit ? { maxTurns: limit.maxTurns, tier: limit.tier } : {}), ...(log ? log : {}), ...(result.usage !== undefined ? { usage: result.usage } : {}) }
       : { template: job.template.key, ...keys(job), url, stop: 'not_attempted', detail: stopped, turns: 0, planned: false });
     const ran = done.filter(d => d.result);
     const plans = ran.flatMap(d => d.result.result ? [d.result.result as Plan] : []);
@@ -686,14 +694,16 @@ export function taskMessage(o: Task, scope?: Scope): string {
       ...scope.confirm.observations.map(observation => {
         const { page, observationId, occurrence, note, evidence } = observation;
         const steps = evidence?.steps ?? [];
-        const start = steps.findLast(s => !s.uncertain && s.op === 'restart') ?? steps.find(s => !s.uncertain && s.op === 'navigate');
-        return `- ${JSON.stringify({ observationId, start: start && !start.uncertain ? start.url : page, occurrence, note,
+        const start = steps[0];
+        return `- ${JSON.stringify({ observationId, start: start && !start.uncertain ? start.requestedUrl ?? start.url : page, occurrence, note,
           quote: evidence?.quote, expected: evidence?.expected, basis: evidence?.basis, excerpt: evidence?.excerpt,
           measurement: evidence?.measurement, steps })}`;
       }),
-      '보고마다 원래 시작 URL과 로그인·화면 크기로 같은 행동을 다시 수행하세요. 결과를 읽을 요소를 값과 별개로 pin하고 요구사항·화면 안내·두 읽기 비교·등록 일반 규칙을 근거로 add_scenarios에 검사를 추가하세요.',
+      '보고마다 replay_report에 관찰 ID를 넣어 원래 시작 URL·로그인·화면 크기로 이동하세요. 재생 결과의 ref로 결과를 읽을 요소를 값과 별개로 pin하고, 같은 응답에서 add_scenarios까지 부르세요. pin에 새 as 별칭(P1 등)을 주고 계획의 target에 그 별칭을 쓰세요. 재생 결과에 나온 행동의 replay:N도 pin할 수 있습니다.',
+      '입력 검증은 독립된 입력 제약과 오류 안내·진행 여부, 계산은 요구사항이나 앞서 읽은 값과 연산 규칙을 근거로 비교하세요.',
+      '이동·반영은 출발 상태와 도착 URL·결과를 비교하세요. 재생은 화면을 맞추는 기능입니다. 중단됐거나 기준이 부족하면 재생만으로 결함으로 판단하지 마세요.',
       ...(scope.confirm.planned.length ? [`이미 계획한 검사: ${scope.confirm.planned.slice(0, 40).join(' / ')}`] : []),
-      '검사를 만들 수 없으면 이유를 observations에 적고 submit_plan으로 마치세요.',
+      '재생 기록이 없으면 화면을 직접 확인하세요. 검사를 만들 수 없으면 이유를 observations에 적고 submit_plan으로 마치세요.',
       `허용 origin: ${o.policy.origins.join(', ')} (쓰기 요청 ${o.policy.allowWrites ? '허용' : '차단'})`,
       ...o.requirements.map(r => `- ${r.id}: ${r.text}`),
     ].join('\n');
@@ -741,7 +751,7 @@ export function taskMessage(o: Task, scope?: Scope): string {
 /** held.partial: 대화가 계획 없이 끝났을 때(턴·예산) 받아 둔 시나리오로 만든 계획. 끝내지 못한 기능·요구사항은 미계획에 이유와 함께 둔다. */
 export function exploreTools(page: Page, o: Task, violations: string[], part?: Part, idRange?: [number, number], held: Held = {},
   steps: ObservationStep[] = [], onUrl = (url: string) => { part?.urls.add(url); },
-  context?: { id: string }): Tool[] {
+  context?: { id: string; confirm?: Confirmation; blocked?: string[] }): Tool[] {
   const resources = resourceMonitor(page);
   const pinned = new Map<string, Pinned>();
   // 탐색 중 본 snapshot 텍스트. constraint(화면 안내) 인용이 실제로 화면에 있었는지 확인한다.
@@ -806,11 +816,14 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
   };
   const nextTarget =() => part ? `T${part.next.T++}` : `T${pinned.size + 1}`;
   const recentPins: string[] = [];
-  return pinFirst([...browserTools(page, o.policy, pinned, violations, seen, nextTarget, onUrl, steps, o.storageState), {
+  const aliases = new Map<string, string | undefined>();
+  const confirm = context?.confirm;
+  return pinFirst([...browserTools(page, o.policy, pinned, violations, seen, nextTarget, onUrl, steps, o.storageState,
+    confirm && { observations: confirm.observations, aliases, blocked: context?.blocked }), ...(!confirm ? [{
     def: { name: 'read_guide', strict: true, description: `기능 유형별 점검 안내(무엇을 시도하고 어떤 규칙·형식으로 검사할지)를 읽는다. 그 유형의 기능을 처음 만났을 때 한 번 읽는다. form 입력 폼, list 목록·필터·정렬·페이지 넘김, navigation 이동·링크, dialog 메뉴·모달·탭, flow 여러 화면에 걸친 결과, calc 조건·입력에 따라 계산되는 결과(요금·한도·할인)`,
       input_schema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { enum: Object.keys(GUIDES) } } } },
     run: async ({ kind }: { kind: string }) => GUIDES[kind] ? { text: GUIDES[kind] } : { text: `알 수 없는 유형: ${kind}`, isError: true },
-  }, {
+  } satisfies Tool] : []), {
     def: { name: 'ask_user', strict: true, description: '정답이 업무 규칙에 달려 있고 화면만으로 알 수 없을 때 사용자에게 질문을 남긴다. 답을 기다리지 말고 다른 기능을 계속 탐색한다.',
       input_schema: { type: 'object', additionalProperties: false, required: ['question', 'options'], properties: {
         question: { type: 'string' }, options: { type: 'array', items: { type: 'string' }, description: '선택지 2개 이상' },
@@ -973,6 +986,17 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       // 형식이 깨진 제출은 합치지 않는다(합친 뒤에는 어느 제출의 형식 오류인지 가를 수 없다).
       const shape = shapeErrors(submitted);
       if (shape.length) return { text: `계획을 고쳐서 다시 제출하세요:\n- ${shape.join('\n- ')}`, isError: true };
+      if (confirm) {
+        submitted.scenarios = structuredClone(submitted.scenarios);
+        for (const s of submitted.scenarios) {
+          for (const x of [...s.steps, ...s.checks]) {
+            if (!x.target || !/^P\d+$/.test(x.target)) continue;
+            const id = aliases.get(x.target);
+            if (!id) return { text: `${x.target} 대상의 pin이 완료되지 않았습니다.`, isError: true };
+            x.target = id;
+          }
+        }
+      }
       if (submitted.observations) submitted.observations = submitted.observations.map(({ page, note }) => scoredObservation({ page, note }));
       if (held.make && (withdraw.some(id => held.ids?.includes(id)) || (submitted.scenarios ?? []).some(s => held.ids?.includes(s.id)))) { held.make = undefined; held.ids = undefined; }
       const unknown = withdraw.filter(id => !accepted?.scenarios.some(s => s.id === id));
@@ -1049,7 +1073,7 @@ export function exploreTools(page: Page, o: Task, violations: string[], part?: P
       const pending = [...nexts].map(([f, t]) => `${f}: ${t.join('; ')}`);
       const thin = shallow(depthOf(draft, pinned));
       const deep = !!o.reviewEarly && (pending.length > 0 || thin.length > 0);
-      if (!reviewed && ctx && ctx.turnsLeft >= 3 && (early || formatGap || deep)) {
+      if (!confirm && !reviewed && ctx && ctx.turnsLeft >= 3 && (early || formatGap || deep)) {
         reviewed = true;
         accepted = draft;
         const used = new Set(startTargetsElsewhere(draft, pinned).map(x => `${x.id} ${x.url}`));
@@ -1187,8 +1211,32 @@ export function collapseSeen(text: string, sent: Set<string>, minLines = 6, unch
   return out.join('\n');
 }
 
+type RecordedStep = Extract<ObservationStep, { url: string }>;
+const TARGET_ACTIONS = ['click', 'fill', 'select'] as const;
+type TargetAction = typeof TARGET_ACTIONS[number];
+const hasTarget = (op: ObservationOp): op is TargetAction => TARGET_ACTIONS.some(action => action === op);
+const namedActionTarget = (step: RecordedStep) => ({ role: step.targetRole!, name: `^${escapeRegExp(step.target!)}$` });
+
+/** 현재 화면을 열기 전에 기록 자체에서 단정할 수 있는 재생 중단 사유다. */
+export function replayActionProblem(step: ObservationStep): string | undefined {
+  if (!step || step.uncertain || !CHANGES_PAGE.has(step.op) || typeof step.url !== 'string' || !step.url)
+    return '실행 여부 또는 행동이 불명확한 기록';
+  if ([step.value, step.target, step.targetRole, step.requestedUrl].some(x => x !== undefined && typeof x !== 'string'))
+    return '행동에 필요한 값이 불명확한 기록';
+  if ([step.value, step.target, step.url, step.requestedUrl].some(x => x?.includes(PASSWORD_MASK))) return '마스크된 값이 있는 기록';
+  if (hasTarget(step.op) && (step.ambiguousTarget || !step.target?.trim() || !step.targetRole?.trim())) return '원래 대상의 이름 또는 역할이 불명확한 기록';
+  if (((step.op === 'fill' || step.op === 'select') && typeof step.value !== 'string') ||
+      (step.op === 'press' && !step.value?.trim()) ||
+      (step.op === 'viewport' && step.value !== 'desktop' && step.value !== 'mobile')) return '행동에 필요한 값이 불명확한 기록';
+  if (step.op === 'press') {
+    if (isHistoryKey(step.value!)) return '원래 탭의 브라우저 방문 기록을 확인할 수 없음';
+    if (step.ambiguousTarget || !step.target?.trim() || !step.targetRole?.trim()) return '원래 키 입력의 포커스가 불명확한 기록';
+  }
+}
+
 function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, violations: string[], seen: string[],
-  nextTarget: () => string, onUrl: (url: string) => void, steps: ObservationStep[], initial?: StorageState): Tool[] {
+  nextTarget: () => string, onUrl: (url: string) => void, steps: ObservationStep[], initial?: StorageState,
+  confirm?: { observations: Observation[]; aliases: Map<string, string | undefined>; blocked?: string[] }): Tool[] {
   // 이 대화에서 모델에게 보낸 snapshot 하위 트리(collapseSeen).
   const sent = new Set<string>();
   // 우리 정책이 막은 앱 자신의 요청(금지 주소·쓰기 차단). 알리지 않으면 앱이 띄운 "실패" 알림을 앱 결함으로 읽는다
@@ -1210,6 +1258,8 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   };
   // 마지막 이동 뒤 행동이 없으면 지금 화면은 URL만으로 다시 만들 수 있으므로, pin한 대상이 새로 열어도 있는지 확인한다.
   let acted = false;
+  let replaying = false;
+  const actionPins = new Map<string, Pinned>();
   // 화면 상태: URL, 포커스된 요소, ai 모드 접근성 트리. settle도 같은 모드로 찍으므로 모델이 받은 ref 표를 바꾸지 않는다.
   type State = { key: string; tree: string; url: string };
   const read = async (ref?: string, depth?: number) => (await exploreSnapshot(page, ref, depth)).lines.join('\n');
@@ -1219,6 +1269,7 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
     // 입력값만 바뀌어도 정체로 세지 않는다. 원문 비교 키는 대화나 보고서로 보내지 않는다.
     return { tree, url: page.url(), key: `${page.url()}\n${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? '').catch(() => '')}\n${screen?.raw ?? ''}` };
   };
+  const beforeAction = () => replaying ? undefined : state();
   // constraint 인용은 모델에게 실제로 보여 준 텍스트로만 확인하므로 보여 준 snapshot을 seen에 남긴다.
   const shown = (text: string) => { seen.push(text); return text; };
   /** 상한 안으로 줄인 snapshot. 페이지 전체는 같은 화면 접기를 거친다(unchanged: 행동 전과 같은 하위 트리도 접는다). 영역 snapshot은 접지 않는다(펼치기 포함). */
@@ -1234,12 +1285,18 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   let still = 0;
   // 행동 뒤에는 바뀐 화면을 함께 돌려준다. "클릭함"만 주면 모델은 바뀐 화면을 보려고 한 턴을 더 쓰고(Maison 11/14: 클릭 직후 snapshot 770번),
   // 그사이 다시 그려진 요소의 옛 ref를 써서 실패했다(집터 11/16: 옛 ref 오류 61번). 행동 전과 같은 영역은 접어 크기를 줄인다.
-  const after = async (what: string, before: State, step: Omit<Extract<ObservationStep, { url: string }>, 'url'>): Promise<ToolOutcome> => {
-    await settle(page, SETTLE_TIMEOUT);
+  const after = async (what: string, before: State | undefined, step: Omit<RecordedStep, 'url'>): Promise<ToolOutcome> => {
+    const ready = await settle(page, SETTLE_TIMEOUT);
     onUrl(page.url());
+    const mine = [...new Set(ours.splice(0))];
+    if (!before) {
+      const reason = mine.length ? `테스트 정책이 막은 앱 요청: ${mine.slice(0, 5).join(', ')}`
+        : !ready ? '다음 행동에 필요한 화면 준비 상태를 확인하지 못함' : undefined;
+      steps.push(reason ? { op: step.op, uncertain: true } : { ...step, url: page.url() });
+      return reason ? { text: reason, isError: true } : { text: '' };
+    }
     const now = await state();
     still = now.key === before.key ? still + 1 : 0;
-    const mine = [...new Set(ours.splice(0))];
     let screen = '';
     if (!still) {
       // 같은 화면 안의 변화는 바뀐 요소만 보낸다. 다른 페이지로 갔거나 화면 대부분이 다시 그려졌으면 전체(접은 상태)를 보낸다.
@@ -1264,17 +1321,22 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
   const ref = { type: 'string', description: 'snapshot의 ref (예: e12)' } as const;
   const viewportNow = (): Viewport => page.viewportSize()?.width === MOBILE.width ? 'mobile' : 'desktop';
   // 화면 중계가 꺼져도 행동 전에 ref의 접근성 이름을 읽는다. 입력칸 종류나 이름을 읽지 못하면 값은 가린다.
-  const describeAction = async (ref: string, value?: string): Promise<Pick<Extract<ObservationStep, { url: string }>, 'target' | 'targetRole' | 'ambiguousTarget' | 'value'>> => {
-    const loc = page.getByRef(ref);
+  const describeAction = async (loc: Locator, ref?: string, value?: string): Promise<Pick<RecordedStep, 'target' | 'targetRole' | 'ambiguousTarget' | 'value'>> => {
     const nodes = await loc.ariaSnapshotJSON({ mode: 'ai', depth: 1, timeout: ACTION_TIMEOUT }).catch(() => []) as AriaNode[];
-    const node = parseSnapshot(nodes).get(ref);
+    const byRef = parseSnapshot(nodes);
+    const node = ref ? byRef.get(ref) : byRef.size === 1 ? byRef.values().next().value : undefined;
     const target = node?.name || node?.role;
     const targetRole = node?.role;
     if (value !== undefined) {
       const type = await loc.evaluate(el => el instanceof HTMLInputElement ? el.type : '', undefined, { timeout: ACTION_TIMEOUT }).catch(() => undefined);
       if (type === undefined || !node || type === 'password' || PASSWORD_NAME.test(node.name ?? '')) return { target, targetRole, value: PASSWORD_MASK };
     }
-    const unique = !!node?.name && await page.getByRole(node.role as Parameters<Page['getByRole']>[0], { name: node.name, exact: true })
+    // 이름과 역할만 저장하는 계약으로는 프레임 안 대상과 본문의 동명 대상을 구분할 수 없다.
+    const mainFrame = !!node?.name && await loc.evaluate(el => {
+      const window = el.ownerDocument.defaultView;
+      return !!window && window === window.top;
+    }, undefined, { timeout: ACTION_TIMEOUT }).catch(() => false);
+    const unique = mainFrame && await page.getByRole(node!.role as Parameters<Page['getByRole']>[0], { name: node!.name, exact: true })
       .count().then(count => count === 1, () => false);
     return { target, targetRole, ...(unique ? {} : { ambiguousTarget: true }), ...(value === undefined ? {} : { value }) };
   };
@@ -1296,69 +1358,163 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
     },
   });
 
+  async function navigate(url: string, restart = false) {
+    const href = allowedUrl(url);
+    const before = await beforeAction();
+    if (restart) {
+      // setStorageState는 쿠키·로컬 저장소·IndexedDB를 지우고 다시 넣는다. sessionStorage는 현재 origin 것을 지운다.
+      await page.evaluate(() => sessionStorage.clear()).catch(() => {});
+      await page.context().setStorageState((initial ?? { cookies: [], origins: [] }) as Parameters<BrowserContext['setStorageState']>[0]);
+    }
+    await page.goto(href);
+    acted = false;
+    return after(restart ? '처음 상태로 되돌리고 이동함' : '이동함', before, { op: restart ? 'restart' : 'navigate',
+      ...(href === page.url() ? {} : { requestedUrl: href }),
+      ...(restart ? { note: '브라우저 상태만 되돌립니다. 서버 상태 초기화는 별도입니다.' } : {}) });
+  }
+
+  async function act(op: TargetAction, loc: Locator, ref?: string, value?: string, recorded?: RecordedStep) {
+    if (op === 'click') {
+      const denied = await deniedLink(loc, policy);
+      if (denied) throw new Error(`앱 설정에서 금지한 주소라 누르지 않음(로그인 상태를 끊는 주소): ${denied}. 이 행동은 계획에도 넣지 마세요`);
+    }
+    acted = true;
+    const before = await beforeAction();
+    const target = recorded ? { target: recorded.target, targetRole: recorded.targetRole, ...(value !== undefined ? { value } : {}) }
+      : await describeAction(loc, ref, value);
+    await point(page, loc, op, target.value);
+    if (op === 'click') await loc.click({ timeout: ACTION_TIMEOUT });
+    else if (op === 'fill') await loc.fill(value!, { timeout: ACTION_TIMEOUT });
+    else await loc.selectOption({ label: value }, { timeout: ACTION_TIMEOUT });
+    const what = { click: `${ref} 클릭함`, fill: `${ref}에 입력함`, select: `${ref}에서 선택함` }[op];
+    return after(what, before, { op, ...target });
+  }
+
+  async function press(key: string, recorded?: RecordedStep) {
+    const focus = page.locator(':focus');
+    const loc = recorded && toLocator(page, namedActionTarget(recorded));
+    if (loc && (await loc.count() !== 1 || await focus.and(loc).count() !== 1))
+      return { text: '현재 키 입력의 포커스가 원래 기록과 다르거나 대상을 유일하게 찾지 못함', isError: true };
+    // 비밀번호 칸에서 누른 문자 키도 입력값이므로 가린다. 이동·삭제 키는 재현 절차에 남긴다.
+    const secret = !NON_TEXT_KEY.test(key) && await focus.and(passwordFields(page)).count().then(n => n > 0, () => true);
+    if (replaying && secret) return { text: '현재 비밀번호 칸에 문자 키를 입력하지 않음', isError: true };
+    acted = true;
+    const before = await beforeAction();
+    const target = recorded ? { target: recorded.target, targetRole: recorded.targetRole }
+      : !secret && !isHistoryKey(key) && await focus.count() === 1 ? await describeAction(focus) : {};
+    const value = secret ? PASSWORD_MASK : key;
+    await point(page, undefined, 'press', value);
+    if (loc) await loc.press(key, { timeout: ACTION_TIMEOUT });
+    else await pressKey(page, key, ACTION_TIMEOUT);
+    return after(`${value} 누름`, before, { op: 'press', ...target, value });
+  }
+
+  async function viewport(size: Viewport) {
+    const before = await beforeAction();
+    await page.setViewportSize(VIEWPORTS[size]);
+    return after(`화면 크기 ${size}`, before, { op: 'viewport', value: size });
+  }
+
+  async function replayReport(observationId: string): Promise<ToolOutcome> {
+    actionPins.clear();
+    const report = confirm?.observations.find(o => o.observationId === observationId);
+    if (!observationId || !report) return { text: '이 확인 대화에 배정된 관찰 ID를 쓰세요.', isError: true };
+    const history = report.evidence?.steps ?? [];
+    const first = history[0];
+    if (!first || first.uncertain || !['navigate', 'restart'].includes(first.op) || !report.occurrence?.viewport)
+      return { text: '재생 0단계: 원래 시작 URL·로그인·화면 크기의 기록이 없습니다.', isError: true };
+    if (report.occurrence.login !== (initial ? 'authenticated' : 'anonymous'))
+      return { text: '재생 0단계: 원래 대화와 로그인 조건이 다릅니다.', isError: true };
+
+    ours.length = 0;
+    still = 0;
+    let completed = 0;
+    let reason: string | undefined;
+    replaying = true;
+    try {
+      await page.setViewportSize(first.startViewport ?? DESKTOP);
+      for (let i = 0; i < history.length; i++) {
+        const step = history[i];
+        reason = replayActionProblem(step);
+        if (reason || step.uncertain) break;
+        const beforeSteps = steps.length;
+        const beforeViolations = violations.length;
+        const beforeBlocked = confirm?.blocked?.length ?? 0;
+        let out: ToolOutcome;
+        let pin: Pinned | undefined;
+        try {
+          if (step.op === 'navigate' || step.op === 'restart') {
+            const url = step.requestedUrl ?? step.url;
+            out = await navigate(url, i === 0 || step.op === 'restart');
+          } else if (step.op === 'viewport') out = await viewport(step.value as Viewport);
+          else if (step.op === 'press') out = await press(step.value!, step);
+          else if (hasTarget(step.op)) {
+            const target = namedActionTarget(step);
+            const loc = toLocator(page, target);
+            const count = await loc.count();
+            if (count !== 1) { reason = `현재 화면에서 같은 이름·역할의 대상이 ${count}개`; break; }
+            if (step.op !== 'click' && await loc.and(passwordFields(page)).count()) {
+              reason = '현재 대상이 비밀번호 칸이라 값을 입력하지 않음'; break;
+            }
+            if (step.op === 'select' && await loc.evaluate((el, label) => el instanceof HTMLSelectElement
+              ? Array.from(el.options).filter(option => option.label === label).length : 0, step.value, { timeout: ACTION_TIMEOUT }) !== 1) {
+              reason = '현재 화면에서 선택 옵션을 유일하게 찾지 못함'; break;
+            }
+            pin = { target, group: false, url: page.url(), viewport: viewportNow(), pinnedAt: steps.length };
+            out = await act(step.op, loc, undefined, step.value, step);
+          } else { reason = '지원하지 않는 행동'; break; }
+        } catch (e) {
+          const blocked = ours.splice(0);
+          reason = blocked.length ? `테스트 정책이 막은 앱 요청: ${blocked.slice(0, 5).join(', ')}`
+            : /금지한 주소|허용되지 않은 origin/.test(String((e as Error).message)) ? '테스트 정책이 막은 주소'
+            : '행동을 끝냈는지 확인하지 못함';
+          steps.push({ op: step.op, uncertain: true });
+          break;
+        }
+        const blockedSocket = confirm?.blocked?.slice(beforeBlocked).some(entry => entry.startsWith('WS ') &&
+          policy.origins.includes(new URL(entry.slice(3).replace(/^ws/, 'http')).origin));
+        reason = blockedSocket ? '테스트 정책이 막은 앱 요청: WebSocket (쓰기 차단)'
+          : out.isError ? out.text : violations.length > beforeViolations ? '이동 중 정책 위반'
+          : page.url() !== step.url ? '기록과 다른 URL에 도착함' : undefined;
+        if (reason) {
+          if (steps.length > beforeSteps) steps[steps.length - 1] = { op: step.op, uncertain: true };
+          break;
+        }
+        if (pin) actionPins.set(`replay:${i + 1}`, pin);
+        completed++;
+      }
+    } catch { reason = '원래 화면 크기를 설정하지 못함'; }
+    finally { replaying = false; }
+    const size = page.viewportSize();
+    if (!reason && page.url() !== report.occurrence.url) reason = '원래 보고와 다른 URL에 도착함';
+    if (!reason && (size?.width !== report.occurrence.viewport.width || size?.height !== report.occurrence.viewport.height))
+      reason = '기록과 다른 화면 크기';
+    sent.clear();
+    const screen = await fit(undefined, SNAPSHOT_CHARS).then(shown, () => '(현재 화면을 읽지 못함)');
+    return { text: [`재생 ${completed}/${history.length}단계 성공`,
+      ...(reason ? [`중단(${Math.min(completed + 1, history.length)}번): ${reason}`] : []),
+      ...(actionPins.size ? [`pin할 수 있는 행동 대상: ${[...actionPins].map(([ref, p]) => `${ref} ${JSON.stringify(p.target)}`).join(', ')}`] : []),
+      `현재 화면 snapshot:\n${screen}`].join('\n'), ...(reason ? { isError: true } : {}) };
+  }
+
   return [
     tool('snapshot', '현재 페이지(또는 ref 영역)의 접근성 트리를 ref와 함께 읽는다.', { ref: { ...ref, description: '생략하면 페이지 전체' } }, [],
       async ({ ref }) => {
         return shown(await fit(ref, SNAPSHOT_CHARS)) + resourceMonitor(page).guidance();
       }),
-    tool('navigate', '허용 origin 안의 URL로 이동한다.', { url: { type: 'string' } }, ['url'], async ({ url }) => {
-      const href = allowedUrl(url);
-      const before = await state();
-      await page.goto(href);
-      acted = false;
-      return after('이동함', before, { op: 'navigate' });
-    }),
+    tool('navigate', '허용 origin 안의 URL로 이동한다.', { url: { type: 'string' } }, ['url'], ({ url }) => navigate(url)),
     // 탐색 중 로그인·가입·담기로 바뀐 브라우저 상태는 되돌릴 길이 없었다(로그아웃은 금지 주소일 수 있다). 실행의 시나리오 시작 상태와 같은 상태로 돌린다.
     tool('restart', '브라우저 상태(쿠키·저장소·로그인 여부)를 이 대화를 시작할 때로 되돌리고 URL을 연다. 실행 시나리오도 이 상태에서 시작한다. '
       + '로그인·가입·담기처럼 상태를 바꾼 뒤 처음 상태의 화면(로그인 폼, 빈 장바구니 등)을 다시 보고 pin할 때 쓴다. 서버에 저장된 데이터는 되돌리지 않는다.',
-      { url: { type: 'string' } }, ['url'], async ({ url }) => {
-        const href = allowedUrl(url);
-        const before = await state();
-        // setStorageState는 쿠키·로컬 저장소·IndexedDB를 지우고 다시 넣는다. 탭 단위인 sessionStorage는 지금 페이지의 origin 것만 지운다.
-        // shortcut: 다른 origin의 sessionStorage는 남는다. 허용 origin이 여럿인 앱에서 문제가 보이면 origin마다 열어 지운다.
-        await page.evaluate(() => sessionStorage.clear()).catch(() => {});
-        await page.context().setStorageState((initial ?? { cookies: [], origins: [] }) as Parameters<BrowserContext['setStorageState']>[0]);
-        await page.goto(href);
-        acted = false;
-        return after('처음 상태로 되돌리고 이동함', before, { op: 'restart', note: '브라우저 상태만 되돌립니다. 서버 상태 초기화는 별도입니다.' });
-      }),
-    tool('click', '요소를 클릭한다.', { ref }, ['ref'], async ({ ref }) => {
-      const denied = await deniedLink(page.getByRef(ref), policy);
-      if (denied) throw new Error(`앱 설정에서 금지한 주소라 누르지 않음(로그인 상태를 끊는 주소): ${denied}. 이 행동은 계획에도 넣지 마세요`);
-      acted = true;
-      const before = await state();
-      const target = await describeAction(ref);
-      await point(page, page.getByRef(ref), 'click');
-      await page.getByRef(ref).click({ timeout: ACTION_TIMEOUT });
-      return after(`${ref} 클릭함`, before, { op: 'click', ...target });
-    }),
-    tool('fill', '입력칸에 값을 채운다.', { ref, value: { type: 'string' } }, ['ref', 'value'], async ({ ref, value }) => {
-      acted = true;
-      const before = await state();
-      const target = await describeAction(ref, value);
-      await point(page, page.getByRef(ref), 'fill', target.value);
-      await page.getByRef(ref).fill(value, { timeout: ACTION_TIMEOUT });
-      return after(`${ref}에 입력함`, before, { op: 'fill', ...target });
-    }),
+      { url: { type: 'string' } }, ['url'], ({ url }) => navigate(url, true)),
+    tool('click', '요소를 클릭한다.', { ref }, ['ref'],
+      ({ ref }) => act('click', page.getByRef(ref), ref)),
+    tool('fill', '입력칸에 값을 채운다.', { ref, value: { type: 'string' } }, ['ref', 'value'],
+      ({ ref, value }) => act('fill', page.getByRef(ref), ref, value)),
     tool('select', '선택 상자에서 옵션을 고른다.', { ref, value: { type: 'string', description: '옵션 라벨' } }, ['ref', 'value'],
-      async ({ ref, value }) => {
-        acted = true;
-        const before = await state();
-        const target = await describeAction(ref, value);
-        await point(page, page.getByRef(ref), 'select', target.value);
-        await page.getByRef(ref).selectOption({ label: value }, { timeout: ACTION_TIMEOUT });
-        return after(`${ref}에서 선택함`, before, { op: 'select', ...target });
-      }),
-    tool('press', '키를 누른다 (예: Enter, Escape, Tab). 브라우저 뒤로·앞으로 가기는 대상 없이 Alt+ArrowLeft·Alt+ArrowRight.', { key: { type: 'string' } }, ['key'], async ({ key }) => {
-      acted = true;
-      const before = await state();
-      // 비밀번호 칸에서 누른 문자 키도 입력값이므로 가린다. 이동·삭제 키는 재현 절차에 남긴다.
-      const secret = !NON_TEXT_KEY.test(key) && await page.locator(':focus').and(passwordFields(page)).count().then(n => n > 0, () => true);
-      const value = secret ? PASSWORD_MASK : key;
-      await point(page, undefined, 'press', value);
-      await pressKey(page, key, ACTION_TIMEOUT);
-      return after(`${value} 누름`, before, { op: 'press', value });
-    }),
+      ({ ref, value }) => act('select', page.getByRef(ref), ref, value)),
+    tool('press', '키를 누른다 (예: Enter, Escape, Tab). 브라우저 뒤로·앞으로 가기는 대상 없이 Alt+ArrowLeft·Alt+ArrowRight.', { key: { type: 'string' } }, ['key'],
+      ({ key }) => press(key)),
     // 접근성 트리로는 겹침·잘림이 보이지 않는다. 시각 검사(read visual)를 계획할 근거를 보려고 지금 보이는 영역만 찍는다.
     tool('screenshot', '지금 보이는 화면을 이미지로 본다. 겹침·잘림처럼 접근성 트리로 알 수 없는 화면 상태를 확인할 때만 쓴다(이미지는 비용이 크다).', {}, [],
       async () => {
@@ -1366,19 +1522,34 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
         return { text: `현재 URL: ${page.url()}, 화면 크기 ${JSON.stringify(page.viewportSize())}\n${maskGuidance(maskBoxes)}`, image: image.toString('base64') };
       }),
     tool('viewport', `화면 크기를 바꾼다. desktop ${DESKTOP.width}×${DESKTOP.height}, mobile ${MOBILE.width}×${MOBILE.height}. 모바일 전용 검사(접힌 메뉴·모달·버튼 접근)를 볼 때 쓴다.`,
-      { size: { enum: ['desktop', 'mobile'] } }, ['size'], async ({ size }: { size: Viewport }) => {
-        const before = await state();
-        await page.setViewportSize(VIEWPORTS[size]);
-        return after(`화면 크기 ${size}`, before, { op: 'viewport', value: size });
-      }),
+      { size: { enum: ['desktop', 'mobile'] } }, ['size'], ({ size }: { size: Viewport }) => viewport(size)),
+    ...(confirm ? [tool('replay_report', '관찰 ID의 원래 시작 상태를 열고 기록된 행동을 순서대로 재생한다. 현재 화면 snapshot, 성공한 단계, 중단 사유를 돌려준다. 화면과 상태를 맞추는 용도다.',
+      { observationId: { type: 'string' } }, ['observationId'], ({ observationId }) => replayReport(observationId))] : []),
     tool('pin', '계획에 쓸 요소를 고정하고 대상 ID(T1 등)를 받는다. pin만 하는 응답을 따로 쓰지 말고 다른 pin·이어서 할 행동(click·fill 등)과 같은 응답에서 행동보다 먼저 부른다(적은 순서대로 실행되고, pin이 실패하면 뒤 행동은 하지 않는다). 받은 대상 ID는 결과를 본 뒤에 계획에 쓴다(같은 응답의 add_scenarios에서 짐작해 쓰지 않는다).개수를 세거나 항목들을 읽을 요소는 group=true. '
       + 'ref가 없는 텍스트(예: "- text: 합계 100원")는 그 줄을 담은 요소의 ref와 text로 고정한다. '
       + '새로고침마다 바뀌는 목록(추천 등)의 요소는 position=true로 이름 대신 순서로 고정한다. '
-      + '카드·링크를 눌러 연 페이지의 주 제목(h1)처럼 열린 페이지마다 글자가 바뀌는 제목도 position=true로 고정하면 글자와 무관하게 "페이지 주 제목"을 읽는다.',
+      + '카드·링크를 눌러 연 페이지의 주 제목(h1)처럼 열린 페이지마다 글자가 바뀌는 제목도 position=true로 고정하면 글자와 무관하게 "페이지 주 제목"을 읽는다.'
+      + (confirm ? ' 확인 대화에서는 as에 새 P번호를 정하고, 같은 응답의 add_scenarios target에 이 별칭을 쓸 수 있다. 가장 최근 재생 결과에 표시된 replay:N은 개별 행동 대상으로 고정할 수 있다.' : ''),
       { ref, group: { type: 'boolean' }, text: { type: 'string', description: 'ref 요소 안의 텍스트 (선택)' },
-        position: { type: 'boolean', description: '이름 대신 라벨 영역 안 순서로 고정 (선택)' } }, ['ref', 'group'],
-      async ({ ref, group, text, position }) => {
+        position: { type: 'boolean', description: '이름 대신 라벨 영역 안 순서로 고정 (선택)' },
+        ...(confirm ? { as: { type: 'string', description: '이 대화에서 처음 쓰는 별칭 (예: P1)' } } : {}) }, ['ref', 'group'],
+      async ({ ref, group, text, position, as }) => {
         if ([text !== undefined, group, position].filter(Boolean).length > 1) throw new Error('text·group·position은 함께 쓸 수 없음');
+        const aliases = confirm?.aliases;
+        if (aliases && as !== undefined) {
+          if (typeof as !== 'string' || !/^P\d+$/.test(as)) throw new Error('as는 P 뒤에 숫자를 쓰세요');
+          const used = aliases.has(as);
+          aliases.set(as, undefined);
+          if (used) throw new Error(`${as}는 이미 썼습니다. 새 별칭으로 고정하세요.`);
+        }
+        if (confirm && typeof ref === 'string' && ref.startsWith('replay:')) {
+          const pin = actionPins.get(ref);
+          if (!pin || group || text !== undefined || position) throw new Error('가장 최근 재생에 성공한 개별 행동의 ref만 고정할 수 있음');
+          const id = nextTarget();
+          pinned.set(id, pin);
+          if (as !== undefined) confirm.aliases.set(as, id);
+          return `${id} = ${JSON.stringify(pin.target)}${as !== undefined ? ` (${as})` : ''}`;
+        }
         const r = text !== undefined ? await resolveText(page, ref, text) : group ? await resolveGroup(page, ref)
           : position ? await resolvePosition(page, ref) : await resolveRef(page, ref);
         if (!r.ok) throw new Error(`${ref}를 고정할 수 없음: ${REASONS[r.reason]}`);
@@ -1395,7 +1566,8 @@ function browserTools(page: Page, policy: Policy, pinned: Map<string, Pinned>, v
           return group ? JSON.stringify(await Promise.all((await loc.all()).map(one))) : (await loc.count()) === 1 ? await one(loc) : undefined;
         })().catch(() => undefined);
         pinned.set(id, { target: r.target, group, url: page.url(), pinnedAt: steps.length, ...(vp === 'mobile' ? { viewport: vp } : {}), ...(sample === undefined ? {} : { sample }) });
-        return `${id} = ${JSON.stringify(r.target)}`;
+        if (aliases && as !== undefined) aliases.set(as, id);
+        return `${id} = ${JSON.stringify(r.target)}${aliases && as !== undefined ? ` (${as})` : ''}`;
       }),
   ];
 }

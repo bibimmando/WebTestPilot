@@ -20,6 +20,7 @@ import { lostReturnLinks, pathOf } from './sitemap.ts';
 import { covers, maskPasswordLines } from './explore.ts';
 import { siteStructure } from './structure.ts';
 import { ruleOf } from './rules.ts';
+import type { SubscriptionSummary } from './agent.ts';
 
 import type { ShotGeometry } from './geometry.ts';
 
@@ -206,7 +207,7 @@ export type Report = {
     scope: { writes: string; login: string; reset: string };
     models?: { plan?: string; triage?: string };
     /** 토큰 사용량 기준 추정이며 청구서가 아니다 */
-    spentUsd?: number; budgetUsd?: number; durationMs?: number;
+    spentUsd?: number; budgetUsd?: number; durationMs?: number; subscriptionUsage?: SubscriptionSummary;
   };
   coverage: {
     templates: { template: string; conversations: { stop: string; planned: boolean; turns: number; detail?: string }[]; executedPages: string[] }[];
@@ -459,7 +460,7 @@ export function buildReport(dir: string): Report {
       confirmationScenarios?: string[]; confirmationObservationIds?: string[] }[]; complete?: boolean; turns?: Turn[];
       stop?: string; detail?: string; observations?: Observation[]; exploredUrls?: string[]; policy?: Policy }>(join(dir, 'explore.json')) : {};
   const summary = existsSync(join(dir, 'summary.json'))
-    ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'explore' | 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number } }>(join(dir, 'summary.json')) : {};
+    ? read<{ startUrl?: string; reset?: { registered: boolean; used?: boolean; calls: { at: 'explore' | 'run' | 'retry' | 'repro'; ok: boolean; reason?: string }[] }; login?: { status: 'none' | 'ok' | 'failed'; reason?: string }; spentUsd?: number; budgetUsd?: number; models?: { plan?: string; triage?: string }; timingMs?: { total?: number }; subscriptionUsage?: SubscriptionSummary }>(join(dir, 'summary.json')) : {};
 
   const planPath = join(dir, 'plan.json');
   const observationOnly = !existsSync(planPath) && !!explore.observations?.length;
@@ -751,6 +752,7 @@ export function buildReport(dir: string): Report {
       ...(summary.models ? { models: summary.models } : {}),
       ...(summary.spentUsd !== undefined ? { spentUsd: Number(summary.spentUsd.toFixed(4)) } : {}),
       ...(summary.budgetUsd !== undefined ? { budgetUsd: summary.budgetUsd } : {}),
+      ...(summary.subscriptionUsage ? { subscriptionUsage: summary.subscriptionUsage } : {}),
       ...(summary.timingMs?.total !== undefined ? { durationMs: summary.timingMs.total } : {}),
     },
     coverage: { templates, unvisitedLinks: explore.sitemap?.unvisited ?? [], failedUrls: explore.sitemap?.failed ?? [],
@@ -1023,6 +1025,11 @@ export function renderHtml(rep: Report, dir: string): string {
   const host = (u: string) => { try { const x = new URL(u); return x.pathname + x.search + hashRoute(x) || '/'; } catch { return u; } };
   const pageList = (pages: string[], max = 6) => `${pages.slice(0, max).map(p => esc(host(p))).join(', ')}${pages.length > max ? ` 외 ${pages.length - max}곳` : ''}`;
   const r = rep.run;
+  const usage = r.subscriptionUsage;
+  const tokenText = usage?.tokens;
+  const collected = usage?.collectedConversations ?? 0;
+  const missing = usage?.missingConversations ?? 0;
+  const priced = usage?.pricedConversations ?? 0;
   const TYPES = Object.keys(BUG_TYPE_TEXT) as BugType[];
   const dot = (t: BugType) => `<i class="dot t-${t}"></i>`;
   const confidence = (x: ReportItem) => x.confidence === 'high' ? '확신 높음' : x.confidence === 'medium' ? '확신 중간' : '';
@@ -1413,7 +1420,13 @@ export function renderHtml(rep: Report, dir: string): string {
   <section class="ap"><h2>D 실행 정보</h2>
     ${kv([['실행 ID', esc(r.name)], ['허용 origin', r.origins.map(esc).join(', ')],
       ['모델', r.models ? `계획 ${esc(r.models.plan)}, 분류 ${esc(r.models.triage)}` : ''],
-      ['비용(추정)', r.spentUsd !== undefined ? `$${r.spentUsd.toFixed(2)} <span class="small">${r.budgetUsd ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정</span>` : ''],
+      [usage ? 'API 비용(토큰 기준)' : '비용(추정)', r.spentUsd !== undefined ? `$${r.spentUsd.toFixed(2)} <span class="small">${r.budgetUsd ? `한도 $${r.budgetUsd}, ` : ''}토큰 사용량 기준 추정</span>` : ''],
+      ['구독 사용 토큰(탐색·확인)', usage ? [
+        ...(tokenText ? [`입력 ${tokenText.input.toLocaleString('ko-KR')} · 캐시 읽기 ${tokenText.cacheRead.toLocaleString('ko-KR')} · 캐시 쓰기 ${tokenText.cacheCreation.toLocaleString('ko-KR')} · 출력 ${tokenText.output.toLocaleString('ko-KR')} (수집 ${collected}개 대화)`] : []),
+        ...(missing ? [`미수집 ${missing}개 대화`] : []),
+      ].join(' · ') || '시작한 대화 없음' : ''],
+      ['API 기준 추정 비용(탐색·확인)', usage ? usage.apiEquivalentUsd === undefined ? '추정 불가'
+        : `$${usage.apiEquivalentUsd.toFixed(6)}${priced < collected + missing ? ` (수집된 일부 대화 ${priced}/${collected + missing}개)` : ''}` : ''],
       ['판정 파일', r.exploreStop ? '실행 판정 없음' : `${esc(r.verdicts.file)} <span class="small">${r.verdicts.stage === 'done' ? '판정 완료' : `판정 미완료: ${esc(r.verdicts.stage)} 단계 — 임시 결과`}${r.verdicts.later.length ? `. 이후 재판정: ${r.verdicts.later.map(l => `${esc(l.file)} ${esc(l.stage)}`).join(', ')}` : ''}</span>`],
       ['AI 발견 제목', rep.headlines ? `${Object.keys(rep.headlines).length}개 사용${rep.headlinesRejected ? `, ${rep.headlinesRejected}개 버림(판정 데이터가 바뀌었거나 지문 형식이 다르거나 사실 대조 실패)` : ''}` : '']])}
     <h3 class="sub">검사 방식과 범위</h3>

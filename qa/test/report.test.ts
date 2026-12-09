@@ -9,6 +9,7 @@ import { buildReport, groundNote, mergeNotes, noticesIn, renderHtml, writeReport
 import type { Observation, Plan } from '../src/plan.ts';
 import type { RunResult } from '../src/run.ts';
 import type { Judgment } from '../src/triage.ts';
+import { cliTokens, subscriptionUsage, summarizeSubscriptionUsage } from '../src/agent.ts';
 
 const browser = await chromium.launch();
 const url = 'http://app.test/list';
@@ -65,6 +66,28 @@ function savedRun(): string {
   writeFileSync(join(dir, 'run', 'evidence', 'S1.C1.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   return dir;
 }
+
+test('P6: 실행 정보는 구독 토큰, 수집 누락, API 기준 추정을 표시하고 기존 API 비용 표기를 유지한다', () => {
+  const dir = savedRun();
+  const api = buildReport(dir);
+  const apiHtml = renderHtml(api, dir);
+  assert.equal(api.run.spentUsd, 1.2346);
+  assert.match(apiHtml, /비용\(추정\)[^]*\$1\.23[^]*한도 \$10, 토큰 사용량 기준 추정/);
+  assert.doesNotMatch(apiHtml, /구독 사용 토큰/);
+  const tokens = cliTokens({ input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 3 });
+  const usages = summarizeSubscriptionUsage([subscriptionUsage('gpt-6.2-sol', tokens), null]);
+  assert.deepEqual(usages.tokens, { input: 10, output: 5, cacheRead: 3, cacheCreation: 0 });
+  assert.equal(usages.missingConversations, 1);
+  writeFileSync(join(dir, 'summary.json'), JSON.stringify({ startUrl: url, spentUsd: 0, subscriptionUsage: usages }));
+  const billed = buildReport(dir);
+  assert.equal(billed.run.spentUsd, 0);
+  assert.deepEqual(billed.run.subscriptionUsage, usages);
+  const html = renderHtml(billed, dir);
+  assert.match(html, /구독 사용 토큰\(탐색·확인\)[^]*입력 10 · 캐시 읽기 3 · 캐시 쓰기 0 · 출력 5[^]*미수집 1개/);
+  assert.match(html, /API 기준 추정 비용\(탐색·확인\)[^]*수집된 일부 대화/);
+  writeFileSync(join(dir, 'summary.json'), JSON.stringify({ startUrl: url, spentUsd: 0, subscriptionUsage: summarizeSubscriptionUsage([null]) }));
+  assert.match(renderHtml(buildReport(dir), dir), /구독 사용 토큰\(탐색·확인\)[^]*미수집 1개/);
+});
 
 test('6칸 집계는 저장된 시나리오 판정과 확정 화면 점검을 함께 센다', () => {
   const report = buildReport(savedRun());

@@ -1253,7 +1253,7 @@ test('첫 메시지: 공통 머리말 기능은 시작 페이지 대화가 맡�
   assert.ok(msg(join).includes(GUIDES.form));
   const confirm = taskMessage(task, { map, template: join as never, url: join.key, nextScenario: 1, nextFeature: 1,
     confirm: { observations: [{ page: join.key, note: '결과가 맞지 않음' }], planned: [] } });
-  assert.match(confirm, /관찰 확인 대화[^]*보고마다[^]*같은 행동[^]*pin[^]*add_scenarios/);
+  assert.match(confirm, /관찰 확인 대화[^]*보고마다[^]*replay_report[^]*pin[^]*add_scenarios/);
 });
 
 const contrastFixtures = [
@@ -1405,7 +1405,7 @@ test('report_issue: 계획 없이 끝나도 전체 행동과 당시 근거를 �
     { op: 'select', target: '모드', targetRole: 'combobox', value: '편집', url },
     { op: 'click', target: '설정 저장', targetRole: 'button', url },
   ]);
-  assert.deepEqual(second.steps, [...first.steps!, { op: 'press', value: 'Tab', url }]);
+  assert.deepEqual(second.steps, [...first.steps!, { op: 'press', target: '설정 저장', targetRole: 'button', value: 'Tab', url }]);
   assert.equal(third.url, reviewUrl);
   assert.deepEqual(third.steps, [...second.steps!, { op: 'navigate', url: reviewUrl }]);
   assert.ok(secrets.every(secret => !JSON.stringify(r.observations).includes(secret)));
@@ -1570,7 +1570,9 @@ for (const [label, invalidId, extraRequirement] of [
     const feature = prompt.match(/기능 (F\d+)부터/)![1];
     const tool = (name: string, args: object) => tools.find(t => t.def.name === name)!.run(args as never);
     const finish = (result?: unknown) => ({ stop: result ? 'done' as const : 'no_submit' as const, result, turns: [], messages: [] });
-    const snap = await tool('snapshot', {});
+    const snap = confirming
+      ? await tool('replay_report', { observationId: prompt.match(/"observationId":"([^"]+)"/)![1] })
+      : await tool('snapshot', {});
     const targetRef = ref(snap.text, 'region "정산 결과"');
     if (outgoing && !confirming) {
       const report = await tool('report_issue', { note: '정산 숫자가 다름', quote: '계산 완료', expected: '정산 결과 4',
