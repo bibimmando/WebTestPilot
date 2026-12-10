@@ -2,6 +2,8 @@
 
 > GPT 구성(Codex CLI)으로 돌리는 사람은 [README_CODEX.md](README_CODEX.md)를 본다.
 
+> GPT 구성(Codex CLI)으로 돌리는 사람은 [README_CODEX.md](README_CODEX.md)를 본다.
+
 > **사용법(사람):** 저장소 루트에서 Claude Code를 열고 "README.md 읽고 진행해 줘"라고만 하면 된다. 그 전에 사람이 할 일은 두 가지뿐이다. ① 전달받은 `.env` 파일을 이 README와 같은 폴더에 둔다. ② 터미널에서 `claude`를 실행해 `/login`으로 **Max 구독 계정**에 로그인한다(이미 로그인돼 있으면 생략).
 
 URL만 주면 사이트를 스스로 탐색해 기능을 찾고, 검사 계획을 세워 실제 브라우저로 실행한 뒤 버그를 판정하고 보고서(PDF·HTML·JSON)를 만드는 QA 도구다. 이 브랜치는 **발표용 최종 성능 평가**를 돌리기 위한 최소 구성이다.

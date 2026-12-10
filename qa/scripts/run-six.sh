@@ -15,7 +15,10 @@ SITES=("$@"); [ ${#SITES[@]} -eq 0 ] && SITES=(cssgradient redketchup maison adm
 # Windows 메모장으로 만든 .env의 CR 문자가 계정 값 끝에 붙지 않게 지우고 읽는다.
 if [ -f ../.env ]; then set -a; . <(tr -d "\r" < ../.env); set +a; else echo "저장소 루트 .env가 없다(로그인 사이트는 실패한다)"; fi
 unset ANTHROPIC_API_KEY OPENAI_API_KEY TIMELYGPT_API_KEY
-OUT=runs/six; mkdir -p "$OUT"
+# 모델 짝: claude-cli는 탐색 Opus·판정 Sonnet(코드 기본값), codex-cli는 같은 짝으로 탐색 GPT-6.2 Astra·판정 GPT-6.2 Sol.
+MODELS=""; TAG=six
+if [ "$PROVIDER" = codex-cli ]; then MODELS="--plan-model gpt-6.2-astra --triage-model gpt-6.2-sol"; TAG=gpt; fi
+OUT=runs/$TAG; mkdir -p "$OUT"
 
 args() {
   case "$1" in
@@ -30,13 +33,13 @@ args() {
 }
 
 for site in "${SITES[@]}"; do
-  name="six-$site"
+  name="$TAG-$site"
   extra=$(args "$site") || { echo "알 수 없는 사이트: $site"; continue; }
   # 사용 한도로 끝나면 30분씩 기다렸다가 그 사이트를 처음부터 다시 돌린다(최대 8번, 약 4시간). 다른 실패는 기록만 하고 넘어간다.
   for try in 1 2 3 4 5 6 7 8 9; do
     echo "[$site] 시작 $(date +%H:%M) ($PROVIDER, 시도 $try)"
     # shellcheck disable=SC2086
-    node src/cli.ts --provider "$PROVIDER" --max-templates 40 --explore-minutes 90 --concurrency 2 --ai-structure --budget 1 --name "$name" $extra < /dev/null > "$OUT/$site.log" 2>&1
+    node src/cli.ts --provider "$PROVIDER" $MODELS --max-templates 40 --explore-minutes 90 --concurrency 2 --ai-structure --budget 1 --name "$name" $extra < /dev/null > "$OUT/$site.log" 2>&1
     code=$?
     last=$(ls -dt runs/$name-*/ 2>/dev/null | head -1)
     if [ -n "$last" ] && [ -f "$last/report.pdf" ]; then cp "$last/report.pdf" "$OUT/$site.pdf"; echo "[$site] 끝 $(date +%H:%M) → $OUT/$site.pdf"; break; fi
